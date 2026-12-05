@@ -328,6 +328,40 @@ test("mic sampling credits active/mic minutes in IST-day units", async () => {
   fx.sqlite.close();
 });
 
+// Mr. Wrong, 2026-12-06: "Mic on nhi hoga to active kaise honge" —
+// "Active in room" needs seat + mic ON. A muted seat-sitter and a
+// seat-less listener get ZERO active minutes (but still count as online).
+test("muted seat-sitter and seat-less listener get no active minutes", async () => {
+  const fx = await fixture();
+  makeUser(fx.sqlite, "host", 1000);
+  makeUser(fx.sqlite, "talker", 1000);
+  makeUser(fx.sqlite, "muted", 1000);
+  makeUser(fx.sqlite, "listener", 1000);
+  makeRoom(fx.sqlite, "room1", "host");
+  const t0 = IST_MIDNIGHT_2026_12_05 + 3600000;
+  await recordWellRoomEntry(fx.DB, "room1", "host", t0);
+  await recordWellRoomEntry(fx.DB, "room1", "talker", t0);
+  await recordWellRoomEntry(fx.DB, "room1", "muted", t0);
+  await recordWellRoomEntry(fx.DB, "room1", "listener", t0);
+  addMember(fx.sqlite, "room1", "host", 0, 0, t0); // seat + mic on
+  addMember(fx.sqlite, "room1", "talker", 1, 0, t0); // seat + mic on
+  addMember(fx.sqlite, "room1", "muted", 2, 1, t0); // seat + mic MUTED
+  addMember(fx.sqlite, "room1", "listener", null, 1, t0); // no seat
+  await sampleWellProgress(fx.DB, "room1", t0); // seeds the clock
+  await sampleWellProgress(fx.DB, "room1", t0 + 600000); // 10 minutes later
+  const talker = await getWellStatus(fx.DB, "room1", "talker", t0 + 600000);
+  assert.equal(talker.tasks.find((i) => i.id === "personal_active_room").progress, 10);
+  const muted = await getWellStatus(fx.DB, "room1", "muted", t0 + 600000);
+  assert.equal(muted.tasks.find((i) => i.id === "personal_active_room").progress, 0);
+  assert.equal(muted.tasks.find((i) => i.id === "personal_mic_room").progress, 0);
+  const listener = await getWellStatus(fx.DB, "room1", "listener", t0 + 600000);
+  assert.equal(listener.tasks.find((i) => i.id === "personal_active_room").progress, 0);
+  // ...but all four still count as online (room presence, not mic).
+  const hostStatus = await getWellStatus(fx.DB, "room1", "host", t0 + 600000);
+  assert.equal(hostStatus.tasks.find((i) => i.id === "owner_simultaneous_online").progress, 4);
+  fx.sqlite.close();
+});
+
 test("HTTP endpoints: status, claim and claim-balance", async () => {
   const fx = await fixture();
   makeUser(fx.sqlite, "host", 1000);

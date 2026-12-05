@@ -269,17 +269,20 @@ export async function sampleWellProgress(db, roomId, ts = Date.now()) {
       "ON CONFLICT(room_id,user_id,day_key) DO UPDATE SET active_seconds=well_room_user_seconds.active_seconds+excluded.active_seconds,mic_seconds=well_room_user_seconds.mic_seconds+excluded.mic_seconds,updated_at=excluded.updated_at"
     ).bind(roomId, userId, day, seconds, onMic ? seconds : 0, ts).run();
     // Personal time tasks (the member's own daily activity).
-    await increment(db, "personal", userId, "personal_active_room", seconds, ts);
+    // "Active in room" = on a seat AND mic on (Mr. Wrong, 2026-12-06:
+    // "Mic on nhi hoga to active kaise honge") — sitting muted or just
+    // listening in the room does NOT count as active.
+    if (onMic) await increment(db, "personal", userId, "personal_active_room", seconds, ts);
     if (onMic) await increment(db, "personal", userId, "personal_mic_room", seconds, ts);
     if (await isNewToday(db, roomId, userId, ts)) {
-      await increment(db, "personal", userId, "personal_active_new_room", seconds, ts);
+      if (onMic) await increment(db, "personal", userId, "personal_active_new_room", seconds, ts);
       if (onMic) await increment(db, "personal", userId, "personal_mic_new_room", seconds, ts);
     }
   }
-  // Roomowner time tasks.
+  // Roomowner time tasks. Owner "active in the room" also needs mic on.
   const ownerPresent = members.some((row) => String(row.user_id) === ownerId);
   if (ownerPresent) {
-    await increment(db, "room", roomId, "owner_active_room", seconds, ts);
+    if (micIds.has(ownerId)) await increment(db, "room", roomId, "owner_active_room", seconds, ts);
     if (micIds.has(ownerId)) await increment(db, "room", roomId, "owner_on_mic", seconds, ts);
   }
   // Derived room counts, from each member's accumulated seconds today.
