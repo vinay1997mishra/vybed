@@ -53,7 +53,6 @@ import '../widgets/custom_asset_effect_playback.dart';
 import '../widgets/vehicle_entry_effect.dart';
 import '../widgets/vehicle_entry_effect_v2.dart';
 import '../widgets/room_floating_logos.dart';
-import 'aladdin_lamp_screen.dart';
 import 'legal_policy_screen.dart';
 import 'games_screen.dart';
 import 'home_shell.dart';
@@ -180,6 +179,8 @@ class _RoomScreenState extends State<RoomScreen>
   // Girl open as a bottom-half panel OVER the live room — the room
   // (header + seats) stays visible in the top half. Null = no game open.
   H5Page? _overlayGamePage;
+  // Raw H5 page URL open in the same overlay (lamp page). Null = none.
+  String? _overlayUrl;
   // Live game channel (Mr. Wrong, 2026-12-05): the game result is pushed
   // into the WebView the instant the round settles.
   final GlobalKey<H5WebViewState> _gameWebViewKey =
@@ -10472,15 +10473,22 @@ class _RoomScreenState extends State<RoomScreen>
     );
   }
 
-  Future<void> _openLamp() async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => AladdinLampScreen(
-          state: widget.state,
-          room: widget.room,
-        ),
-      ),
-    );
+  /// The lamp opens its H5 page in the same game overlay as the other H5
+  /// pages. The page itself lives in H5 (R2) and talks to the server
+  /// directly; the app only opens its URL, passing the room, the user and
+  /// the session token as query params. The lamp button stays at the same
+  /// place in the room header (Mr. Wrong, 2026-12-05).
+  void _openLamp() {
+    if (!mounted) return;
+    final String? token = BackendApi.sessionToken;
+    if (token == null || token.trim().isEmpty) return;
+    final String t = DateTime.now().millisecondsSinceEpoch.toString();
+    final String url =
+        '${H5Urls.base}/wishing-well.html?roomId=${Uri.encodeComponent(widget.room.id)}'
+        '&userId=${Uri.encodeComponent(widget.state.userId)}'
+        '&roomName=${Uri.encodeComponent(widget.room.name)}'
+        '&token=${Uri.encodeComponent(token.trim())}&t=$t';
+    setState(() => _overlayUrl = url);
   }
 
   Future<void> _playGiftGlb(
@@ -13261,7 +13269,7 @@ class _RoomScreenState extends State<RoomScreen>
           // (header + seats + chat) stays visible in the top half.
           // 60% height (Mr. Wrong, 2026-12-04): the full game shows from
           // the start, no scrolling. The overlay covers the bottom bar too.
-          if (_overlayGamePage != null)
+          if (_overlayGamePage != null || _overlayUrl != null)
             Positioned(
               left: 0,
               right: 0,
@@ -13275,11 +13283,14 @@ class _RoomScreenState extends State<RoomScreen>
                 ),
                 child: Stack(
                   children: [
-                    H5WebView(
-                      key: _gameWebViewKey,
-                      page: _overlayGamePage!,
-                      state: widget.state,
-                    ),
+                    if (_overlayUrl != null)
+                      GenericWebView(url: _overlayUrl!)
+                    else
+                      H5WebView(
+                        key: _gameWebViewKey,
+                        page: _overlayGamePage!,
+                        state: widget.state,
+                      ),
                     Positioned(
                       top: 8,
                       right: 8,
@@ -13291,13 +13302,18 @@ class _RoomScreenState extends State<RoomScreen>
                         child: IconButton(
                           onPressed: () {
                             unawaited(_disconnectGameLive());
-                            setState(() => _overlayGamePage = null);
+                            setState(() {
+                              _overlayGamePage = null;
+                              _overlayUrl = null;
+                            });
                           },
                           icon: const Icon(
                             Icons.close_rounded,
                             color: TinniPalette.cream,
                           ),
-                          tooltip: 'Close game',
+                          tooltip: _overlayUrl != null
+                              ? 'Close'
+                              : 'Close game',
                         ),
                       ),
                     ),
@@ -13330,7 +13346,7 @@ class _RoomScreenState extends State<RoomScreen>
       // Game open = game screen sits ON TOP of the bottom bar (Mr. Wrong,
       // 2026-12-04): chat, mic, gift and the rest stay behind the game and
       // come back when the game closes.
-      bottomNavigationBar: _overlayGamePage != null
+      bottomNavigationBar: (_overlayGamePage != null || _overlayUrl != null)
           ? null
           : AnimatedPadding(
         duration: const Duration(milliseconds: 180),
@@ -16576,7 +16592,7 @@ class _RoomLampButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Tooltip(
-      message: 'Aladdin\'s Lamp',
+      message: 'Lamp',
       child: Material(
         color: Colors.transparent,
         child: InkWell(
