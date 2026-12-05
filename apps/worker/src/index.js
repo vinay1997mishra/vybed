@@ -130,6 +130,17 @@ import {
   roomFollowState,
   sampleLampMicProgress,
 } from "./aladdin_lamp.js";
+import {
+  claimWellBalance,
+  claimWellTask,
+  getWellStatus,
+  recordWellGameConsumption,
+  recordWellGiftActivity,
+  recordWellMicInviteAccepted,
+  recordWellRoomEntry,
+  recordWellRoomShare,
+  sampleWellProgress,
+} from "./wishing_well.js";
 import { handleRocketRewardRoute } from "./rocket_rewards.js";
 import { deleteRoomRows } from "./room_cleanup.js";
 import {
@@ -5506,7 +5517,7 @@ async function handleApi(request, env, url) {
     // feature flags and announcements without any session.
     const authError = await requireSession(request, env);
     if (authError) return authError;
-    const keys = ["feature.voice", "feature.gifts", "feature.games", "feature.messages", "feature.room_creation", "feature.aladdin_lamp", "feature.red_pocket", "feature.friends_call", "feature.visitors", "maintenance"];
+    const keys = ["feature.voice", "feature.gifts", "feature.games", "feature.messages", "feature.room_creation", "feature.aladdin_lamp", "feature.wishing_well", "feature.red_pocket", "feature.friends_call", "feature.visitors", "maintenance"];
     const settings = {};
     for (const key of keys) settings[key] = await ownerSetting(db, key, {});
     return json({ ok: true, settings, announcements: await activeAnnouncements(db) });
@@ -8340,7 +8351,13 @@ async function handleApi(request, env, url) {
           await db.prepare(
             "UPDATE room_members SET seat_index=?,mic_muted=1,updated_at=? WHERE room_id=? AND user_id=?"
           ).bind(seatIndex,now(),roomId,actorId).run();
-          await acceptPendingLampMicInvite(db, roomId, actorId, now());
+          const lampInviteAccepted = await acceptPendingLampMicInvite(db, roomId, actorId, now());
+          // Wishing Well: a host mic invite accepted by a user new to the
+          // room today counts toward the host's invited-new-user task.
+          // Best-effort — a well failure must not fail the seat accept.
+          if (lampInviteAccepted) {
+            try { await recordWellMicInviteAccepted(db, roomId, actorId, now()); } catch (_) {}
+          }
           // Live (Mr. Wrong, 2026-12-05): accepting a seat invite shows
           // live to everyone in the room.
           await broadcastLive(env, `room:${roomId}`, {
@@ -9139,6 +9156,7 @@ async function handleApi(request, env, url) {
     await ensureRoomKickEventsTable(db);
     await db.prepare("DELETE FROM room_kick_events WHERE room_id=? AND user_id=?").bind(roomId, userId).run();
     await recordLampRoomEntry(db, roomId, userId, ts);
+    await recordWellRoomEntry(db, roomId, userId, ts);
     const idLevelDailyExp = await awardIdLevelDaily(db, userId, "room_entry", ts);
     // Live (Mr. Wrong, 2026-12-05): the entry effect plays for everyone
     // in the room at once — no waiting for the next 3s poll.
@@ -9224,6 +9242,7 @@ async function handleApi(request, env, url) {
     }
     const effectiveMuted = body.mic_muted === false ? 0 : 1;
     await sampleLampMicProgress(db, roomId, now());
+    await sampleWellProgress(db, roomId, now());
     const result = await db.prepare(
       `UPDATE room_members
           SET seat_index = ?, mic_muted = ?, updated_at = ?
@@ -9576,6 +9595,7 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
       ).bind(roomId).first();
       if (String(lampOwner?.owner_user_id ?? "") === actorId) {
         await sampleLampMicProgress(db, roomId, now());
+        await sampleWellProgress(db, roomId, now());
       }
       const loaded = await loadRoomMemberRows(db, roomId, presence.presenceCutoff);
       return json({ ok: true, members: loaded.members });
@@ -9990,6 +10010,7 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
       const authError = await requireSession(request, env, userId);
       if (authError) return authError;
       await recordLampRoomShare(db, roomId, userId, platform, now());
+      await recordWellRoomShare(db, roomId, userId, now());
       return json({ ok: true });
     }
 
@@ -10002,6 +10023,49 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
       if (authError) return authError;
       await createLampMicInvite(db, roomId, hostId, inviteeId, now());
       return json({ ok: true });
+    }
+  }
+
+  // Coin Wishing Well (treasure chest): daily tasks with milestone rewards.
+  // Day boundary is IST midnight; personal tasks are the viewer's own
+  // activity, roomowner tasks are the room's (host claims). 5% of a room
+  // gift's coin value accrues to the host's unclaimed balance.
+  if (parts[0] === "api" && parts[1] === "rooms" && parts.length >= 4 && parts[3] === "wishing-well") {
+    const wellFeature = await ownerSetting(db, "feature.wishing_well", { enabled: true });
+    if (wellFeature.enabled === false) return json({ ok: false, error: "wishing_well_disabled" }, { status: 403 });
+    const roomId = parts[2];
+
+    if (parts.length === 4 && request.method === "GET") {
+      const userId = String(url.searchParams.get("user_id") ?? "").trim();
+      if (!userId) return json({ ok: false, error: "user_id_required" }, { status: 400 });
+      const authError = await requireSession(request, env, userId);
+      if (authError) return authError;
+      const status = await getWellStatus(db, roomId, userId, now());
+      return json({ ok: true, ...status });
+    }
+
+    if (parts.length === 5 && parts[4] === "claim" && request.method === "POST") {
+      const body = await bodyJson(request);
+      const userId = String(body.user_id ?? "").trim();
+      const taskId = String(body.task_id ?? "").trim();
+      const milestoneIndex = Number(body.milestone_index);
+      if (!userId || !taskId || !Number.isSafeInteger(milestoneIndex) || milestoneIndex < 0) return json({ ok: false, error: "user_task_and_milestone_required" }, { status: 400 });
+      const authError = await requireSession(request, env, userId);
+      if (authError) return authError;
+      await ensureUserAllowed(db, userId);
+      const reward = await claimWellTask(db, roomId, userId, taskId, milestoneIndex, now());
+      return json({ ok: true, ...reward });
+    }
+
+    if (parts.length === 5 && parts[4] === "claim-balance" && request.method === "POST") {
+      const body = await bodyJson(request);
+      const userId = String(body.user_id ?? "").trim();
+      if (!userId) return json({ ok: false, error: "user_id_required" }, { status: 400 });
+      const authError = await requireSession(request, env, userId);
+      if (authError) return authError;
+      await ensureUserAllowed(db, userId);
+      const reward = await claimWellBalance(db, roomId, userId, now());
+      return json({ ok: true, ...reward });
     }
   }
 
@@ -12165,6 +12229,7 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
     try {
       await awardIdLevelGift(db, sender, comboTotal, eventId, giftCreatedAt);
       await recordLampGiftActivity(db, String(body.room_id ?? ""), sender, receiver, giftCreatedAt);
+      await recordWellGiftActivity(db, String(body.room_id ?? ""), sender, receiver, comboTotal, String(gift.category ?? ""), giftCreatedAt);
       cpProgress = await recordCpGiftProgress(db, sender, receiver, comboTotal, eventId);
       // Family EXP (Mr. Wrong, 2026-11-24): 1 coin = 1 EXP for both
       // families, x2 when giver and receiver are in the same family,
@@ -12621,6 +12686,10 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
     try {
       await awardFamilyGameExp(db, userId, amount);
     } catch (_) {}
+    // Wishing Well: the bet counts toward the bettor's game-consumption task.
+    try {
+      await recordWellGameConsumption(db, userId, amount, now());
+    } catch (_) {}
     // Live (Mr. Wrong, 2026-12-05): the bet shows live on the game
     // channel (totals + active players for everyone), and the bettor's
     // coins update live on their own screen.
@@ -12854,6 +12923,10 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
     // Best-effort — a failure here must not fail the accepted bet.
     try {
       await awardFamilyGameExp(db, userId, amount);
+    } catch (_) {}
+    // Wishing Well: the bet counts toward the bettor's game-consumption task.
+    try {
+      await recordWellGameConsumption(db, userId, amount, now());
     } catch (_) {}
     // Live (Mr. Wrong, 2026-12-05): the bet shows live on the game
     // channel (totals + active players for everyone), and the bettor's

@@ -114,7 +114,8 @@ class H5WebViewState extends State<H5WebView> {
         },
       );
     }
-    if ((widget.page == H5Page.girlsParty || widget.page == H5Page.greedyGirl) &&
+    if ((widget.page == H5Page.girlsParty ||
+            widget.page == H5Page.greedyGirl) &&
         widget.state != null) {
       final platformController = _controller.platform;
       if (platformController is AndroidWebViewController) {
@@ -432,6 +433,62 @@ class H5WebViewState extends State<H5WebView> {
       ),
     );
     return confirm == true;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return WebViewWidget(controller: _controller);
+  }
+}
+
+/// A bare WebView that loads any URL. Generic infrastructure for opening a
+/// web page by address — no page-specific logic, no JS bridge, no title.
+/// Use it when a page lives entirely on the web (H5) and the app only has
+/// to show it.
+class GenericWebView extends StatefulWidget {
+  const GenericWebView({
+    super.key,
+    required this.url,
+    this.onLoadError,
+  });
+
+  final String url;
+  final VoidCallback? onLoadError;
+
+  @override
+  State<GenericWebView> createState() => GenericWebViewState();
+}
+
+class GenericWebViewState extends State<GenericWebView> {
+  late final WebViewController _controller;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(Colors.transparent)
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onWebResourceError: (WebResourceError error) {
+            if (error.isForMainFrame == true && !_failed) {
+              _failed = true;
+              widget.onLoadError?.call();
+            }
+          },
+        ),
+      );
+    _controller.loadRequest(Uri.parse(widget.url));
+  }
+
+  @override
+  void didUpdateWidget(GenericWebView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      _failed = false;
+      _controller.loadRequest(Uri.parse(widget.url));
+    }
   }
 
   @override
