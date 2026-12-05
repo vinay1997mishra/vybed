@@ -10478,7 +10478,7 @@ class _RoomScreenState extends State<RoomScreen>
   /// directly; the app only opens its URL, passing the room, the user and
   /// the session token as query params. The lamp button stays at the same
   /// place in the room header (Mr. Wrong, 2026-12-05).
-  void _openLamp() {
+  Future<void> _openLamp() async {
     if (!mounted) return;
     final String? token = BackendApi.sessionToken;
     if (token == null || token.trim().isEmpty) return;
