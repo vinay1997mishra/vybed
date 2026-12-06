@@ -11,6 +11,7 @@ import '../infra/privacy_screen_protection.dart';
 import 'app_settings_screen.dart';
 import 'invite_share_screen.dart';
 import 'recharge_screen.dart';
+import 'vip_screen.dart';
 import 'mine_social_screens.dart';
 import 'top_families_screen.dart';
 import 'conversation_screen.dart';
@@ -558,106 +559,190 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ],
             ),
             const SizedBox(height: 13),
-            Material(
-              color: Colors.transparent,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(15),
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => RechargeScreen(state: state),
+            // Wallet + VIP half cards (Mr. Wrong, 2026-12-06): half
+            // Wallet, half VIP — tall purple-gold cards, same style.
+            // Wallet shows only "Wallet" (coins/diamonds live inside
+            // the wallet page, not on this card). VIP shows its crown
+            // + level badge the same way Wallet is written.
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(15),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => RechargeScreen(state: state),
+                        ),
+                      ),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 18,
+                        ),
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: <Color>[
+                              Color(0xF53A2358),
+                              Color(0xF58B5D82),
+                            ],
+                          ),
+                          borderRadius: BorderRadius.circular(15),
+                          border: Border.all(
+                            color: const Color(0xFFFFD700).withValues(alpha: .52),
+                          ),
+                          boxShadow: <BoxShadow>[
+                            BoxShadow(
+                              color: const Color(0xFFFFD700).withValues(alpha: .08),
+                              blurRadius: 18,
+                              offset: const Offset(0, 5),
+                            ),
+                          ],
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(
+                              Icons.account_balance_wallet_rounded,
+                              color: Color(0xFFFFD700),
+                              size: 38,
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              darkVibeXText(language, 'wallet'),
+                              style: const TextStyle(
+                                color: Color(0xFFFFD700),
+                                fontSize: 20,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                gradient: const LinearGradient(
+                                  colors: <Color>[
+                                    Color(0xFF6B4E1F),
+                                    Color(0xFF8B5D82),
+                                  ],
+                                ),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: const Color(0xFFFFD700).withValues(alpha: .7),
+                                ),
+                              ),
+                              child: const Text(
+                                'First Recharge',
+                                style: TextStyle(
+                                  color: Color(0xFFFFE9B8),
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-                child: Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: <Color>[Color(0xF51A2148), Color(0xF50D1532)],
-                    ),
-                    borderRadius: BorderRadius.circular(15),
-                    border: Border.all(
-                      color: _MineMenuPalette.blue.withValues(alpha: .52),
-                    ),
-                    boxShadow: <BoxShadow>[
-                      BoxShadow(
-                        color: _MineMenuPalette.blue.withValues(alpha: .08),
-                        blurRadius: 18,
-                        offset: const Offset(0, 5),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(15),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => VipScreen(state: state),
+                        ),
                       ),
-                    ],
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.monetization_on_rounded,
-                        color: TinniPalette.gold,
-                        size: 38,
-                      ),
-                      const SizedBox(width: 10),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Coins',
-                            style: TextStyle(
-                              color: TinniPalette.muted,
-                              fontSize: 10,
-                            ),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 18,
+                        ),
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: <Color>[
+                              Color(0xF53A2358),
+                              Color(0xF58B5D82),
+                            ],
                           ),
-                          Text(
-                            state.coins.toString(),
-                            style: const TextStyle(
-                              color: TinniPalette.gold,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w900,
-                            ),
+                          borderRadius: BorderRadius.circular(15),
+                          border: Border.all(
+                            color: const Color(0xFFFFD700).withValues(alpha: .52),
                           ),
-                        ],
-                      ),
-                      const Spacer(),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 9,
-                              vertical: 3,
+                          boxShadow: <BoxShadow>[
+                            BoxShadow(
+                              color: const Color(0xFFFFD700).withValues(alpha: .08),
+                              blurRadius: 18,
+                              offset: const Offset(0, 5),
                             ),
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                colors: <Color>[Color(0xFF253A77), Color(0xFF392D70)],
-                              ),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: _MineMenuPalette.blue.withValues(alpha: .7),
-                              ),
+                          ],
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(
+                              Icons.workspace_premium_rounded,
+                              color: Color(0xFFFFD700),
+                              size: 38,
                             ),
-                            child: const Text(
-                              'First Recharge',
+                            const SizedBox(height: 10),
+                            const Text(
+                              'VIP',
                               style: TextStyle(
-                                color: Color(0xFFB8CAFF),
-                                fontSize: 9,
-                                fontWeight: FontWeight.w800,
+                                color: Color(0xFFFFD700),
+                                fontSize: 20,
+                                fontWeight: FontWeight.w900,
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            darkVibeXText(language, 'wallet'),
-                            style: const TextStyle(
-                              color: _MineMenuPalette.purple,
-                              fontSize: 20,
-                              fontWeight: FontWeight.w900,
+                            const SizedBox(height: 10),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                gradient: const LinearGradient(
+                                  colors: <Color>[
+                                    Color(0xFF6B4E1F),
+                                    Color(0xFF8B5D82),
+                                  ],
+                                ),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: const Color(0xFFFFD700).withValues(alpha: .7),
+                                ),
+                              ),
+                              child: Text(
+                                'Lv. ${state.vipLevel}',
+                                style: const TextStyle(
+                                  color: Color(0xFFFFE9B8),
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ],
+                    ),
                   ),
                 ),
-              ),
+              ],
             ),
             const SizedBox(height: 8),
             Material(
