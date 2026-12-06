@@ -95,30 +95,53 @@ async function ownerOf(db, roomId) {
   return row?.owner_user_id ? String(row.owner_user_id) : "";
 }
 
-async function increment(db, scope, scopeId, taskId, amount, ts = Date.now()) {
+// Statement builders so the hot sampling path can batch many upserts
+// into a few D1 round trips instead of one per member per task
+// (a room of 20 members was ~100 sequential round trips per status
+// read / claim — that was the tasks-loading and claim-button delay).
+function incrementStatement(db, scope, scopeId, taskId, amount, ts = Date.now()) {
   const task = TASKS.get(taskId);
   const delta = Math.max(0, Math.floor(Number(amount) || 0));
-  if (!task || !delta) return;
+  if (!task || !delta) return null;
   const cap = finalTargetRaw(task);
   const day = wellDayKey(ts);
-  await db.prepare(
+  return db.prepare(
     "INSERT INTO well_task_progress (scope,scope_id,day_key,task_id,progress,updated_at) VALUES (?,?,?,?,?,?) " +
     "ON CONFLICT(scope,scope_id,day_key,task_id) DO UPDATE SET progress=MIN(?,well_task_progress.progress+excluded.progress),updated_at=excluded.updated_at"
-  ).bind(scope, scopeId, day, taskId, Math.min(cap, delta), ts, cap).run();
+  ).bind(scope, scopeId, day, taskId, Math.min(cap, delta), ts, cap);
+}
+
+async function increment(db, scope, scopeId, taskId, amount, ts = Date.now()) {
+  const stmt = incrementStatement(db, scope, scopeId, taskId, amount, ts);
+  if (stmt) await stmt.run();
+}
+
+// Run statements in small D1 batches (one round trip per chunk) so a
+// full room stays far under the per-batch statement limit.
+async function runBatched(db, statements) {
+  for (let i = 0; i < statements.length; i += 50) {
+    const chunk = statements.slice(i, i + 50);
+    if (chunk.length) await db.batch(chunk);
+  }
 }
 
 // Peak semantics (simultaneous-online / simultaneous-mic): progress is the
 // highest value seen today, never a sum.
-async function setMax(db, scope, scopeId, taskId, value, ts = Date.now()) {
+function setMaxStatement(db, scope, scopeId, taskId, value, ts = Date.now()) {
   const task = TASKS.get(taskId);
   const next = Math.max(0, Math.floor(Number(value) || 0));
-  if (!task || !next) return;
+  if (!task || !next) return null;
   const cap = finalTargetRaw(task);
   const day = wellDayKey(ts);
-  await db.prepare(
+  return db.prepare(
     "INSERT INTO well_task_progress (scope,scope_id,day_key,task_id,progress,updated_at) VALUES (?,?,?,?,?,?) " +
     "ON CONFLICT(scope,scope_id,day_key,task_id) DO UPDATE SET progress=MIN(?,MAX(well_task_progress.progress,excluded.progress)),updated_at=excluded.updated_at"
-  ).bind(scope, scopeId, day, taskId, Math.min(cap, next), ts, cap).run();
+  ).bind(scope, scopeId, day, taskId, Math.min(cap, next), ts, cap);
+}
+
+async function setMax(db, scope, scopeId, taskId, value, ts = Date.now()) {
+  const stmt = setMaxStatement(db, scope, scopeId, taskId, value, ts);
+  if (stmt) await stmt.run();
 }
 
 async function uniqueRoom(db, roomId, uniqScope, taskIds, userId, ts = Date.now()) {
@@ -261,30 +284,50 @@ export async function sampleWellProgress(db, roomId, ts = Date.now()) {
   if (members.length === 0) return;
   const micUsers = members.filter((row) => row.seat_index != null && Number(row.mic_muted ?? 1) === 0);
   const micIds = new Set(micUsers.map((row) => String(row.user_id)));
+  // One lookup for every member's first-seen time (was one SELECT per
+  // member per sample): "new today" is computed in memory below.
+  const firstSeenRows = await db.prepare(
+    "SELECT user_id, first_seen_at FROM well_room_user_first_seen WHERE room_id=?"
+  ).bind(roomId).all();
+  const firstSeen = new Map((firstSeenRows.results ?? []).map((row) => [String(row.user_id), Number(row.first_seen_at ?? 0)]));
+  const dayStart = wellDayStart(ts);
+  const dayEnd = wellResetAt(ts);
+  const isNewTodayLocal = (userId) => {
+    const first = firstSeen.get(String(userId)) ?? 0;
+    return first >= dayStart && first < dayEnd;
+  };
+  // All per-member writes go out in a few D1 batches (one round trip per
+  // chunk) instead of one sequential round trip per member per task.
+  const stmts = [];
+  const pushIncrement = (scope, scopeId, taskId, amount) => {
+    const stmt = incrementStatement(db, scope, scopeId, taskId, amount, ts);
+    if (stmt) stmts.push(stmt);
+  };
   for (const member of members) {
     const userId = String(member.user_id);
     const onMic = micIds.has(userId);
-    await db.prepare(
+    stmts.push(db.prepare(
       "INSERT INTO well_room_user_seconds (room_id,user_id,day_key,active_seconds,mic_seconds,updated_at) VALUES (?,?,?,?,?,?) " +
       "ON CONFLICT(room_id,user_id,day_key) DO UPDATE SET active_seconds=well_room_user_seconds.active_seconds+excluded.active_seconds,mic_seconds=well_room_user_seconds.mic_seconds+excluded.mic_seconds,updated_at=excluded.updated_at"
-    ).bind(roomId, userId, day, seconds, onMic ? seconds : 0, ts).run();
+    ).bind(roomId, userId, day, seconds, onMic ? seconds : 0, ts));
     // Personal time tasks (the member's own daily activity).
     // "Active in room" = on a seat AND mic on (Mr. Wrong, 2026-12-06:
     // "Mic on nhi hoga to active kaise honge") — sitting muted or just
     // listening in the room does NOT count as active.
-    if (onMic) await increment(db, "personal", userId, "personal_active_room", seconds, ts);
-    if (onMic) await increment(db, "personal", userId, "personal_mic_room", seconds, ts);
-    if (await isNewToday(db, roomId, userId, ts)) {
-      if (onMic) await increment(db, "personal", userId, "personal_active_new_room", seconds, ts);
-      if (onMic) await increment(db, "personal", userId, "personal_mic_new_room", seconds, ts);
+    if (onMic) pushIncrement("personal", userId, "personal_active_room", seconds);
+    if (onMic) pushIncrement("personal", userId, "personal_mic_room", seconds);
+    if (isNewTodayLocal(userId)) {
+      if (onMic) pushIncrement("personal", userId, "personal_active_new_room", seconds);
+      if (onMic) pushIncrement("personal", userId, "personal_mic_new_room", seconds);
     }
   }
   // Roomowner time tasks. Owner "active in the room" also needs mic on.
   const ownerPresent = members.some((row) => String(row.user_id) === ownerId);
   if (ownerPresent) {
-    if (micIds.has(ownerId)) await increment(db, "room", roomId, "owner_active_room", seconds, ts);
-    if (micIds.has(ownerId)) await increment(db, "room", roomId, "owner_on_mic", seconds, ts);
+    if (micIds.has(ownerId)) pushIncrement("room", roomId, "owner_active_room", seconds);
+    if (micIds.has(ownerId)) pushIncrement("room", roomId, "owner_on_mic", seconds);
   }
+  await runBatched(db, stmts);
   // Derived room counts, from each member's accumulated seconds today.
   const secondsRows = await db.prepare(
     "SELECT user_id, active_seconds, mic_seconds FROM well_room_user_seconds WHERE room_id=? AND day_key=?"
@@ -295,7 +338,7 @@ export async function sampleWellProgress(db, roomId, ts = Date.now()) {
   let newOnline = 0;
   for (const row of secondsRows.results ?? []) {
     const userId = String(row.user_id);
-    const isNew = userId !== ownerId && await isNewToday(db, roomId, userId, ts);
+    const isNew = userId !== ownerId && isNewTodayLocal(userId);
     if (Number(row.active_seconds ?? 0) >= 15 * MINUTE) online15m += 1;
     if (isNew) {
       newOnline += 1;
@@ -303,12 +346,19 @@ export async function sampleWellProgress(db, roomId, ts = Date.now()) {
       if (Number(row.mic_seconds ?? 0) >= 5 * MINUTE) newMic5m += 1;
     }
   }
-  await setMax(db, "room", roomId, "owner_simultaneous_online", members.length, ts);
-  await setMax(db, "room", roomId, "owner_simultaneous_mic", micUsers.length, ts);
-  await setMax(db, "room", roomId, "owner_new_users_online", newOnline, ts);
-  await setMax(db, "room", roomId, "owner_users_online_15m", online15m, ts);
-  await setMax(db, "room", roomId, "owner_new_users_online_5m", newOnline5m, ts);
-  await setMax(db, "room", roomId, "owner_new_users_mic_5m", newMic5m, ts);
+  const peakStmts = [];
+  for (const [taskId, value] of [
+    ["owner_simultaneous_online", members.length],
+    ["owner_simultaneous_mic", micUsers.length],
+    ["owner_new_users_online", newOnline],
+    ["owner_users_online_15m", online15m],
+    ["owner_new_users_online_5m", newOnline5m],
+    ["owner_new_users_mic_5m", newMic5m],
+  ]) {
+    const stmt = setMaxStatement(db, "room", roomId, taskId, value, ts);
+    if (stmt) peakStmts.push(stmt);
+  }
+  await runBatched(db, peakStmts);
 }
 
 // --- Recharge (computed, not recorded) ---

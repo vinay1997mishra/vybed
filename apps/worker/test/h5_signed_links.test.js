@@ -1,5 +1,5 @@
 // H5 signed page links: the app mints a random one-time path via
-// /api/h5-sign (30s expiry, tied to the logged-in user) and loads the
+// /api/h5-sign (120s expiry, tied to the logged-in user) and loads the
 // page through it. Direct .html access is blocked; only the random path
 // serves .html, and only with a valid session token for the same user.
 import test from "node:test";
@@ -93,13 +93,13 @@ test("sign rejects keys that are not app H5 pages", async () => {
   }
 });
 
-test("sign returns a random path valid for ~30s", async () => {
+test("sign returns a random path valid for ~120s", async () => {
   const fx = await fixture();
   const before = Math.floor(Date.now() / 1000);
   const res = await mint(fx, "alice", "girls-party.html");
   assert.equal(res.status, 200, JSON.stringify(res.body));
   assert.match(res.body.url, new RegExp(`^https://test\\.invalid/assets/${ASSET_SECRET}/h5/[0-9a-f]{32}/girls-party\\.html$`));
-  assert.ok(res.body.exp >= before + 25 && res.body.exp <= before + 35, `exp=${res.body.exp} before=${before}`);
+  assert.ok(res.body.exp >= before + 115 && res.body.exp <= before + 125, `exp=${res.body.exp} before=${before}`);
   // A second mint gives a different random path for the same page.
   const res2 = await mint(fx, "alice", "girls-party.html");
   assert.notEqual(res2.body.url, res.body.url);

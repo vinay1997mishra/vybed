@@ -90,11 +90,19 @@ class H5WebView extends StatefulWidget {
     required this.page,
     this.onLoadError,
     this.state,
+    this.onContentTop,
   });
 
   final H5Page page;
   final VoidCallback? onLoadError;
   final AppState? state;
+
+  /// Reports the top edge (px from the WebView top) of the page's
+  /// `.topbar` once the page lays out. The game overlay uses it to park
+  /// its close (X) button just above the game content — the game is
+  /// bottom-anchored inside the WebView, so the overlay top is far above
+  /// the game on tall phones. Null = caller does not need it.
+  final ValueChanged<double>? onContentTop;
 
   @override
   State<H5WebView> createState() => H5WebViewState();
@@ -113,9 +121,17 @@ class H5WebViewState extends State<H5WebView> {
       ..setBackgroundColor(Colors.transparent)
       ..setNavigationDelegate(
         NavigationDelegate(
+          onPageFinished: (_) {
+            unawaited(_reportContentTop());
+            // Layout settles once images/fonts arrive — measure again
+            // so the reported top is the final one.
+            Future<void>.delayed(const Duration(milliseconds: 800), () {
+              if (mounted) unawaited(_reportContentTop());
+            });
+          },
           onWebResourceError: (WebResourceError error) {
             if (error.isForMainFrame != true || _failed) return;
-            // The signed URL may have expired (30s window on a slow
+            // The signed URL may have expired (120s window on a slow
             // network) — mint a fresh one and retry before failing.
             if (_loadAttempts < 3) {
               unawaited(_loadPage());
@@ -152,7 +168,7 @@ class H5WebViewState extends State<H5WebView> {
   }
 
   /// Loads the page through a freshly minted signed URL (random one-time
-  /// path, 30s expiry, tied to the logged-in user). If minting fails or
+  /// path, 120s expiry, tied to the logged-in user). If minting fails or
   /// the load fails, mints a fresh URL and retries — up to 3 attempts —
   /// before reporting the error.
   Future<void> _loadPage() async {
@@ -182,6 +198,23 @@ class H5WebViewState extends State<H5WebView> {
     _controller.loadRequest(url);
   }
 
+  /// Measures the page's `.topbar` top edge and reports it to
+  /// [H5WebView.onContentTop] (game overlay X placement). -1 = no topbar.
+  Future<void> _reportContentTop() async {
+    final callback = widget.onContentTop;
+    if (callback == null) return;
+    try {
+      final result = await _controller.runJavaScriptReturningResult(
+        "(function(){var el=document.querySelector('.topbar');"
+        "return el?el.getBoundingClientRect().top:-1;})()",
+      );
+      final top = (result as num?)?.toDouble();
+      if (mounted && top != null) callback(top);
+    } catch (_) {
+      // Measurement is best-effort; the caller falls back to the top.
+    }
+  }
+
   @override
   void didUpdateWidget(H5WebView oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -193,6 +226,7 @@ class H5WebViewState extends State<H5WebView> {
     if (oldWidget.page != widget.page) {
       _failed = false;
       _loadAttempts = 0;
+      widget.onContentTop?.call(-1);
       unawaited(_loadPage());
     }
   }
@@ -514,6 +548,9 @@ class GenericWebView extends StatefulWidget {
 class GenericWebViewState extends State<GenericWebView> {
   late final WebViewController _controller;
   bool _failed = false;
+  // Lamp page (Fix A2): show a spinner until the page finishes loading,
+  // so the overlay is never a blank box while the H5 + SVGA load.
+  bool _loading = true;
 
   @override
   void initState() {
@@ -523,7 +560,11 @@ class GenericWebViewState extends State<GenericWebView> {
       ..setBackgroundColor(Colors.transparent)
       ..setNavigationDelegate(
         NavigationDelegate(
+          onPageFinished: (_) {
+            if (mounted && _loading) setState(() => _loading = false);
+          },
           onWebResourceError: (WebResourceError error) {
+            if (mounted && _loading) setState(() => _loading = false);
             if (error.isForMainFrame == true && !_failed) {
               _failed = true;
               widget.onLoadError?.call();
@@ -539,13 +580,27 @@ class GenericWebViewState extends State<GenericWebView> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.url != widget.url) {
       _failed = false;
+      _loading = true;
       _controller.loadRequest(Uri.parse(widget.url));
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return WebViewWidget(controller: _controller);
+    return Stack(
+      children: [
+        WebViewWidget(controller: _controller),
+        if (_loading)
+          Container(
+            color: Colors.black.withValues(alpha: 0.35),
+            child: const Center(
+              child: CircularProgressIndicator(
+                color: Color(0xFFFFD76A),
+              ),
+            ),
+          ),
+      ],
+    );
   }
 }
 

@@ -95,6 +95,7 @@ const Map<String, String> kStoreFrameR2Png = <String, String>{
   'frame_purple_butterfly': 'frame-butterfly-dream.png',
   'frame_royal_love': 'frame-nature-flower.png',
   'frame_emerald_dragon': 'frame-emerald-dragon.png',
+  'frame_green_nature': 'frame-green-nature.png',
 };
 
 /// Chat bubble styleIds whose PNG stills live on R2 under `store/png/`
