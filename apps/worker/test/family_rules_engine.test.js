@@ -243,27 +243,33 @@ test("leave: member clears personal EXP, leader only when alone (disband)", asyn
   assert.equal(fx.sqlite.prepare("SELECT COUNT(*) AS c FROM families WHERE id=?").get(familyId).c, 0);
 });
 
-test("deputy limit: Lv.1 family allows 3 deputies, 4th fails", async () => {
+test("role limits: Lv.1 family allows 1 admin (0 managers), 2nd admin fails", async () => {
   const fx = await fixture();
   const leader = await makeUser(fx, "leader", { vipLevel: 6 });
   const familyId = await createFamily(fx, leader);
   const members = [];
-  for (let i = 0; i < 4; i += 1) {
+  for (let i = 0; i < 3; i += 1) {
     const id = await makeUser(fx, `member-${i}`);
     await joinFamily(fx, id, familyId);
     members.push(id);
   }
-  for (let i = 0; i < 3; i += 1) {
-    const res = await fx.request("/api/family/admin", {
-      method: "POST", userId: leader, body: { user_id: leader, target_user_id: members[i], admin: true },
-    });
-    assert.equal(res.status, 200, JSON.stringify(res.body));
-  }
-  const fourth = await fx.request("/api/family/admin", {
-    method: "POST", userId: leader, body: { user_id: leader, target_user_id: members[3], admin: true },
+  // Lv.1: 1 admin is allowed.
+  const first = await fx.request("/api/family/admin", {
+    method: "POST", userId: leader, body: { user_id: leader, target_user_id: members[0], admin: true },
   });
-  assert.equal(fourth.status, 400);
-  assert.equal(fourth.body.error, "family_deputy_limit");
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  // Lv.1: a 2nd admin fails with the new admin-limit error.
+  const second = await fx.request("/api/family/admin", {
+    method: "POST", userId: leader, body: { user_id: leader, target_user_id: members[1], admin: true },
+  });
+  assert.equal(second.status, 400);
+  assert.equal(second.body.error, "family_admin_limit");
+  // Lv.1: no manager at all.
+  const manager = await fx.request("/api/family/admin", {
+    method: "POST", userId: leader, body: { user_id: leader, target_user_id: members[2], role: "manager" },
+  });
+  assert.equal(manager.status, 400);
+  assert.equal(manager.body.error, "family_manager_limit");
 });
 
 test("member limit: Lv.1 family (60) refuses the 61st member", async () => {
@@ -512,9 +518,9 @@ test("lucky wheel spin: wins coins, credits wallet, records the win", async () =
   });
   assert.equal(res.status, 200, JSON.stringify(res.body));
   assert.equal(res.body.ok, true);
-  // One of the 8 segments (1.5x video values).
+  // One of the 8 Lv.1 segments (base x the Lv.1 level factor).
   assert.ok(
-    [34830, 43538, 58050, 72563, 87075, 108845, 145125, 217688].includes(
+    [104490, 130614, 174150, 217689, 261225, 326535, 435375, 653064].includes(
       res.body.coins,
     ),
   );
@@ -535,7 +541,7 @@ test("lucky wheel spin: wins coins, credits wallet, records the win", async () =
   assert.equal(detail.body.wheel.spins_left, 0);
   assert.equal(detail.body.wheel.draws_total, 5);
   assert.equal(detail.body.wheel.draws_left, 4);
-  assert.equal(detail.body.wheel.top_prize, 217688);
+  assert.equal(detail.body.wheel.top_prize, 653064);
 });
 
 test("lucky wheel spin: once per user per day, non-members cannot spin", async () => {
