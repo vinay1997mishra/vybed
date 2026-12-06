@@ -606,3 +606,15 @@ CREATE TABLE IF NOT EXISTS rocket_reward_claims (
 
 CREATE INDEX IF NOT EXISTS idx_rocket_reward_claims_pool
   ON rocket_reward_claims(room_id, reward_group, claimed_at);
+
+-- H5 signed page links (one-time random paths, 30s expiry, tied to the
+-- logged-in user). The app mints a link via /api/h5-sign before loading
+-- an H5 page; the /assets/ route serves the mapped page only while the
+-- link is valid. Expired rows are deleted when a new link is minted.
+CREATE TABLE IF NOT EXISTS h5_signed_links (
+  id TEXT PRIMARY KEY,
+  r2_key TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  exp INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);

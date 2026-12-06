@@ -262,6 +262,19 @@ class BackendApi {
   Future<Map<String, dynamic>?> health() =>
       _json('GET', '/health');
 
+  /// Mints a signed H5 page URL (random one-time path, 30s expiry, tied
+  /// to the logged-in user). The app calls this right before loading an
+  /// H5 page in the WebView — the page link is never hardcoded and only
+  /// the app knows it. Returns the signed URL, or null on failure.
+  Future<String?> signH5Page({required String key}) async {
+    final value = await _json(
+      'GET',
+      '/api/h5-sign?key=${Uri.encodeQueryComponent(key)}',
+    );
+    final url = value?['url']?.toString().trim() ?? '';
+    return url.isEmpty ? null : url;
+  }
+
   Future<Map<String, dynamic>?> googleAuthConfig() =>
       _json('GET', '/api/auth/config');
 

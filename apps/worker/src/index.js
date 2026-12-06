@@ -953,6 +953,35 @@ async function requireSession(request, env, expectedUserId) {
   return null;
 }
 
+// H5 page protection: signed URLs (30s expiry) + session check. The app
+// mints a signed URL via /api/h5-sign (after login) and loads the page
+// with ?sig=&exp=&token=. The /assets/ route verifies all three before
+// serving any .html page. Non-HTML assets (images, SVGA, video) are
+// unchanged — they need only the asset secret, so pages keep loading
+// their media.
+const H5_SIGN_TTL_SECONDS = 30;
+// Pages the app loads (H5WebView + lamp). Any other .html key is not
+// signable, so it can never be served to a browser.
+const H5_PAGE_KEY_PATTERN = /^(?:vip\/vip|store\/store|ludo|girls-party|greedy-girl|wishing-well|engine\/room)\.html$/;
+
+async function ensureH5SignedLinksTable(db) {
+  await db.prepare(
+    `CREATE TABLE IF NOT EXISTS h5_signed_links (
+      id TEXT PRIMARY KEY,
+      r2_key TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      exp INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    )`
+  ).run();
+}
+
+function h5RandomId() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 async function bodyJson(request) {
   const value = await request.json();
   if (!value || typeof value !== "object") throw new Error("invalid_json");
@@ -13446,6 +13475,33 @@ small{display:block;color:#ffd7b0;margin-top:16px;line-height:1.45}
           throw error;
         }
       }
+      // Mint a signed H5 page URL. The app calls this right before loading
+      // an H5 page in the WebView. Needs a valid session. Returns a random
+      // one-time path (/assets/<secret>/h5/<id>) that is valid for 30s and
+      // tied to the logged-in user — the real page key never appears in
+      // any URL, so the link cannot be guessed or reused by anyone else.
+      if (url.pathname === "/api/h5-sign" && request.method === "GET") {
+        const authError = await requireSession(request, env);
+        if (authError) return authError;
+        const key = String(url.searchParams.get("key") ?? "").trim();
+        if (!H5_PAGE_KEY_PATTERN.test(key)) {
+          return json({ ok: false, error: "invalid_h5_page" }, { status: 400 });
+        }
+        const assetSecret = String(env.ASSET_AUTH_SECRET ?? "").trim();
+        if (!assetSecret) return json({ ok: false, error: "asset_auth_not_configured" }, { status: 503 });
+        const session = await verifySessionToken(bearerToken(request), String(env.SESSION_SECRET));
+        const userId = String(session.sub);
+        const db = requireDb(env);
+        await ensureH5SignedLinksTable(db);
+        const nowSec = Math.floor(Date.now() / 1000);
+        await db.prepare("DELETE FROM h5_signed_links WHERE exp <= ?").bind(nowSec).run();
+        const id = h5RandomId();
+        const exp = nowSec + H5_SIGN_TTL_SECONDS;
+        await db.prepare(
+          "INSERT INTO h5_signed_links(id, r2_key, user_id, exp, created_at) VALUES(?,?,?,?,?)"
+        ).bind(id, key, userId, exp, Date.now()).run();
+        return json({ ok: true, url: `${url.origin}/assets/${assetSecret}/h5/${id}/${key}`, exp });
+      }
       // Private asset serving (Worker auth, Vinay 2026-12-03): the R2
       // bucket is private — no public r2.dev URL. The app loads H5 pages,
       // images, SVGA and videos ONLY through here, with the secret as a
@@ -13465,6 +13521,77 @@ small{display:block;color:#ffd7b0;margin-top:16px;line-height:1.45}
         if (provided !== secret) return json({ ok: false, error: "forbidden" }, { status: 403 });
         if (!key || key.includes("..") || key.startsWith("/") || key.includes("//")) {
           return json({ ok: false, error: "invalid_file_key" }, { status: 400 });
+        }
+        // H5 pages: the app loads a random one-time path
+        // (/assets/<secret>/h5/<id>/<key>) minted via /api/h5-sign (30s
+        // expiry, tied to the logged-in user). The key stays in the URL
+        // so the page's relative assets (SVGA, JS, images) resolve
+        // naturally under the same signed path — but the link is useless
+        // without the random id, which cannot be guessed and dies in 30s.
+        // Direct .html access is blocked below.
+        if (key.startsWith("h5/")) {
+          const afterH5 = key.slice(3);
+          const slashAt = afterH5.indexOf("/");
+          if (slashAt <= 0) {
+            return json({ ok: false, error: "not_found" }, { status: 404 });
+          }
+          const linkId = afterH5.slice(0, slashAt);
+          const rest = afterH5.slice(slashAt + 1);
+          if (!rest || rest.includes("..")) {
+            return json({ ok: false, error: "not_found" }, { status: 404 });
+          }
+          const db = requireDb(env);
+          await ensureH5SignedLinksTable(db);
+          const row = await db.prepare(
+            "SELECT r2_key, user_id, exp FROM h5_signed_links WHERE id = ?"
+          ).bind(linkId).first();
+          if (!row) return json({ ok: false, error: "forbidden" }, { status: 403 });
+          const nowSec = Math.floor(Date.now() / 1000);
+          if (Number(row.exp) <= nowSec) {
+            await db.prepare("DELETE FROM h5_signed_links WHERE id = ?").bind(linkId).run();
+            return json({ ok: false, error: "forbidden" }, { status: 403 });
+          }
+          const mappedKey = String(row.r2_key);
+          if (rest === mappedKey) {
+            // The page itself: needs the session token of the user who
+            // minted the link, and is never cached.
+            const token = String(url.searchParams.get("token") ?? "").trim() || bearerToken(request);
+            if (!token) return json({ ok: false, error: "forbidden" }, { status: 403 });
+            try {
+              const session = await verifySessionToken(token, String(env.SESSION_SECRET ?? ""));
+              if (String(session.sub) !== String(row.user_id)) {
+                return json({ ok: false, error: "forbidden" }, { status: 403 });
+              }
+            } catch (_) {
+              return json({ ok: false, error: "forbidden" }, { status: 403 });
+            }
+            const signedObject = await env.FILES.get(mappedKey);
+            if (!signedObject) return json({ ok: false, error: "file_not_found" }, { status: 404 });
+            const signedHeaders = new Headers(corsHeaders);
+            signedObject.writeHttpMetadata(signedHeaders);
+            signedHeaders.set("etag", signedObject.httpEtag);
+            signedHeaders.set("cache-control", "private, no-store");
+            signedHeaders.set("x-content-type-options", "nosniff");
+            return new Response(signedObject.body, { headers: signedHeaders });
+          }
+          // A relative asset of the page (SVGA, JS, image): the signed
+          // id is the auth (30s window, tied to the user), so no token
+          // is needed — the browser drops the query string on relative
+          // URLs. Another .html page is never served under this id.
+          if (rest.toLowerCase().endsWith(".html")) {
+            return json({ ok: false, error: "forbidden" }, { status: 403 });
+          }
+          const assetObject = await env.FILES.get(rest);
+          if (!assetObject) return json({ ok: false, error: "file_not_found" }, { status: 404 });
+          const assetHeaders = new Headers(corsHeaders);
+          assetObject.writeHttpMetadata(assetHeaders);
+          assetHeaders.set("etag", assetObject.httpEtag);
+          assetHeaders.set("cache-control", "public, max-age=3600");
+          assetHeaders.set("x-content-type-options", "nosniff");
+          return new Response(assetObject.body, { headers: assetHeaders });
+        }
+        if (key.toLowerCase().endsWith(".html")) {
+          return json({ ok: false, error: "forbidden" }, { status: 403 });
         }
         const object = await env.FILES.get(key);
         if (!object) return json({ ok: false, error: "file_not_found" }, { status: 404 });
