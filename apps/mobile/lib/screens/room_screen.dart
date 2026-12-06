@@ -231,7 +231,10 @@ class _RoomScreenState extends State<RoomScreen>
   bool roomPasswordSet = false;
   String? roomLockCode;
   bool amRoomAdmin = false;
-  String roomThemeId = 'dark';
+  // Official room theme is the default for new rooms (Mr. Wrong,
+  // 2026-12-06): 3D black dragon, red eyes, purple-gold. The server
+  // theme_id (if any) overrides this via _applyRoomSettings.
+  String roomThemeId = 'official';
   String? roomThemeAssetKey;
   String roomSeatThemeId = 'royal-gold';
   late String roomPartyMode;
@@ -1512,30 +1515,38 @@ class _RoomScreenState extends State<RoomScreen>
       kind: TopBannerKind.rocket,
       rocketLevel: level,
     );
-    final overlay = Overlay.maybeOf(context, rootOverlay: true);
-    if (overlay == null) return;
-
-    final previous = _rocketLaunchOverlay;
-    if (previous != null) {
-      previous.remove();
-      previous.dispose();
-      _rocketLaunchOverlay = null;
-    }
-
-    late final OverlayEntry entry;
-    entry = OverlayEntry(
-      builder: (_) => RoomRocketLaunchEffect(
-        level: level,
-        onFinished: () {
-          if (!identical(_rocketLaunchOverlay, entry)) return;
-          _rocketLaunchOverlay = null;
-          entry.remove();
-          entry.dispose();
-        },
+    // Flying rocket in H5 (Mr. Wrong, 2026-12-06: "H5 me" — "Bas ye
+    // udne wali rocket badal jayegi" — "Ab ye launch hogi"): the small
+    // rocket (42px, level colour) flies up, spins in a circle and fades
+    // away in the H5 page on R2, so it updates without a new APK.
+    // Rocket level page stays exactly as it is; everything else same.
+    _rocketLaunchOverlay?.remove();
+    _rocketLaunchOverlay = null;
+    final entry = OverlayEntry(
+      builder: (_) => IgnorePointer(
+        child: H5WebView(
+          page: H5Page.rocketFly,
+          queryParams: <String, String>{'level': level.toString()},
+          onLoadError: () {
+            final overlay = _rocketLaunchOverlay;
+            _rocketLaunchOverlay = null;
+            overlay?.remove();
+            overlay?.dispose();
+          },
+        ),
       ),
     );
     _rocketLaunchOverlay = entry;
-    overlay.insert(entry);
+    Overlay.of(context).insert(entry);
+    // The H5 animation runs 2.5s — remove the overlay just after it ends.
+    Future<void>.delayed(const Duration(milliseconds: 2800), () {
+      final overlay = _rocketLaunchOverlay;
+      if (overlay == entry) {
+        _rocketLaunchOverlay = null;
+        overlay?.remove();
+        overlay?.dispose();
+      }
+    });
   }
 
   String _formatRocketRewardCoins(int value) => value.toString().replaceAllMapped(
@@ -1582,7 +1593,7 @@ class _RoomScreenState extends State<RoomScreen>
         barrierDismissible: true,
         builder: (dialogContext) => StatefulBuilder(
           builder: (context, setDialogState) => AlertDialog(
-            backgroundColor: const Color(0xFF08173E),
+            backgroundColor: const Color(0xFF37275C),
             surfaceTintColor: Colors.transparent,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(22),
@@ -1990,9 +2001,11 @@ class _RoomScreenState extends State<RoomScreen>
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: SafeArea(
         child: SizedBox(
           height: MediaQuery.sizeOf(sheetContext).height * .85,
           child: ListView(
@@ -2075,6 +2088,7 @@ class _RoomScreenState extends State<RoomScreen>
             ],
           ),
         ),
+        ),
       ),
     );
   }
@@ -2098,15 +2112,18 @@ class _RoomScreenState extends State<RoomScreen>
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: SafeArea(
         child: DefaultTabController(
           length: 2,
           child: SizedBox(
             height: MediaQuery.sizeOf(sheetContext).height * .88,
             child: _MembershipCenterSheet(state: this),
           ),
+        ),
         ),
       ),
     );
@@ -2122,9 +2139,11 @@ class _RoomScreenState extends State<RoomScreen>
     final newName = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => StatefulBuilder(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: StatefulBuilder(
         builder: (sheetContext, refresh) {
           return SafeArea(
             child: Padding(
@@ -2241,6 +2260,7 @@ class _RoomScreenState extends State<RoomScreen>
             ),
           );
         },
+        ),
       ),
     );
     if (newName != null && mounted) {
@@ -2259,9 +2279,11 @@ class _RoomScreenState extends State<RoomScreen>
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => StatefulBuilder(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: StatefulBuilder(
         builder: (sheetContext, refresh) => SafeArea(
           child: SizedBox(
             height: MediaQuery.sizeOf(sheetContext).height * .7,
@@ -2352,6 +2374,7 @@ class _RoomScreenState extends State<RoomScreen>
               ],
             ),
           ),
+        ),
         ),
       ),
     );
@@ -3943,7 +3966,7 @@ class _RoomScreenState extends State<RoomScreen>
             return Container(
               height: sheetHeight,
               decoration: const BoxDecoration(
-                color: Color(0xFF10192D),
+                gradient: TinniPalette.pageGradient,
                 borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
               ),
               clipBehavior: Clip.antiAlias,
@@ -4425,7 +4448,7 @@ class _RoomScreenState extends State<RoomScreen>
                   ),
                   Container(
                     decoration: const BoxDecoration(
-                      color: Color(0xFF10192D),
+                      gradient: TinniPalette.pageGradient,
                       border: Border(
                         top: BorderSide(color: Color(0xFF28364E), width: 1),
                       ),
@@ -4853,8 +4876,10 @@ class _RoomScreenState extends State<RoomScreen>
       await showModalBottomSheet<void>(
         context: context,
         showDragHandle: true,
-        backgroundColor: TinniPalette.nearBlack,
-        builder: (actionContext) => SafeArea(
+        backgroundColor: Colors.transparent,
+        builder: (actionContext) => Container(
+          decoration: TinniPalette.sheetDecoration,
+          child: SafeArea(
           child: Wrap(
             children: [
               if (isRoomHost && !targetIsOwner)
@@ -4980,6 +5005,7 @@ class _RoomScreenState extends State<RoomScreen>
                   title: Text('No room controls available'),
                 ),
             ],
+          ),
           ),
         ),
       );
@@ -5926,9 +5952,11 @@ class _RoomScreenState extends State<RoomScreen>
   }) async {
     final choice = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -5943,6 +5971,7 @@ class _RoomScreenState extends State<RoomScreen>
               onTap: () => Navigator.pop(sheetContext, 'report'),
             ),
           ],
+        ),
         ),
       ),
     );
@@ -5980,9 +6009,11 @@ class _RoomScreenState extends State<RoomScreen>
     final submitted = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => StatefulBuilder(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: StatefulBuilder(
         builder: (sheetContext, refresh) => SafeArea(
           child: Padding(
             padding: EdgeInsets.only(
@@ -6166,6 +6197,7 @@ class _RoomScreenState extends State<RoomScreen>
             ),
           ),
         ),
+        ),
       ),
     );
     final reasonText = reasonController.text.trim();
@@ -6222,9 +6254,11 @@ class _RoomScreenState extends State<RoomScreen>
     }
     final seat = await showModalBottomSheet<int>(
       context: context,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: SafeArea(
         child: ListView(
           shrinkWrap: true,
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 18),
@@ -6250,6 +6284,7 @@ class _RoomScreenState extends State<RoomScreen>
                 onTap: () => Navigator.pop(sheetContext, value),
               ),
           ],
+        ),
         ),
       ),
     );
@@ -6311,10 +6346,12 @@ class _RoomScreenState extends State<RoomScreen>
     try {
       await showModalBottomSheet<void>(
         context: context,
-        backgroundColor: TinniPalette.nearBlack,
+        backgroundColor: Colors.transparent,
         showDragHandle: true,
         isScrollControlled: true,
-        builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext) => Container(
+          decoration: TinniPalette.sheetDecoration,
+          child: StatefulBuilder(
           builder: (sheetContext, refresh) {
             final query = searchController.text.trim();
             final visible = query.isEmpty
@@ -6454,6 +6491,7 @@ class _RoomScreenState extends State<RoomScreen>
               ),
             );
           },
+          ),
         ),
       );
     } finally {
@@ -6471,9 +6509,11 @@ class _RoomScreenState extends State<RoomScreen>
       await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => StatefulBuilder(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: StatefulBuilder(
         builder: (sheetContext, refresh) => SafeArea(
           child: SizedBox(
             height: MediaQuery.sizeOf(sheetContext).height * .62,
@@ -6646,6 +6686,7 @@ class _RoomScreenState extends State<RoomScreen>
               ],
             ),
           ),
+        ),
         ),
       ),
       );
@@ -7174,9 +7215,11 @@ class _RoomScreenState extends State<RoomScreen>
         'Join my room "$roomName" on VybeD! Room ID: $roomId';
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
           child: Column(
@@ -7249,6 +7292,7 @@ class _RoomScreenState extends State<RoomScreen>
             ],
           ),
         ),
+        ),
       ),
     );
   }
@@ -7298,6 +7342,8 @@ class _RoomScreenState extends State<RoomScreen>
   }
 
   Color get _roomThemeColor => switch (roomThemeId) {
+    // Official theme: dark purple base behind the dragon image.
+    'official' => const Color(0xA61E0B33),
     'midnight' => const Color(0xA6111B32),
     'rose' => const Color(0xA632192B),
     'forest' => const Color(0xA614281F),
@@ -7336,9 +7382,11 @@ class _RoomScreenState extends State<RoomScreen>
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => StatefulBuilder(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: StatefulBuilder(
         builder: (sheetContext, refresh) => SafeArea(
           child: SizedBox(
             height: MediaQuery.sizeOf(sheetContext).height * .88,
@@ -7352,6 +7400,7 @@ class _RoomScreenState extends State<RoomScreen>
             ),
           ),
         ),
+        ),
       ),
     );
   }
@@ -7362,9 +7411,11 @@ class _RoomScreenState extends State<RoomScreen>
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => StatefulBuilder(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: StatefulBuilder(
         builder: (sheetContext, refresh) => SafeArea(
           child: SizedBox(
             height: MediaQuery.sizeOf(sheetContext).height * .88,
@@ -7373,6 +7424,7 @@ class _RoomScreenState extends State<RoomScreen>
               onRefresh: () => refresh(() {}),
             ),
           ),
+        ),
         ),
       ),
     );
@@ -7675,9 +7727,11 @@ class _RoomScreenState extends State<RoomScreen>
     if (!isRoomHost) return;
     final selected = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -7707,6 +7761,7 @@ class _RoomScreenState extends State<RoomScreen>
             ),
           ],
         ),
+        ),
       ),
     );
     if (selected != null) await _setMicMode(selected);
@@ -7716,9 +7771,11 @@ class _RoomScreenState extends State<RoomScreen>
     if (!isRoomHost) return;
     final selected = await showModalBottomSheet<int>(
       context: context,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -7754,6 +7811,7 @@ class _RoomScreenState extends State<RoomScreen>
               onChanged: (value) => Navigator.pop(sheetContext, value),
             ),
           ],
+        ),
         ),
       ),
     );
@@ -7804,9 +7862,11 @@ class _RoomScreenState extends State<RoomScreen>
     if (!mounted) return;
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => StatefulBuilder(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: StatefulBuilder(
         builder: (sheetContext, refresh) => SafeArea(
           child: SizedBox(
             height: MediaQuery.sizeOf(sheetContext).height * .58,
@@ -7918,6 +7978,7 @@ class _RoomScreenState extends State<RoomScreen>
             ),
           ),
         ),
+        ),
       ),
     );
   }
@@ -7949,9 +8010,11 @@ class _RoomScreenState extends State<RoomScreen>
 
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: SafeArea(
         key: const Key('reference-seat-control-panel'),
         child: ListView(
           shrinkWrap: true,
@@ -8111,6 +8174,7 @@ class _RoomScreenState extends State<RoomScreen>
               ),
           ],
         ),
+        ),
       ),
     );
   }
@@ -8250,9 +8314,11 @@ class _RoomScreenState extends State<RoomScreen>
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => StatefulBuilder(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: StatefulBuilder(
         builder: (sheetContext, refresh) => SafeArea(
           child: SizedBox(
             height: MediaQuery.sizeOf(sheetContext).height * .72,
@@ -8493,6 +8559,7 @@ class _RoomScreenState extends State<RoomScreen>
               ],
             ),
           ),
+        ),
         ),
       ),
     );
@@ -8947,9 +9014,11 @@ class _RoomScreenState extends State<RoomScreen>
     }
     final selected = await showModalBottomSheet<int>(
       context: context,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: SafeArea(
         child: ListView(
           shrinkWrap: true,
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 18),
@@ -8983,6 +9052,7 @@ class _RoomScreenState extends State<RoomScreen>
               ],
             ),
           ],
+        ),
         ),
       ),
     );
@@ -9153,10 +9223,12 @@ class _RoomScreenState extends State<RoomScreen>
     if (!mounted) return;
     final selected = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
       isScrollControlled: true,
-      builder: (sheetContext) => SafeArea(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: SafeArea(
         child: SizedBox(
           height: MediaQuery.sizeOf(sheetContext).height * .72,
           child: ListView(
@@ -9213,6 +9285,7 @@ class _RoomScreenState extends State<RoomScreen>
             ],
           ),
         ),
+        ),
       ),
     );
     if (selected == null) return;
@@ -9242,9 +9315,11 @@ class _RoomScreenState extends State<RoomScreen>
     if (!isRoomHost) return;
     final selected = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -9277,6 +9352,7 @@ class _RoomScreenState extends State<RoomScreen>
               ),
             const SizedBox(height: 8),
           ],
+        ),
         ),
       ),
     );
@@ -9325,9 +9401,11 @@ class _RoomScreenState extends State<RoomScreen>
     final confirmed = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => StatefulBuilder(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: StatefulBuilder(
         builder: (sheetContext, refresh) => SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 18),
@@ -9444,6 +9522,7 @@ class _RoomScreenState extends State<RoomScreen>
             ),
           ),
         ),
+        ),
       ),
     );
     if (confirmed != true || !mounted) return;
@@ -9521,9 +9600,11 @@ class _RoomScreenState extends State<RoomScreen>
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => DefaultTabController(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: DefaultTabController(
         length: 4,
         child: SafeArea(
           child: SizedBox(
@@ -9735,6 +9816,7 @@ class _RoomScreenState extends State<RoomScreen>
               ],
             ),
           ),
+        ),
         ),
       ),
     );
@@ -10463,9 +10545,11 @@ class _RoomScreenState extends State<RoomScreen>
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => DraggableScrollableSheet(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: DraggableScrollableSheet(
         initialChildSize: .92,
         minChildSize: .5,
         maxChildSize: .96,
@@ -10473,6 +10557,7 @@ class _RoomScreenState extends State<RoomScreen>
         builder: (_, scrollController) => _RoomThemeStoreSheet(
           state: this,
           scrollController: scrollController,
+        ),
         ),
       ),
     );
@@ -10483,9 +10568,11 @@ class _RoomScreenState extends State<RoomScreen>
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => DraggableScrollableSheet(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: DraggableScrollableSheet(
         initialChildSize: .55,
         minChildSize: .4,
         maxChildSize: .92,
@@ -10493,6 +10580,7 @@ class _RoomScreenState extends State<RoomScreen>
         builder: (_, scrollController) => _RoomActivitiesSheet(
           state: this,
           scrollController: scrollController,
+        ),
         ),
       ),
     );
@@ -11602,10 +11690,12 @@ class _RoomScreenState extends State<RoomScreen>
     ];
     final result = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
       isScrollControlled: true,
-      builder: (sheetContext) => SafeArea(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: SafeArea(
         child: DefaultTabController(
           length: 4,
           child: Padding(
@@ -11746,6 +11836,7 @@ class _RoomScreenState extends State<RoomScreen>
               ],
             ),
           ),
+        ),
         ),
       ),
     );
@@ -12030,6 +12121,18 @@ class _RoomScreenState extends State<RoomScreen>
       ),
       body: Stack(
         children: [
+          // Official room theme (Mr. Wrong, 2026-12-06): bundled 3D black
+          // dragon image as the room background. A server custom theme
+          // (roomThemeAssetKey) paints over it when present.
+          if (roomThemeId == 'official')
+            Positioned.fill(
+              child: Image.asset(
+                'assets/images/room_theme_official.webp',
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) =>
+                    const ColoredBox(color: Color(0xA61E0B33)),
+              ),
+            ),
           if (roomThemeAssetKey != null)
             Positioned.fill(
               child: Image(
@@ -13629,7 +13732,7 @@ class _RoomScreenState extends State<RoomScreen>
             // reference app ka bottom bar dark purple, semi-transparent).
             padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
             decoration: BoxDecoration(
-              color: const Color(0xFF1E0B33).withValues(alpha: 0.85),
+              color: const Color(0xFF1E0B33).withValues(alpha: 0.5),
               border: Border(top: BorderSide(color: TinniPalette.bronze)),
             ),
             child: Row(
@@ -14016,6 +14119,13 @@ class _RoomThemeItem {
 }
 
 const List<_RoomThemeItem> _roomThemeStoreItems = [
+  // Official theme (Mr. Wrong, 2026-12-06): free, default for new rooms.
+  // Display name is "VybeD" — the word "Official" stays off the UI.
+  _RoomThemeItem(
+      id: 'official',
+      name: 'VybeD',
+      price: 0,
+      colors: [Color(0xFF1E0B33), Color(0xFF8B5D82)]),
   _RoomThemeItem(
       id: 'halloween',
       name: 'Halloween',
@@ -14100,7 +14210,10 @@ class _RoomThemeStoreSheetState extends State<_RoomThemeStoreSheet> {
   }
 
   Future<void> _previewTheme(_RoomThemeItem theme) async {
-    final owned = theme.id == 'default' || await _isThemeOwned(theme.id);
+    // Official theme is free (default for new rooms) — never purchased.
+    final owned = theme.id == 'default' ||
+        theme.id == 'official' ||
+        await _isThemeOwned(theme.id);
     if (!mounted) return;
     final use = await showDialog<bool>(
       context: context,
@@ -14186,7 +14299,10 @@ class _RoomThemeStoreSheetState extends State<_RoomThemeStoreSheet> {
     if (ok) {
       Navigator.pop(context);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${theme.name} theme applied for 7 days')),
+        SnackBar(
+            content: Text(theme.id == 'official'
+                ? '${theme.name} theme applied'
+                : '${theme.name} theme applied for 7 days')),
       );
     }
   }
@@ -14262,7 +14378,10 @@ class _RoomThemeStoreSheetState extends State<_RoomThemeStoreSheet> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: TinniPalette.nearBlack,
+      decoration: const BoxDecoration(
+        gradient: TinniPalette.pageGradient,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
       child: ListView(
         controller: widget.scrollController,
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
@@ -14353,7 +14472,8 @@ class _RoomThemeStoreSheetState extends State<_RoomThemeStoreSheet> {
                 final theme = _roomThemeStoreItems[index];
                 return _themeCard(
                   name: theme.name,
-                  priceLabel: '${theme.price}/7 days',
+                  priceLabel:
+                      theme.price == 0 ? null : '${theme.price}/7 days',
                   colors: theme.colors,
                   selected: _s.roomThemeId == theme.id,
                   onTap: () => _previewTheme(theme),
@@ -14531,7 +14651,10 @@ class _RoomActivitiesSheetState extends State<_RoomActivitiesSheet> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: TinniPalette.nearBlack,
+      decoration: const BoxDecoration(
+        gradient: TinniPalette.pageGradient,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
       child: ListView(
         controller: widget.scrollController,
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
@@ -14867,7 +14990,7 @@ class _RoomMusicPlayerBarState extends State<_RoomMusicPlayerBar> {
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
       decoration: BoxDecoration(
-        color: const Color(0xFF1E0B33).withValues(alpha: 0.95),
+        color: const Color(0xFF1E0B33).withValues(alpha: 0.5),
         border: Border(
           top: BorderSide(color: TinniPalette.bronze),
         ),
@@ -15906,9 +16029,11 @@ class _MembershipCenterSheetState extends State<_MembershipCenterSheet> {
     if (!mounted) return;
     final picked = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -15938,6 +16063,7 @@ class _MembershipCenterSheetState extends State<_MembershipCenterSheet> {
             ),
             const SizedBox(height: 8),
           ],
+        ),
         ),
       ),
     );

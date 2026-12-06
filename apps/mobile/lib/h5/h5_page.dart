@@ -22,6 +22,7 @@ enum H5Page {
   girlsParty,
   greedyGirl,
   voice,
+  rocketFly,
 }
 
 /// Resolves an [H5Page] to its backend URL.
@@ -43,6 +44,7 @@ class H5Urls {
       H5Page.girlsParty => 'girls-party.html',
       H5Page.greedyGirl => 'greedy-girl.html',
       H5Page.voice => 'engine/room.html',
+      H5Page.rocketFly => 'rocket-fly.html',
     };
   }
 
@@ -55,6 +57,7 @@ class H5Urls {
       H5Page.girlsParty => '/girls-party.html',
       H5Page.greedyGirl => '/greedy-girl.html',
       H5Page.voice => '/engine/room.html',
+      H5Page.rocketFly => '/rocket-fly.html',
     };
     // Fresh load every time: H5 lives on the backend (R2) and must update
     // without a new APK. A timestamp makes each load a unique URL, so the
@@ -71,6 +74,7 @@ class H5Urls {
       H5Page.girlsParty => 'Girls Party',
       H5Page.greedyGirl => 'Greedy Girl',
       H5Page.voice => 'Voice Room',
+      H5Page.rocketFly => 'Rocket',
     };
   }
 }
@@ -91,11 +95,15 @@ class H5WebView extends StatefulWidget {
     this.onLoadError,
     this.state,
     this.onContentTop,
+    this.queryParams,
   });
 
   final H5Page page;
   final VoidCallback? onLoadError;
   final AppState? state;
+
+  /// Extra query params for the page (e.g. rocket level for rocket-fly).
+  final Map<String, String>? queryParams;
 
   /// Reports the top edge (px from the WebView top) of the page's
   /// `.topbar` once the page lays out. The game overlay uses it to park
@@ -194,6 +202,7 @@ class H5WebViewState extends State<H5WebView> {
       if (token != null && token.trim().isNotEmpty)
         'token': token.trim(),
       't': t,
+      ...?widget.queryParams,
     });
     _controller.loadRequest(url);
   }

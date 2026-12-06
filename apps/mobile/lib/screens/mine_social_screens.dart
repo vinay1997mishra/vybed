@@ -1765,8 +1765,10 @@ class _CpScreenState extends State<CpScreen> {
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
-      backgroundColor: TinniPalette.nearBlack,
-      builder: (sheetContext) => SafeArea(
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: SafeArea(
         child: ListView(
           shrinkWrap: true,
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
@@ -1809,6 +1811,7 @@ class _CpScreenState extends State<CpScreen> {
           ],
         ),
       ),
+      ),
     );
   }
 
@@ -1842,8 +1845,10 @@ class _CpScreenState extends State<CpScreen> {
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
-      backgroundColor: TinniPalette.nearBlack,
-      builder: (sheetContext) => SafeArea(
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: SafeArea(
         child: ListView(
           shrinkWrap: true,
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
@@ -1918,6 +1923,7 @@ class _CpScreenState extends State<CpScreen> {
           ],
         ),
       ),
+      ),
     );
   }
 
@@ -1926,8 +1932,10 @@ class _CpScreenState extends State<CpScreen> {
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
-      backgroundColor: TinniPalette.nearBlack,
-      builder: (sheetContext) => SafeArea(
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: SafeArea(
         child: FractionallySizedBox(
           heightFactor: .78,
           child: ListView(
@@ -1996,6 +2004,7 @@ class _CpScreenState extends State<CpScreen> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

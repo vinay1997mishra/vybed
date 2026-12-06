@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../ui/tinni_style.dart';
 import '../widgets/level_medal.dart';
 import '../widgets/vip_badge_video.dart';
 
@@ -11,10 +12,10 @@ class MedalGalleryScreen extends StatelessWidget {
     return DefaultTabController(
       length: _tabs.length,
       child: Scaffold(
-        backgroundColor: const Color(0xFF090D1D),
+        backgroundColor: const Color(0xFF37275C),
         appBar: AppBar(
           title: const Text('Medal Collection'),
-          backgroundColor: const Color(0xFF10152B),
+          backgroundColor: const Color(0xFF37275C),
           bottom: TabBar(
             isScrollable: true,
             indicatorColor: const Color(0xFF9C8CFF),
@@ -27,12 +28,8 @@ class MedalGalleryScreen extends StatelessWidget {
           ),
         ),
         body: DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF111A37), Color(0xFF17102D), Color(0xFF090D1D)],
-            ),
+          decoration: const BoxDecoration(
+            gradient: TinniPalette.pageGradient,
           ),
           child: TabBarView(
             children: [
@@ -262,7 +259,7 @@ class _MedalGrid extends StatelessWidget {
     showDialog<void>(
       context: context,
       builder: (dialogContext) => Dialog(
-        backgroundColor: const Color(0xFF11172C),
+        backgroundColor: const Color(0xFF37275C),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
         ),

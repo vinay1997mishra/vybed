@@ -598,12 +598,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           gradient: const LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            // 60% transparent bar (Mr. Wrong, 2026-12-06): the
+            // 50% transparent bar (Mr. Wrong, 2026-12-06): the
             // purple-gold background shows through.
             colors: [
-              Color(0x6615152F),
-              Color(0x660A0D24),
-              Color(0x66030518),
+              Color(0x8015152F),
+              Color(0x800A0D24),
+              Color(0x80030518),
             ],
           ),
           border: Border(
@@ -1139,11 +1139,14 @@ class _RoomsHomeState extends State<_RoomsHome> {
     final draft = await showModalBottomSheet<_CreateRoomDraft>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (_) => _CreateRoomSheet(
+      builder: (_) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: _CreateRoomSheet(
         maxSeats: VipPolicy.maxRoomSeats(state.vipLevel),
         canMakeVipOnly: state.vipIsActive && state.vipLevel >= 10,
+      ),
       ),
     );
     if (draft == null || !context.mounted) return;
@@ -1500,9 +1503,11 @@ class _RoomsHomeState extends State<_RoomsHome> {
   Future<void> _showHomeNotifications() async {
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: SafeArea(
         child: SizedBox(
           height: MediaQuery.sizeOf(sheetContext).height * .62,
           child: Column(
@@ -1549,6 +1554,7 @@ class _RoomsHomeState extends State<_RoomsHome> {
             ],
           ),
         ),
+      ),
       ),
     );
   }
@@ -3092,9 +3098,11 @@ class _CreateRoomSheetState extends State<_CreateRoomSheet> {
   Future<void> _pickPhoto() async {
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: SafeArea(
         child: Wrap(
           children: [
             ListTile(
@@ -3109,6 +3117,7 @@ class _CreateRoomSheetState extends State<_CreateRoomSheet> {
             ),
           ],
         ),
+      ),
       ),
     );
     if (source == null) return;

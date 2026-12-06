@@ -38,7 +38,7 @@ class VipScreen extends StatelessWidget {
         return Scaffold(
           backgroundColor: Colors.transparent,
           appBar: AppBar(
-            backgroundColor: Colors.transparent,
+            backgroundColor: const Color(0x80000000),
             title: const Text('VIP'),
             actions: [
               IconButton(
@@ -840,7 +840,7 @@ class _IdentificationSection extends StatelessWidget {
     showDialog<void>(
       context: context,
       builder: (_) => AlertDialog(
-        backgroundColor: const Color(0xFF141414),
+        backgroundColor: const Color(0xFF37275C),
         title: Text('VIP $level Avatar Frame'),
         content: Center(
           heightFactor: 1,
@@ -864,7 +864,7 @@ class _IdentificationSection extends StatelessWidget {
     showDialog<void>(
       context: context,
       builder: (_) => AlertDialog(
-        backgroundColor: const Color(0xFF141414),
+        backgroundColor: const Color(0xFF37275C),
         title: Text(
           level >= 5 ? 'VIP $level Entrance Effect' : 'Entrance Effects',
         ),
@@ -1170,7 +1170,7 @@ class VipRulesScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: Colors.transparent,
       appBar: AppBar(
-        backgroundColor: Colors.transparent,
+        backgroundColor: const Color(0x80000000),
         title: const Text('VIP Rules'),
       ),
       body: ListView(

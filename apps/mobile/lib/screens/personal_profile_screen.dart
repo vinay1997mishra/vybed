@@ -109,9 +109,11 @@ class _PersonalProfileScreenState extends State<PersonalProfileScreen> {
   Future<void> pickAvatar() async {
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: SafeArea(
         child: Wrap(
           children: [
             ListTile(
@@ -128,6 +130,7 @@ class _PersonalProfileScreenState extends State<PersonalProfileScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
     if (source == null) return;
@@ -187,9 +190,11 @@ class _PersonalProfileScreenState extends State<PersonalProfileScreen> {
 
   Future<ImageSource?> _chooseMediaSource() => showModalBottomSheet<ImageSource>(
         context: context,
-        backgroundColor: TinniPalette.nearBlack,
+        backgroundColor: Colors.transparent,
         showDragHandle: true,
-        builder: (sheetContext) => SafeArea(
+        builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: SafeArea(
           child: Wrap(
             children: [
               ListTile(
@@ -210,6 +215,7 @@ class _PersonalProfileScreenState extends State<PersonalProfileScreen> {
               ),
             ],
           ),
+        ),
         ),
       );
 

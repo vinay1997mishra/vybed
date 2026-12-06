@@ -107,8 +107,10 @@ class _GiftsScreenState extends State<GiftsScreen> {
     return showModalBottomSheet<RoomSummary>(
       context: context,
       showDragHandle: true,
-      backgroundColor: TinniPalette.nearBlack,
-      builder: (sheetContext) => SafeArea(
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: SafeArea(
         child: ListView(
           shrinkWrap: true,
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 18),
@@ -145,6 +147,7 @@ class _GiftsScreenState extends State<GiftsScreen> {
           ],
         ),
       ),
+      ),
     );
   }
 
@@ -165,8 +168,10 @@ class _GiftsScreenState extends State<GiftsScreen> {
     return showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       showDragHandle: true,
-      backgroundColor: TinniPalette.nearBlack,
-      builder: (sheetContext) => SafeArea(
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: SafeArea(
         child: ListView(
           shrinkWrap: true,
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 18),
@@ -212,6 +217,7 @@ class _GiftsScreenState extends State<GiftsScreen> {
               ),
           ],
         ),
+      ),
       ),
     );
   }
