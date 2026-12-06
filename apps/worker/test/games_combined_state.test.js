@@ -74,7 +74,7 @@ function makeApi(ts) {
 }
 
 test('Girls Party: separate round / my-bets / history calls carry their own slices', async () => {
-  const ts = 270000; // Mid-betting window of round 10 (starts 260000, bets close 281000).
+  const ts = 360000; // Mid-betting window of round 10 (starts 350000, bets close 375000).
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
   const db = new D1(sqlite);
@@ -140,7 +140,7 @@ test('Girls Party: separate round / my-bets / history calls carry their own slic
 });
 
 test('Greedy Girl: separate round / my-bets / history calls carry their own slices', async () => {
-  const ts = 191000;
+  const ts = 215000; // Mid-betting window of round 5 (starts 200000, bets close 230000).
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
   const db = new D1(sqlite);
@@ -222,7 +222,7 @@ test('round read still opens when settlement fails (2026-11-23: no game opened a
   // "Game unavailable · Retry" forever. The round is time-derived, so the
   // read must survive: the next tick / bet retries the settle. The trigger
   // below makes every settle write fail deterministically.
-  const ts = 270000;
+  const ts = 360000; // Mid-betting window of round 10 (starts 350000, bets close 375000).
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
   const db = new D1(sqlite);
@@ -248,7 +248,7 @@ test('round read still opens when settlement fails (2026-11-23: no game opened a
   assert.equal(fruitRound.round.betting_open, true);
   assert.ok(Array.isArray(fruitRound.config.bet_amounts));
 
-  const greedyRound = await api.greedyGirlRoundState(db, 191000);
+  const greedyRound = await api.greedyGirlRoundState(db, 215000); // Mid-betting window of round 5 (starts 200000, bets close 230000).
   assert.equal(greedyRound.ok, true);
   assert.equal(typeof greedyRound.round.round_id, 'number');
   assert.equal(greedyRound.round.phase, 'betting');

@@ -1984,8 +1984,8 @@ _FrameTheme _themeFor(String? styleId, int level) => switch (styleId) {
           'royal_love',
         ),
       'frame_green_nature' => const _FrameTheme(
-          <Color>[Color(0xFFFFD37A), Color(0xFFFF5B20), Color(0xFF9E1B18)],
-          'royal_wings',
+          <Color>[Color(0xFF8DFFB0), Color(0xFF2FBF71), Color(0xFF0B6B3A)],
+          'nature',
         ),
       'frame_neon_butterfly' => const _FrameTheme(
           <Color>[Color(0xFFB8FFFF), Color(0xFF38DFFF), Color(0xFF873BFF)],

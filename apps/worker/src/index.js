@@ -953,13 +953,20 @@ async function requireSession(request, env, expectedUserId) {
   return null;
 }
 
-// H5 page protection: signed URLs (30s expiry) + session check. The app
+// H5 page protection: signed URLs (120s expiry) + session check. The app
 // mints a signed URL via /api/h5-sign (after login) and loads the page
 // with ?sig=&exp=&token=. The /assets/ route verifies all three before
 // serving any .html page. Non-HTML assets (images, SVGA, video) are
 // unchanged — they need only the asset secret, so pages keep loading
 // their media.
-const H5_SIGN_TTL_SECONDS = 30;
+const H5_SIGN_TTL_SECONDS = 120;
+// Verified signed links, cached in memory so each relative asset of a
+// page (SVGA, JS, images — ~10 requests under the same id) does not cost
+// a D1 lookup. An entry is only usable while its exp is in the future —
+// a D1 row can only disappear early by expiring, which the exp check
+// already covers — so a cached entry can never outlive the row. Workers
+// recycle isolates, so this is best-effort: a miss always re-checks D1.
+const h5LinkCache = new Map(); // id -> { r2Key, userId, exp }
 // Pages the app loads (H5WebView + lamp). Any other .html key is not
 // signable, so it can never be served to a browser.
 const H5_PAGE_KEY_PATTERN = /^(?:vip\/vip|store\/store|ludo|girls-party|greedy-girl|wishing-well|engine\/room)\.html$/;
@@ -3324,13 +3331,17 @@ async function ensureGiftEventsIdempotencyColumn(db) {
 }
 
 const WEEKLY_SIGN_IN_REWARDS = Object.freeze([
-  70000,
-  90000,
-  100000,
-  120000,
-  150000,
-  180000,
-  250000,
+  // (Mr. Wrong, 2026-12-06: "starting me jo weekly rewards hain uske
+  // coins badha de 1st day 1m, 700k, 1m, 1.2m, 1m, 1.4m, 2m" — exact
+  // values as he said them, including Day 2 lower than Day 1 and
+  // Days 3 and 5 equal to Day 1.)
+  1000000,
+  700000,
+  1000000,
+  1200000,
+  1000000,
+  1400000,
+  2000000,
 ]);
 const WEEKLY_SIGN_IN_DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -4277,9 +4288,17 @@ async function secureDieRoll() {
   return Number(values[0] % 6) + 1;
 }
 
-const FRUIT_PARTY_ROUND_MS = 21000;
+const FRUIT_PARTY_ROUND_MS = 25000;
 const FRUIT_PARTY_RESULT_MS = 5000;
-const FRUIT_PARTY_CYCLE_MS = FRUIT_PARTY_ROUND_MS + FRUIT_PARTY_RESULT_MS;
+// (Mr. Wrong, 2026-12-06: "Jo result ka time hai utne time game ke sec
+// nhi badenge" + "Result ka time pura hote hi game ka countdown start ho
+// jayega"): the 5s popup after the result spin is part of the result time,
+// so the cycle is betting 25s + result spin 5s + popup 5s = 35s. The next
+// round's betting then starts fresh at 25s instead of showing 16s
+// (the old 21s betting minus the 5s popup overlap).
+const FRUIT_PARTY_POPUP_MS = 5000;
+const FRUIT_PARTY_CYCLE_MS =
+  FRUIT_PARTY_ROUND_MS + FRUIT_PARTY_RESULT_MS + FRUIT_PARTY_POPUP_MS;
 const FRUIT_PARTY_LUCKY_WINDOW_MS = 2 * 60 * 60 * 1000;
 const FRUIT_PARTY_BET_AMOUNTS = Object.freeze([
   5000, 25000, 100000, 500000, 2000000, 10000000, 20000000,
@@ -4594,6 +4613,7 @@ async function fruitPartyRoundState(db, ts = now()) {
   } catch (_) {}
   const roundId = fruitPartyRoundId(ts);
   const betEnd = fruitPartyBetEnd(roundId);
+  const resultEnd = betEnd + FRUIT_PARTY_RESULT_MS;
   const cycleEnd = fruitPartyCycleEnd(roundId);
   const inResultSpin = ts >= betEnd;
   const totals = await db.prepare(
@@ -4611,10 +4631,18 @@ async function fruitPartyRoundState(db, ts = now()) {
       round_end: betEnd,
       cycle_end: cycleEnd,
       remaining_ms: Math.max(0, betEnd - ts),
+      // (Mr. Wrong, 2026-12-06): the result's own timer is 5s — the spin
+      // countdown only (5→0). During the 5s popup gap after the spin it is
+      // 0, so the betting timer stays frozen at 0 until the next round.
       result_spin_remaining_ms: inResultSpin
+        ? Math.max(0, resultEnd - ts)
+        : 0,
+      // Full result time left (spin + popup gap) — 0 once betting starts.
+      result_remaining_ms: inResultSpin
         ? Math.max(0, cycleEnd - ts)
         : 0,
       result_spin_ms: FRUIT_PARTY_RESULT_MS,
+      popup_ms: FRUIT_PARTY_POPUP_MS,
       phase: inResultSpin ? "result_spin" : "betting",
       round_duration_ms: FRUIT_PARTY_ROUND_MS,
       round_cycle_ms: FRUIT_PARTY_CYCLE_MS,
@@ -4713,7 +4741,12 @@ async function fruitPartyBetState(db, userId, ts = now()) {
 
 const GREEDY_GIRL_ROUND_MS = 30000;
 const GREEDY_GIRL_RESULT_MS = 5000;
-const GREEDY_GIRL_CYCLE_MS = GREEDY_GIRL_ROUND_MS + GREEDY_GIRL_RESULT_MS;
+// (Mr. Wrong, 2026-12-06): same as Fruit Party — the 5s popup after the
+// result spin is part of the result time, so the cycle is betting 30s +
+// result spin 5s + popup 5s = 40s. Next round's betting starts fresh at 30s.
+const GREEDY_GIRL_POPUP_MS = 5000;
+const GREEDY_GIRL_CYCLE_MS =
+  GREEDY_GIRL_ROUND_MS + GREEDY_GIRL_RESULT_MS + GREEDY_GIRL_POPUP_MS;
 const GREEDY_GIRL_BET_AMOUNTS = Object.freeze([
   100, 1000, 10000, 50000, 100000, 200000, 500000, 1000000, 5000000,
 ]);
@@ -4941,6 +4974,7 @@ async function greedyGirlRoundState(db, ts = now()) {
   } catch (_) {}
   const roundId = greedyGirlRoundId(ts);
   const betEnd = greedyGirlBetEnd(roundId);
+  const resultEnd = betEnd + GREEDY_GIRL_RESULT_MS;
   const cycleEnd = greedyGirlCycleEnd(roundId);
   const inResultSpin = ts >= betEnd;
   const totals = await db.prepare(
@@ -4958,10 +4992,18 @@ async function greedyGirlRoundState(db, ts = now()) {
       round_end: betEnd,
       cycle_end: cycleEnd,
       remaining_ms: Math.max(0, betEnd - ts),
+      // (Mr. Wrong, 2026-12-06): the result's own timer is 5s — the spin
+      // countdown only (5→0). During the 5s popup gap after the spin it is
+      // 0, so the betting timer stays frozen at 0 until the next round.
       result_spin_remaining_ms: inResultSpin
+        ? Math.max(0, resultEnd - ts)
+        : 0,
+      // Full result time left (spin + popup gap) — 0 once betting starts.
+      result_remaining_ms: inResultSpin
         ? Math.max(0, cycleEnd - ts)
         : 0,
       result_spin_ms: GREEDY_GIRL_RESULT_MS,
+      popup_ms: GREEDY_GIRL_POPUP_MS,
       phase: inResultSpin ? "result_spin" : "betting",
       round_duration_ms: GREEDY_GIRL_ROUND_MS,
       round_cycle_ms: GREEDY_GIRL_CYCLE_MS,
@@ -13477,7 +13519,7 @@ small{display:block;color:#ffd7b0;margin-top:16px;line-height:1.45}
       }
       // Mint a signed H5 page URL. The app calls this right before loading
       // an H5 page in the WebView. Needs a valid session. Returns a random
-      // one-time path (/assets/<secret>/h5/<id>) that is valid for 30s and
+      // one-time path (/assets/<secret>/h5/<id>) that is valid for 120s and
       // tied to the logged-in user — the real page key never appears in
       // any URL, so the link cannot be guessed or reused by anyone else.
       if (url.pathname === "/api/h5-sign" && request.method === "GET") {
@@ -13523,11 +13565,11 @@ small{display:block;color:#ffd7b0;margin-top:16px;line-height:1.45}
           return json({ ok: false, error: "invalid_file_key" }, { status: 400 });
         }
         // H5 pages: the app loads a random one-time path
-        // (/assets/<secret>/h5/<id>/<key>) minted via /api/h5-sign (30s
+        // (/assets/<secret>/h5/<id>/<key>) minted via /api/h5-sign (120s
         // expiry, tied to the logged-in user). The key stays in the URL
         // so the page's relative assets (SVGA, JS, images) resolve
         // naturally under the same signed path — but the link is useless
-        // without the random id, which cannot be guessed and dies in 30s.
+        // without the random id, which cannot be guessed and dies in 120s.
         // Direct .html access is blocked below.
         if (key.startsWith("h5/")) {
           const afterH5 = key.slice(3);
@@ -13540,16 +13582,25 @@ small{display:block;color:#ffd7b0;margin-top:16px;line-height:1.45}
           if (!rest || rest.includes("..")) {
             return json({ ok: false, error: "not_found" }, { status: 404 });
           }
-          const db = requireDb(env);
-          await ensureH5SignedLinksTable(db);
-          const row = await db.prepare(
-            "SELECT r2_key, user_id, exp FROM h5_signed_links WHERE id = ?"
-          ).bind(linkId).first();
-          if (!row) return json({ ok: false, error: "forbidden" }, { status: 403 });
           const nowSec = Math.floor(Date.now() / 1000);
-          if (Number(row.exp) <= nowSec) {
-            await db.prepare("DELETE FROM h5_signed_links WHERE id = ?").bind(linkId).run();
-            return json({ ok: false, error: "forbidden" }, { status: 403 });
+          let row = null;
+          const cachedLink = h5LinkCache.get(linkId);
+          if (cachedLink && Number(cachedLink.exp) > nowSec) {
+            row = { r2_key: cachedLink.r2Key, user_id: cachedLink.userId, exp: cachedLink.exp };
+          } else {
+            if (cachedLink) h5LinkCache.delete(linkId);
+            const db = requireDb(env);
+            await ensureH5SignedLinksTable(db);
+            row = await db.prepare(
+              "SELECT r2_key, user_id, exp FROM h5_signed_links WHERE id = ?"
+            ).bind(linkId).first();
+            if (!row) return json({ ok: false, error: "forbidden" }, { status: 403 });
+            if (Number(row.exp) <= nowSec) {
+              await db.prepare("DELETE FROM h5_signed_links WHERE id = ?").bind(linkId).run();
+              return json({ ok: false, error: "forbidden" }, { status: 403 });
+            }
+            if (h5LinkCache.size > 1000) h5LinkCache.clear();
+            h5LinkCache.set(linkId, { r2Key: String(row.r2_key), userId: String(row.user_id), exp: Number(row.exp) });
           }
           const mappedKey = String(row.r2_key);
           if (rest === mappedKey) {
@@ -13575,7 +13626,7 @@ small{display:block;color:#ffd7b0;margin-top:16px;line-height:1.45}
             return new Response(signedObject.body, { headers: signedHeaders });
           }
           // A relative asset of the page (SVGA, JS, image): the signed
-          // id is the auth (30s window, tied to the user), so no token
+          // id is the auth (120s window, tied to the user), so no token
           // is needed — the browser drops the query string on relative
           // URLs. Another .html page is never served under this id.
           if (rest.toLowerCase().endsWith(".html")) {

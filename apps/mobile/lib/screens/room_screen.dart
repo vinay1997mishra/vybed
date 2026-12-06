@@ -185,6 +185,13 @@ class _RoomScreenState extends State<RoomScreen>
   // Girl open as a bottom-half panel OVER the live room — the room
   // (header + seats) stays visible in the top half. Null = no game open.
   H5Page? _overlayGamePage;
+  // Measured top (px from the overlay top) of the open game page's
+  // topbar (Mr. Wrong, 2026-12-06: X button game se bohot uper tha) —
+  // the game content is bottom-anchored inside the WebView, so on a tall
+  // phone the overlay top sits far above the game. The X parks just
+  // above the topbar (directly above 'Profits Today'). Null = not
+  // measured yet, X falls back to the overlay top.
+  double? _overlayGameTop;
   // Raw H5 page URL open in the same overlay (lamp page). Null = none.
   String? _overlayUrl;
   // Live game channel (Mr. Wrong, 2026-12-05): the game result is pushed
@@ -3498,27 +3505,60 @@ class _RoomScreenState extends State<RoomScreen>
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         const SizedBox(height: 20),
-                        // DP.
-                        Container(
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: const Color(0xFFD4AF37),
-                              width: 2,
-                            ),
+                        // DP — equipped store frame (or the VIP animal
+                        // frame) wraps the avatar, same as the profile
+                        // page: the frame id/asset come from AppState.
+                        VipAnimatedFrame.auto(
+                          enabled: widget.state.activeFrameId != null ||
+                              widget.state.hasVipPrivilege(
+                                'dynamic_avatar',
+                              ) ||
+                              vipFrameStillUrlForVipLevel(
+                                    activeVipLevel,
+                                  ) !=
+                                  null,
+                          styleId: widget.state.activeFrameId,
+                          assetUrl: widget
+                                      .state.activeFrameAssetKey?.isNotEmpty ==
+                                  true
+                              ? resolveVipVisualAssetUrl(
+                                  widget.state.activeFrameAssetKey!,
+                                  widget.state.backend.fileUrl,
+                                )
+                              : vipFrameStillUrlForVipLevel(activeVipLevel),
+                          videoUrl: vipFrameVapUrlForDisplay(
+                            widget.state.activeFrameAssetKey,
+                            activeVipLevel,
                           ),
-                          child: CircleAvatar(
-                            radius: 52,
-                            backgroundImage: avatar.isNotEmpty
-                                ? NetworkImage(
-                                    widget.state.backend.fileUrl(avatar),
-                                    headers:
-                                        widget.state.backend.fileHeaders,
+                          assetHeaders: widget.state.activeFrameAssetKey
+                                          ?.isNotEmpty ==
+                                      true &&
+                                  !isDirectR2AssetKey(
+                                    widget.state.activeFrameAssetKey!,
                                   )
-                                : null,
-                            child: avatar.isNotEmpty
-                                ? null
-                                : const Icon(Icons.person_rounded, size: 52),
+                              ? widget.state.backend.fileHeaders
+                              : null,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: const Color(0xFFD4AF37),
+                                width: 2,
+                              ),
+                            ),
+                            child: CircleAvatar(
+                              radius: 52,
+                              backgroundImage: avatar.isNotEmpty
+                                  ? NetworkImage(
+                                      widget.state.backend.fileUrl(avatar),
+                                      headers:
+                                          widget.state.backend.fileHeaders,
+                                    )
+                                  : null,
+                              child: avatar.isNotEmpty
+                                  ? null
+                                  : const Icon(Icons.person_rounded, size: 52),
+                            ),
                           ),
                         ),
                         const SizedBox(height: 14),
@@ -7107,12 +7147,18 @@ class _RoomScreenState extends State<RoomScreen>
       // Half-screen overlay: the room stays visible on top, the game
       // plays in the bottom half (Vinay, 2026-12-03).
       if (mounted) {
-        setState(() => _overlayGamePage = H5Page.girlsParty);
+        setState(() {
+          _overlayGamePage = H5Page.girlsParty;
+          _overlayGameTop = null;
+        });
         unawaited(_connectGameLive('fruit-party'));
       }
     } else if (selection == 'greedy-girl') {
       if (mounted) {
-        setState(() => _overlayGamePage = H5Page.greedyGirl);
+        setState(() {
+          _overlayGamePage = H5Page.greedyGirl;
+          _overlayGameTop = null;
+        });
         unawaited(_connectGameLive('greedy-girl'));
       }
     }
@@ -10573,7 +10619,7 @@ class _RoomScreenState extends State<RoomScreen>
     if (!mounted) return;
     final String? token = BackendApi.sessionToken;
     if (token == null || token.trim().isEmpty) return;
-    // Signed URL first (random one-time path, 30s expiry, tied to the
+    // Signed URL first (random one-time path, 120s expiry, tied to the
     // logged-in user) — the page link is never hardcoded and only the
     // app knows it. Retry once if minting fails on a slow network.
     String? signed =
@@ -13478,9 +13524,21 @@ class _RoomScreenState extends State<RoomScreen>
                         key: _gameWebViewKey,
                         page: _overlayGamePage!,
                         state: widget.state,
+                        onContentTop: (top) {
+                          if (mounted) {
+                            setState(() =>
+                                _overlayGameTop = top >= 0 ? top : null);
+                          }
+                        },
                       ),
                     Positioned(
-                      top: 8,
+                      // Game X sits just above the measured topbar
+                      // (48px button + 8px gap); lamp X stays at the
+                      // overlay top (its page content starts there).
+                      top: _overlayGamePage != null &&
+                              _overlayGameTop != null
+                          ? (_overlayGameTop! - 56).clamp(8.0, double.infinity)
+                          : 8,
                       right: 8,
                       child: Container(
                         decoration: BoxDecoration(
@@ -13493,6 +13551,7 @@ class _RoomScreenState extends State<RoomScreen>
                             setState(() {
                               _overlayGamePage = null;
                               _overlayUrl = null;
+                              _overlayGameTop = null;
                             });
                           },
                           icon: const Icon(
