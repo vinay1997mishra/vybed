@@ -1403,6 +1403,19 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
           socialStats = Map<String, dynamic>.from(stats);
         }
       });
+    } else {
+      // A failed follow/unfollow tells the user instead of failing
+      // silently (full-app audit). This used to live in the Mine page
+      // people list; the follow button now lives on this ID page.
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            next
+                ? 'Could not follow. Please try again.'
+                : 'Could not unfollow. Please try again.',
+          ),
+        ),
+      );
     }
     if (mounted) setState(() => followBusy = false);
   }
