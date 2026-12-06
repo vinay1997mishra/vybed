@@ -598,10 +598,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           gradient: const LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
+            // 60% transparent bar (Mr. Wrong, 2026-12-06): the
+            // purple-gold background shows through.
             colors: [
-              Color(0xFF15152F),
-              TinniPalette.nearBlack,
-              TinniPalette.black,
+              Color(0x6615152F),
+              Color(0x660A0D24),
+              Color(0x66030518),
             ],
           ),
           border: Border(

@@ -11,6 +11,8 @@ import '../infra/privacy_screen_protection.dart';
 import 'app_settings_screen.dart';
 import 'invite_share_screen.dart';
 import 'recharge_screen.dart';
+import 'vip_screen.dart';
+import 'id_level_screen.dart';
 import 'mine_social_screens.dart';
 import 'top_families_screen.dart';
 import 'conversation_screen.dart';
@@ -54,32 +56,12 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   AppState get state => widget.state;
   Map<String, dynamic> socialStats = const <String, dynamic>{};
-  // Latest visitor DP + total visitors count for the Visitors tile
-  // (Mr. Wrong, 2026-12-05): the tile is always visible, shows 1 DP
-  // circle above "Visitors" and the ever-increasing total beside it.
-  String latestVisitorAvatarKey = '';
-  int totalVisitors = 0;
 
   @override
   void initState() {
     super.initState();
     _loadSocialStats();
-    _loadVisitorsTile();
     _applyPrivacyProtection();
-  }
-
-  Future<void> _loadVisitorsTile() async {
-    final summary = await state.backend.profileVisitorsSummary(
-      userId: state.userId,
-    );
-    if (!mounted) return;
-    final visitors = summary['visitors'] as List<Map<String, dynamic>>;
-    setState(() {
-      totalVisitors = summary['total'] as int;
-      latestVisitorAvatarKey = visitors.isEmpty
-          ? ''
-          : (visitors.first['avatar_key']?.toString() ?? '');
-    });
   }
 
   void _applyPrivacyProtection() {
@@ -111,8 +93,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (!context.mounted) return;
     await showModalBottomSheet<void>(
       context: context,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
+      builder: (sheetContext) => Container(
+        decoration: const BoxDecoration(
+          // Same purple-gold background as the Mine page (Mr. Wrong,
+          // 2026-12-06): every sheet that opens from Mine uses it.
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color(0xFF1E0B33),
+              Color(0xFF37275C),
+              Color(0xFF8B5D82),
+            ],
+            stops: [0, .5, 1],
+          ),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+        ),
+        child: SafeArea(
         child: SizedBox(
           height: MediaQuery.sizeOf(sheetContext).height * .65,
           child: friends.isEmpty
@@ -224,30 +223,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
         ),
       ),
-    );
-  }
-
-  Future<void> _showPeopleList(
-    BuildContext context, {
-    required String title,
-    required Future<List<Map<String, dynamic>>> Function() load,
-  }) async {
-    final following = title.toLowerCase().startsWith('following');
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => _SocialPeopleListScreen(
-          state: state,
-          following: following,
-        ),
-      ),
-    );
-    if (mounted) await _loadSocialStats();
-  }
-
-  Future<void> _showVisitors(BuildContext context) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => _VisitorsListScreen(state: state),
       ),
     );
   }
@@ -452,112 +427,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
               ),
             ),
+            // No Follow/Fans/Wealth/Charm/Visitors stats row on the Mine page
+            // (Mr. Wrong, 2026-12-06): those stats live on the main ID page
+            // (opens after tapping the profile card above), not here.
             const SizedBox(height: 13),
-            Row(
-              children: [
-                _mineCount(
-                  (socialStats['following_count'] ?? 0).toString(),
-                  darkVibeXText(language, 'follow'),
-                  onTap: () => _showPeopleList(
-                    context,
-                    title: 'Followings',
-                    load: () => state.backend.following(
-                      userId: state.userId,
-                    ),
-                  ),
-                ),
-                const _MineDivider(),
-                _mineCount(
-                  (socialStats['followers_count'] ?? 0).toString(),
-                  darkVibeXText(language, 'fans'),
-                  onTap: () => _showPeopleList(
-                    context,
-                    title: 'Followers',
-                    load: () => state.backend.followers(
-                      userId: state.userId,
-                    ),
-                  ),
-                ),
-                const _MineDivider(),
-                // Wealth lives in the stats row now (Mr. Wrong, 2026-12-05):
-                // the separate "Wealth level" tile below is gone.
-                _mineCount(
-                  'LV.${((socialStats['wealth'] is Map ? (socialStats['wealth'] as Map)['level'] : 0) ?? 0)}',
-                  darkVibeXText(language, 'wealth'),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => WealthLevelScreen(state: state),
-                    ),
-                  ),
-                ),
-                const _MineDivider(),
-                _mineCount(
-                  (socialStats['lifetime_received_coins'] ?? 0).toString(),
-                  darkVibeXText(language, 'charm'),
-                ),
-                const _MineDivider(),
-                // Visitors is NEVER hidden (Mr. Wrong, 2026-12-05): the tile
-                // always shows — 1 DP circle above "Visitors" and the total
-                // visitors count beside the label. The count keeps growing.
-                Expanded(
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () => _showVisitors(context),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 5),
-                      child: Column(
-                        children: [
-                          CircleAvatar(
-                            radius: 11,
-                            backgroundColor: TinniPalette.panel2,
-                            backgroundImage: latestVisitorAvatarKey.isEmpty
-                                ? null
-                                : NetworkImage(
-                                    state.backend.fileUrl(
-                                      latestVisitorAvatarKey,
-                                    ),
-                                    headers: state.backend.fileHeaders,
-                                  ),
-                            child: latestVisitorAvatarKey.isEmpty
-                                ? const Icon(
-                                    Icons.visibility_rounded,
-                                    color: TinniPalette.gold,
-                                    size: 13,
-                                  )
-                                : null,
-                          ),
-                          const SizedBox(height: 2),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Text(
-                                'Visitors',
-                                style: TextStyle(
-                                  color: TinniPalette.muted,
-                                  fontSize: 10,
-                                ),
-                              ),
-                              const SizedBox(width: 3),
-                              Text(
-                                totalVisitors.toString(),
-                                style: const TextStyle(
-                                  color: TinniPalette.gold,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 13),
+            // Wallet card, full width (Mr. Wrong, 2026-12-06): purple-gold,
+            // only "Wallet" (coins/diamonds live inside the wallet page,
+            // not on this card). "First Recharge" sits at the end.
             Material(
               color: Colors.transparent,
               child: InkWell(
@@ -574,15 +450,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     gradient: const LinearGradient(
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
-                      colors: <Color>[Color(0xF51A2148), Color(0xF50D1532)],
+                      colors: <Color>[
+                        Color(0xF53A2358),
+                        Color(0xF58B5D82),
+                      ],
                     ),
                     borderRadius: BorderRadius.circular(15),
                     border: Border.all(
-                      color: _MineMenuPalette.blue.withValues(alpha: .52),
+                      color: const Color(0xFFFFD700).withValues(alpha: .52),
                     ),
                     boxShadow: <BoxShadow>[
                       BoxShadow(
-                        color: _MineMenuPalette.blue.withValues(alpha: .08),
+                        color: const Color(0xFFFFD700).withValues(alpha: .08),
                         blurRadius: 18,
                         offset: const Offset(0, 5),
                       ),
@@ -591,68 +470,146 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   child: Row(
                     children: [
                       const Icon(
-                        Icons.monetization_on_rounded,
-                        color: TinniPalette.gold,
+                        Icons.account_balance_wallet_rounded,
+                        color: Color(0xFFFFD700),
                         size: 38,
                       ),
                       const SizedBox(width: 10),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Coins',
-                            style: TextStyle(
-                              color: TinniPalette.muted,
-                              fontSize: 10,
-                            ),
-                          ),
-                          Text(
-                            state.coins.toString(),
-                            style: const TextStyle(
-                              color: TinniPalette.gold,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w900,
-                            ),
-                          ),
-                        ],
+                      Text(
+                        darkVibeXText(language, 'wallet'),
+                        style: const TextStyle(
+                          color: Color(0xFFFFD700),
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900,
+                        ),
                       ),
                       const Spacer(),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 9,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                colors: <Color>[Color(0xFF253A77), Color(0xFF392D70)],
-                              ),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: _MineMenuPalette.blue.withValues(alpha: .7),
-                              ),
-                            ),
-                            child: const Text(
-                              'First Recharge',
-                              style: TextStyle(
-                                color: Color(0xFFB8CAFF),
-                                fontSize: 9,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            colors: <Color>[
+                              Color(0xFF6B4E1F),
+                              Color(0xFF8B5D82),
+                            ],
                           ),
-                          const SizedBox(height: 3),
-                          Text(
-                            darkVibeXText(language, 'wallet'),
-                            style: const TextStyle(
-                              color: _MineMenuPalette.purple,
-                              fontSize: 20,
-                              fontWeight: FontWeight.w900,
-                            ),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: const Color(0xFFFFD700).withValues(alpha: .7),
                           ),
-                        ],
+                        ),
+                        child: const Text(
+                          'First Recharge',
+                          style: TextStyle(
+                            color: Color(0xFFFFE9B8),
+                            fontSize: 9,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            // VIP card, full width below Wallet, same style as Wallet
+            // (Mr. Wrong, 2026-12-06): crown + "VIP" + real-time level
+            // badge at the end — VIP and its number together in one
+            // badge. No VIP → gray "Not Obtained".
+            Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(15),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => VipScreen(state: state),
+                  ),
+                ),
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: <Color>[
+                        Color(0xF53A2358),
+                        Color(0xF58B5D82),
+                      ],
+                    ),
+                    borderRadius: BorderRadius.circular(15),
+                    border: Border.all(
+                      color: const Color(0xFFFFD700).withValues(alpha: .52),
+                    ),
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: const Color(0xFFFFD700).withValues(alpha: .08),
+                        blurRadius: 18,
+                        offset: const Offset(0, 5),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.workspace_premium_rounded,
+                        color: state.vipIsActive && state.vipLevel > 0
+                            ? const Color(0xFFFFD700)
+                            : const Color(0xFF9AA0B0),
+                        size: 38,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        'VIP',
+                        style: TextStyle(
+                          color: state.vipIsActive && state.vipLevel > 0
+                              ? const Color(0xFFFFD700)
+                              : const Color(0xFF9AA0B0),
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                      const Spacer(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: <Color>[
+                              if (state.vipIsActive && state.vipLevel > 0) ...[
+                                const Color(0xFF6B4E1F),
+                                const Color(0xFF8B5D82),
+                              ] else ...[
+                                const Color(0xFF5A5F6B),
+                                const Color(0xFF3A3F4A),
+                              ],
+                            ],
+                          ),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: state.vipIsActive && state.vipLevel > 0
+                                ? const Color(0xFFFFD700).withValues(alpha: .7)
+                                : const Color(0xFF9AA0B0).withValues(alpha: .7),
+                          ),
+                        ),
+                        child: Text(
+                          state.vipIsActive && state.vipLevel > 0
+                              ? 'VIP ${state.vipLevel}'
+                              : 'Not Obtained',
+                          style: TextStyle(
+                            color: state.vipIsActive && state.vipLevel > 0
+                                ? const Color(0xFFFFE9B8)
+                                : const Color(0xFFC9CED6),
+                            fontSize: 9,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -789,55 +746,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
               ),
             ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: _mineStatusCard(
-                    title: 'VIP',
-                    subtitle: state.vipLevel > 0
-                        ? 'VIP ${state.vipLevel}'
-                        : 'Not obtained',
-                    icon: Icons.workspace_premium_rounded,
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) =>
-                            const H5WebViewScreen(page: H5Page.vip),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: _mineStatusCard(
-                    title: 'Dollar Level',
-                    subtitle:
-                        'LV.${((socialStats['dollar_level'] is Map ? (socialStats['dollar_level'] as Map)['level'] : 0) ?? 0)}',
-                    icon: Icons.attach_money_rounded,
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) => WealthLevelScreen(state: state),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
+            // No VIP / Dollar Level half cards here (Mr. Wrong, 2026-12-06):
+            // VIP lives in the full-width VIP card above — nothing shows
+            // twice on this page. Dollar Level lives on the main ID page.
             const SizedBox(height: 9),
             _mineMenuGroup([
-              _MineMenuTile(
-                icon: Icons.hexagon_rounded,
-                accent: _MineMenuPalette.purple,
-                title: darkVibeXText(language, 'medal_of_honor'),
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => MedalOfHonorScreen(state: state),
-                  ),
-                ),
-              ),
               _item(
                 context,
                 state,
@@ -845,18 +758,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 darkVibeXText(language, 'shop'),
                 'Frames, vehicles and entry effects',
               ),
+              // Level row (Mr. Wrong, 2026-12-06): tapping it opens the
+              // separate ID Level page (level + EXP, same purple-gold bg).
               _MineMenuTile(
-                icon: Icons.auto_awesome_rounded,
-                accent: _MineMenuPalette.cyan,
-                title: darkVibeXText(language, 'trends'),
-                subtitle: 'Profile posts and updates',
+                icon: Icons.diamond_rounded,
+                accent: _MineMenuPalette.purple,
+                title: 'Level',
+                subtitle: 'LV.${state.idLevel}',
                 onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute<void>(
-                    builder: (_) => TrendsScreen(state: state),
+                    builder: (_) => IdLevelScreen(state: state),
                   ),
                 ),
               ),
+              // No Trends row here (Mr. Wrong, 2026-12-06).
             ]),
             const SizedBox(height: 9),
             _mineMenuGroup([
@@ -886,17 +802,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   context,
                   MaterialPageRoute<void>(
                     builder: (_) => TopFamiliesScreen(state: state),
-                  ),
-                ),
-              ),
-              _MineMenuTile(
-                icon: Icons.favorite_rounded,
-                accent: _MineMenuPalette.pink,
-                title: darkVibeXText(language, 'cp_nest'),
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => CpScreen(state: state),
                   ),
                 ),
               ),
@@ -944,40 +849,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Widget _mineCount(
-    String value,
-    String label, {
-    VoidCallback? onTap,
-  }) =>
-      Expanded(
-        child: InkWell(
-          borderRadius: BorderRadius.circular(10),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 5),
-            child: Column(
-              children: [
-                Text(
-                  value,
-                  style: const TextStyle(
-                    color: TinniPalette.gold,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                Text(
-                  label,
-                  style: const TextStyle(
-                    color: TinniPalette.muted,
-                    fontSize: 10,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-
   Widget _mineTag(String label) {
     final accent = label.startsWith('VIP') || label == 'King of VIP'
         ? _MineMenuPalette.purple
@@ -1003,72 +874,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
           color: _MineMenuPalette.white,
           fontSize: 9,
           fontWeight: FontWeight.w800,
-        ),
-      ),
-    );
-  }
-
-  Widget _mineStatusCard({
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    required VoidCallback onTap,
-  }) {
-    final accent =
-        title == 'VIP' ? _MineMenuPalette.purple : _MineMenuPalette.cyan;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(13),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(11, 9, 9, 9),
-          decoration: BoxDecoration(
-            // Semi-transparent dark card (Mr. Wrong, 2026-12-05): the
-            // purple-gold global background shows through.
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: <Color>[Color(0xB3172044), Color(0xB30D1531)],
-            ),
-            borderRadius: BorderRadius.circular(13),
-            border: Border.all(color: accent.withValues(alpha: .48)),
-          ),
-          child: SizedBox(
-            height: 48,
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: _MineMenuPalette.white,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: _MineMenuPalette.muted,
-                          fontSize: 10,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                _MineMenuIcon(icon: icon, accent: accent, size: 38),
-              ],
-            ),
-          ),
         ),
       ),
     );
@@ -1262,415 +1067,6 @@ class _MineMenuTile extends StatelessWidget {
   }
 }
 
-class _MineDivider extends StatelessWidget {
-  const _MineDivider();
-
-  @override
-  Widget build(BuildContext context) => Container(
-        width: 1,
-        height: 30,
-        color: TinniPalette.deepGold.withValues(alpha: .45),
-      );
-}
-
-
-class _SocialPeopleListScreen extends StatefulWidget {
-  const _SocialPeopleListScreen({
-    required this.state,
-    required this.following,
-  });
-
-  final AppState state;
-  final bool following;
-
-  @override
-  State<_SocialPeopleListScreen> createState() =>
-      _SocialPeopleListScreenState();
-}
-
-class _SocialPeopleListScreenState extends State<_SocialPeopleListScreen> {
-  bool loading = true;
-  List<Map<String, dynamic>> rows = <Map<String, dynamic>>[];
-
-  String get title => widget.following ? 'Followings' : 'Followers';
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    final result = widget.following
-        ? await widget.state.backend.following(userId: widget.state.userId)
-        : await widget.state.backend.followers(userId: widget.state.userId);
-    if (!mounted) return;
-    setState(() {
-      rows = result;
-      loading = false;
-    });
-  }
-
-  ImageProvider<Object>? _avatar(String key) {
-    final value = key.trim();
-    if (value.isEmpty) return null;
-    return NetworkImage(
-      widget.state.backend.fileUrl(value),
-      headers: widget.state.backend.fileHeaders,
-    );
-  }
-
-  Future<void> _unfollow(Map<String, dynamic> row) async {
-    if (!widget.following) return;
-    final id = row['id']?.toString() ?? '';
-    if (id.isEmpty) return;
-    bool ok;
-    try {
-      ok = await widget.state.backend.setUserFollow(
-        userId: widget.state.userId,
-        targetUserId: id,
-        follow: false,
-      );
-    } catch (_) {
-      ok = false;
-    }
-    if (!mounted) return;
-    // A failed unfollow used to fail silently (full-app audit
-    // 2026-11-20): the row stayed with no feedback at all.
-    if (!ok) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not unfollow. Please try again.')),
-      );
-      return;
-    }
-    setState(() => rows.removeWhere((item) => item['id']?.toString() == id));
-  }
-
-  void _openProfile(String id) {
-    if (id.isEmpty) return;
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => PublicProfileScreen(
-          state: widget.state,
-          userId: id,
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xCCF4E8FE),
-      appBar: AppBar(
-        backgroundColor: const Color(0xCCF4E8FE),
-        foregroundColor: Colors.black87,
-        elevation: 0,
-        centerTitle: true,
-        title: Text(title),
-      ),
-      body: loading
-          ? const Center(child: CircularProgressIndicator())
-          : rows.isEmpty
-              ? Center(
-                  child: Text(
-                    widget.following
-                        ? 'No followings yet'
-                        : 'No followers yet',
-                    style: const TextStyle(color: Colors.black54),
-                  ),
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  itemCount: rows.length,
-                  separatorBuilder: (_, __) => const Divider(
-                    height: 1,
-                    indent: 82,
-                    color: Color(0xFFE9E9E9),
-                  ),
-                  itemBuilder: (context, index) {
-                    final row = rows[index];
-                    final id = row['id']?.toString() ?? '';
-                    final name = row['display_name']?.toString().trim();
-                    final avatarKey = row['avatar_key']?.toString() ?? '';
-                    final mutual = row['mutual'] == true ||
-                        row['mutual']?.toString() == '1';
-                    return SizedBox(
-                      height: 74,
-                      child: Row(
-                        children: [
-                          const SizedBox(width: 14),
-                          GestureDetector(
-                            onTap: () => _openProfile(id),
-                            child: CircleAvatar(
-                              radius: 27,
-                              backgroundColor: const Color(0xFFF0F0F0),
-                              backgroundImage: _avatar(avatarKey),
-                              child: avatarKey.isEmpty
-                                  ? const Icon(
-                                      Icons.person_rounded,
-                                      color: Colors.black45,
-                                    )
-                                  : null,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              name == null || name.isEmpty ? 'User' : name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.black,
-                                fontSize: 17,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          if (mutual && widget.following)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 18),
-                              child: TextButton(
-                                onPressed: () => _unfollow(row),
-                                child: const Text(
-                                  'Mutual Friend',
-                                  style: TextStyle(
-                                    color: Color(0xFFF14A8B),
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            )
-                          else if (mutual)
-                            const Padding(
-                              padding: EdgeInsets.only(right: 18),
-                              child: Text(
-                                'Mutual Friend',
-                                style: TextStyle(
-                                  color: Colors.black45,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            )
-                          else if (widget.following)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 18),
-                              child: TextButton(
-                                onPressed: () => _unfollow(row),
-                                child: const Text(
-                                  'Followed',
-                                  style: TextStyle(
-                                    color: Colors.black45,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            )
-                          else
-                            const SizedBox(width: 18),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-    );
-  }
-}
-
-class _VisitorsListScreen extends StatefulWidget {
-  const _VisitorsListScreen({required this.state});
-
-  final AppState state;
-
-  @override
-  State<_VisitorsListScreen> createState() => _VisitorsListScreenState();
-}
-
-class _VisitorsListScreenState extends State<_VisitorsListScreen> {
-  bool loading = true;
-  List<Map<String, dynamic>> visitors = <Map<String, dynamic>>[];
-
-  // Visitors is NEVER hidden (Mr. Wrong, 2026-12-05): the page opens for
-  // everyone. Non-VIP viewers see the list 95% blurred (shapes only, not
-  // identifiable); VIPs see it clear.
-  bool get _blurred => !widget.state.hasVipPrivilege('view_visitors');
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    final rows = await widget.state.backend.profileVisitors(
-      userId: widget.state.userId,
-    );
-    if (!mounted) return;
-    setState(() {
-      // Server already LIMITs to the last 50; keep only the last 50 here
-      // too as a guard.
-      visitors = rows.take(50).toList();
-      loading = false;
-    });
-  }
-
-  DateTime? _visitDate(dynamic raw) {
-    final number = raw is num
-        ? raw.toInt()
-        : int.tryParse(raw?.toString() ?? '');
-    if (number != null && number > 0) {
-      final millis = number < 100000000000 ? number * 1000 : number;
-      return DateTime.fromMillisecondsSinceEpoch(millis).toLocal();
-    }
-    return DateTime.tryParse(raw?.toString() ?? '')?.toLocal();
-  }
-
-  String _time(DateTime? value) {
-    if (value == null) return '';
-    final hour = value.hour.toString().padLeft(2, '0');
-    final minute = value.minute.toString().padLeft(2, '0');
-    return '$hour:$minute';
-  }
-
-  String _date(DateTime? value) {
-    if (value == null) return '';
-    const months = <String>[
-      'Jan','Feb','Mar','Apr','May','Jun',
-      'Jul','Aug','Sep','Oct','Nov','Dec',
-    ];
-    return '${value.day.toString().padLeft(2, '0')} ${months[value.month - 1]}';
-  }
-
-  ImageProvider<Object>? _avatar(String key) {
-    final value = key.trim();
-    if (value.isEmpty) return null;
-    return NetworkImage(
-      widget.state.backend.fileUrl(value),
-      headers: widget.state.backend.fileHeaders,
-    );
-  }
-
-  void _open(String id) {
-    if (id.isEmpty) return;
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => PublicProfileScreen(
-          state: widget.state,
-          userId: id,
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final list = ListView.separated(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      itemCount: visitors.length,
-      separatorBuilder: (_, __) => const Divider(
-        height: 1,
-        indent: 82,
-        color: Color(0xFFE9E9E9),
-      ),
-      itemBuilder: (context, index) {
-        final row = visitors[index];
-        final id = row['user_id']?.toString() ?? '';
-        final name = row['display_name']?.toString().trim();
-        final avatarKey = row['avatar_key']?.toString() ?? '';
-        final visit = _visitDate(row['last_visited_at']);
-        return SizedBox(
-          height: 74,
-          child: Row(
-            children: [
-              const SizedBox(width: 14),
-              GestureDetector(
-                onTap: () => _open(id),
-                child: CircleAvatar(
-                  radius: 27,
-                  backgroundColor: const Color(0xFFF0F0F0),
-                  backgroundImage: _avatar(avatarKey),
-                  child: avatarKey.isEmpty
-                      ? const Icon(
-                          Icons.person_rounded,
-                          color: Colors.black45,
-                        )
-                      : null,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  name == null || name.isEmpty ? 'User' : name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.black,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.only(right: 18),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      _time(visit),
-                      style: const TextStyle(
-                        color: Colors.black87,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      _date(visit),
-                      style: const TextStyle(
-                        color: Colors.black45,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-    return Scaffold(
-      backgroundColor: const Color(0xCCF4E8FE),
-      appBar: AppBar(
-        backgroundColor: const Color(0xCCF4E8FE),
-        foregroundColor: Colors.black87,
-        elevation: 0,
-        centerTitle: true,
-        title: const Text('Visitors'),
-      ),
-      body: loading
-          ? const Center(child: CircularProgressIndicator())
-          : visitors.isEmpty
-              ? const Center(
-                  child: Text(
-                    'No visitors yet',
-                    style: TextStyle(color: Colors.black54),
-                  ),
-                )
-              // Non-VIP viewers see the list 95% blurred (Mr. Wrong,
-              // 2026-12-05): shapes only, DP/name/time not identifiable.
-              : _blurred
-                  ? ImageFiltered(
-                      imageFilter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                      child: list,
-                    )
-                  : list,
-    );
-  }
-}
 
 class PublicProfileScreen extends StatefulWidget {
   const PublicProfileScreen({
@@ -2007,6 +1403,19 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
           socialStats = Map<String, dynamic>.from(stats);
         }
       });
+    } else {
+      // A failed follow/unfollow tells the user instead of failing
+      // silently (full-app audit). This used to live in the Mine page
+      // people list; the follow button now lives on this ID page.
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            next
+                ? 'Could not follow. Please try again.'
+                : 'Could not unfollow. Please try again.',
+          ),
+        ),
+      );
     }
     if (mounted) setState(() => followBusy = false);
   }

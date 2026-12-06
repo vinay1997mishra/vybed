@@ -137,14 +137,16 @@ ThemeData buildTinniStyleTheme() {
     colorScheme: scheme,
     scaffoldBackgroundColor: Colors.transparent,
     appBarTheme: const AppBarTheme(
-      backgroundColor: Color(0xB3080B20),
+      // 60% transparent bars (Mr. Wrong, 2026-12-06): the purple-gold
+      // background shows through every bar.
+      backgroundColor: Color(0x66080B20),
       foregroundColor: TinniPalette.cream,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
     ),
     navigationBarTheme: NavigationBarThemeData(
       height: 70,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: const Color(0x660A0D24),
       indicatorColor: TinniPalette.gold.withValues(alpha: .14),
       labelTextStyle: WidgetStateProperty.resolveWith(
         (states) => TextStyle(

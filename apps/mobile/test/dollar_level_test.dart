@@ -4,20 +4,21 @@ import 'package:flutter_test/flutter_test.dart';
 
 // Dollar level (Vinay, 2026-11-23): a level based on the user's total
 // recharge in dollars (L1 $2 ... L10 $250, L100 $11,000, L200 $25,000).
-// It shows next to the Wealth level — on the ID (profile) where the
-// Wealth level card is, and inside the Wealth level screen.
+// It shows on the ID (profile) where the Wealth level card is, and inside
+// the Wealth level screen.
+// Level row (Mr. Wrong, 2026-12-06): the Mine page now shows Level as a
+// menu row (not a Dollar Level half card) — it opens the separate ID Level
+// page. The Dollar Level half card was removed per the FINAL Mine design.
 void main() {
-  test('profile shows a Dollar Level card next to the Wealth level card',
-      () {
+  test('profile shows a Level menu row that opens the ID Level page', () {
     final screen =
         File('lib/screens/profile_screen.dart').readAsStringSync();
-    expect(screen, contains("title: 'Dollar Level',"));
-    expect(screen, contains("socialStats['dollar_level']"));
-    expect(screen, contains('Icons.attach_money_rounded'));
-    // It opens the same Wealth level screen as the Wealth card.
+    expect(screen, contains("title: 'Level',"));
+    expect(screen, contains("subtitle: 'LV.\${state.idLevel}',"));
+    // It opens the separate ID Level page.
     expect(
       screen,
-      contains('builder: (_) => WealthLevelScreen(state: state)'),
+      contains('builder: (_) => IdLevelScreen(state: state)'),
     );
   });
 

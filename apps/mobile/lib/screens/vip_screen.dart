@@ -262,9 +262,25 @@ class VipScreen extends StatelessWidget {
     final until = state.vipActiveUntil;
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: const Color(0xFF141414),
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (_) => Padding(
+      builder: (_) => Container(
+        decoration: const BoxDecoration(
+          // Same purple-gold background as the Mine page (Mr. Wrong,
+          // 2026-12-06): every sheet that opens from Mine uses it.
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color(0xFF1E0B33),
+              Color(0xFF37275C),
+              Color(0xFF8B5D82),
+            ],
+            stops: [0, .5, 1],
+          ),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+        ),
+        child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 30),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -289,6 +305,7 @@ class VipScreen extends StatelessWidget {
             ),
           ],
         ),
+      ),
       ),
     );
   }
@@ -345,9 +362,25 @@ class VipScreen extends StatelessWidget {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF111111),
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (_) => Padding(
+      builder: (_) => Container(
+        decoration: const BoxDecoration(
+          // Same purple-gold background as the Mine page (Mr. Wrong,
+          // 2026-12-06): every sheet that opens from Mine uses it.
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color(0xFF1E0B33),
+              Color(0xFF37275C),
+              Color(0xFF8B5D82),
+            ],
+            stops: [0, .5, 1],
+          ),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+        ),
+        child: Padding(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -385,6 +418,7 @@ class VipScreen extends StatelessWidget {
             ),
           ],
         ),
+      ),
       ),
     );
   }
