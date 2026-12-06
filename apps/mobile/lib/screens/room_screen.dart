@@ -10482,12 +10482,20 @@ class _RoomScreenState extends State<RoomScreen>
     if (!mounted) return;
     final String? token = BackendApi.sessionToken;
     if (token == null || token.trim().isEmpty) return;
+    // Signed URL first (random one-time path, 30s expiry, tied to the
+    // logged-in user) — the page link is never hardcoded and only the
+    // app knows it. Retry once if minting fails on a slow network.
+    String? signed =
+        await const BackendApi().signH5Page(key: 'wishing-well.html');
+    signed ??= await const BackendApi().signH5Page(key: 'wishing-well.html');
+    if (!mounted) return;
+    if (signed == null || signed.isEmpty) return;
     final String t = DateTime.now().millisecondsSinceEpoch.toString();
     final String url =
-        '${H5Urls.base}/wishing-well.html?roomId=${Uri.encodeComponent(widget.room.id)}'
+        '$signed?roomId=${Uri.encodeComponent(widget.room.id)}'
         '&userId=${Uri.encodeComponent(widget.state.userId)}'
         '&roomName=${Uri.encodeComponent(widget.room.name)}'
-        '&token=${Uri.encodeComponent(token.trim())}&t=$t';
+        '&token=${Uri.encodeQueryComponent(token.trim())}&t=$t';
     setState(() => _overlayUrl = url);
   }
 

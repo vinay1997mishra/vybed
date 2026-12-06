@@ -12,6 +12,7 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../app/app_state.dart';
 import '../core/hidden_url.dart';
+import '../infra/backend_api.dart';
 
 /// H5 pages the app can open.
 enum H5Page {
@@ -31,6 +32,19 @@ class H5Urls {
   const H5Urls._();
 
   static String get base => decodeHidden(kHiddenAssetBaseFragments);
+
+  /// R2 key of the page (no leading slash). The app mints a signed URL
+  /// for this key before loading the page — the link is never hardcoded.
+  static String keyFor(H5Page page) {
+    return switch (page) {
+      H5Page.vip => 'vip/vip.html',
+      H5Page.store => 'store/store.html',
+      H5Page.ludo => 'ludo.html',
+      H5Page.girlsParty => 'girls-party.html',
+      H5Page.greedyGirl => 'greedy-girl.html',
+      H5Page.voice => 'engine/room.html',
+    };
+  }
 
   static String urlFor(H5Page page) {
     final String b = base;
@@ -89,6 +103,7 @@ class H5WebView extends StatefulWidget {
 class H5WebViewState extends State<H5WebView> {
   late final WebViewController _controller;
   bool _failed = false;
+  int _loadAttempts = 0;
 
   @override
   void initState() {
@@ -99,7 +114,12 @@ class H5WebViewState extends State<H5WebView> {
       ..setNavigationDelegate(
         NavigationDelegate(
           onWebResourceError: (WebResourceError error) {
-            if (error.isForMainFrame == true && !_failed) {
+            if (error.isForMainFrame != true || _failed) return;
+            // The signed URL may have expired (30s window on a slow
+            // network) — mint a fresh one and retry before failing.
+            if (_loadAttempts < 3) {
+              unawaited(_loadPage());
+            } else {
               _failed = true;
               widget.onLoadError?.call();
             }
@@ -128,7 +148,38 @@ class H5WebViewState extends State<H5WebView> {
         },
       );
     }
-    _controller.loadRequest(Uri.parse(H5Urls.urlFor(widget.page)));
+    unawaited(_loadPage());
+  }
+
+  /// Loads the page through a freshly minted signed URL (random one-time
+  /// path, 30s expiry, tied to the logged-in user). If minting fails or
+  /// the load fails, mints a fresh URL and retries — up to 3 attempts —
+  /// before reporting the error.
+  Future<void> _loadPage() async {
+    _loadAttempts++;
+    final String? signed =
+        await const BackendApi().signH5Page(key: H5Urls.keyFor(widget.page));
+    if (!mounted) return;
+    if (signed == null || signed.isEmpty) {
+      if (_loadAttempts < 3) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        if (mounted) unawaited(_loadPage());
+      } else if (!_failed) {
+        _failed = true;
+        widget.onLoadError?.call();
+      }
+      return;
+    }
+    final String? token = BackendApi.sessionToken;
+    final String t = DateTime.now().millisecondsSinceEpoch.toString();
+    final Uri signedUri = Uri.parse(signed);
+    final Uri url = signedUri.replace(queryParameters: <String, String>{
+      ...signedUri.queryParameters,
+      if (token != null && token.trim().isNotEmpty)
+        'token': token.trim(),
+      't': t,
+    });
+    _controller.loadRequest(url);
   }
 
   @override
@@ -141,7 +192,8 @@ class H5WebViewState extends State<H5WebView> {
     // black broken video player instead of the game).
     if (oldWidget.page != widget.page) {
       _failed = false;
-      _controller.loadRequest(Uri.parse(H5Urls.urlFor(widget.page)));
+      _loadAttempts = 0;
+      unawaited(_loadPage());
     }
   }
 
