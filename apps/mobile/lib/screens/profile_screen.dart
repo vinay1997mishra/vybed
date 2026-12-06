@@ -12,6 +12,7 @@ import 'app_settings_screen.dart';
 import 'invite_share_screen.dart';
 import 'recharge_screen.dart';
 import 'vip_screen.dart';
+import 'id_level_screen.dart';
 import 'mine_social_screens.dart';
 import 'top_families_screen.dart';
 import 'conversation_screen.dart';
@@ -55,32 +56,12 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   AppState get state => widget.state;
   Map<String, dynamic> socialStats = const <String, dynamic>{};
-  // Latest visitor DP + total visitors count for the Visitors tile
-  // (Mr. Wrong, 2026-12-05): the tile is always visible, shows 1 DP
-  // circle above "Visitors" and the ever-increasing total beside it.
-  String latestVisitorAvatarKey = '';
-  int totalVisitors = 0;
 
   @override
   void initState() {
     super.initState();
     _loadSocialStats();
-    _loadVisitorsTile();
     _applyPrivacyProtection();
-  }
-
-  Future<void> _loadVisitorsTile() async {
-    final summary = await state.backend.profileVisitorsSummary(
-      userId: state.userId,
-    );
-    if (!mounted) return;
-    final visitors = summary['visitors'] as List<Map<String, dynamic>>;
-    setState(() {
-      totalVisitors = summary['total'] as int;
-      latestVisitorAvatarKey = visitors.isEmpty
-          ? ''
-          : (visitors.first['avatar_key']?.toString() ?? '');
-    });
   }
 
   void _applyPrivacyProtection() {
@@ -112,8 +93,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (!context.mounted) return;
     await showModalBottomSheet<void>(
       context: context,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
+      builder: (sheetContext) => Container(
+        decoration: const BoxDecoration(
+          // Same purple-gold background as the Mine page (Mr. Wrong,
+          // 2026-12-06): every sheet that opens from Mine uses it.
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color(0xFF1E0B33),
+              Color(0xFF37275C),
+              Color(0xFF8B5D82),
+            ],
+            stops: [0, .5, 1],
+          ),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+        ),
+        child: SafeArea(
         child: SizedBox(
           height: MediaQuery.sizeOf(sheetContext).height * .65,
           child: friends.isEmpty
@@ -224,6 +222,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   },
                 ),
         ),
+      ),
       ),
     );
   }
@@ -453,296 +452,194 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
               ),
             ),
+            // No Follow/Fans/Wealth/Charm/Visitors stats row on the Mine page
+            // (Mr. Wrong, 2026-12-06): those stats live on the main ID page
+            // (opens after tapping the profile card above), not here.
             const SizedBox(height: 13),
-            Row(
-              children: [
-                _mineCount(
-                  (socialStats['following_count'] ?? 0).toString(),
-                  darkVibeXText(language, 'follow'),
-                  onTap: () => _showPeopleList(
-                    context,
-                    title: 'Followings',
-                    load: () => state.backend.following(
-                      userId: state.userId,
-                    ),
+            // Wallet card, full width (Mr. Wrong, 2026-12-06): purple-gold,
+            // only "Wallet" (coins/diamonds live inside the wallet page,
+            // not on this card). "First Recharge" sits at the end.
+            Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(15),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => RechargeScreen(state: state),
                   ),
                 ),
-                const _MineDivider(),
-                _mineCount(
-                  (socialStats['followers_count'] ?? 0).toString(),
-                  darkVibeXText(language, 'fans'),
-                  onTap: () => _showPeopleList(
-                    context,
-                    title: 'Followers',
-                    load: () => state.backend.followers(
-                      userId: state.userId,
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: <Color>[
+                        Color(0xF53A2358),
+                        Color(0xF58B5D82),
+                      ],
                     ),
-                  ),
-                ),
-                const _MineDivider(),
-                // Wealth lives in the stats row now (Mr. Wrong, 2026-12-05):
-                // the separate "Wealth level" tile below is gone.
-                _mineCount(
-                  'LV.${((socialStats['wealth'] is Map ? (socialStats['wealth'] as Map)['level'] : 0) ?? 0)}',
-                  darkVibeXText(language, 'wealth'),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => WealthLevelScreen(state: state),
+                    borderRadius: BorderRadius.circular(15),
+                    border: Border.all(
+                      color: const Color(0xFFFFD700).withValues(alpha: .52),
                     ),
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: const Color(0xFFFFD700).withValues(alpha: .08),
+                        blurRadius: 18,
+                        offset: const Offset(0, 5),
+                      ),
+                    ],
                   ),
-                ),
-                const _MineDivider(),
-                _mineCount(
-                  (socialStats['lifetime_received_coins'] ?? 0).toString(),
-                  darkVibeXText(language, 'charm'),
-                ),
-                const _MineDivider(),
-                // Visitors is NEVER hidden (Mr. Wrong, 2026-12-05): the tile
-                // always shows — 1 DP circle above "Visitors" and the total
-                // visitors count beside the label. The count keeps growing.
-                Expanded(
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () => _showVisitors(context),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 5),
-                      child: Column(
-                        children: [
-                          CircleAvatar(
-                            radius: 11,
-                            backgroundColor: TinniPalette.panel2,
-                            backgroundImage: latestVisitorAvatarKey.isEmpty
-                                ? null
-                                : NetworkImage(
-                                    state.backend.fileUrl(
-                                      latestVisitorAvatarKey,
-                                    ),
-                                    headers: state.backend.fileHeaders,
-                                  ),
-                            child: latestVisitorAvatarKey.isEmpty
-                                ? const Icon(
-                                    Icons.visibility_rounded,
-                                    color: TinniPalette.gold,
-                                    size: 13,
-                                  )
-                                : null,
-                          ),
-                          const SizedBox(height: 2),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Text(
-                                'Visitors',
-                                style: TextStyle(
-                                  color: TinniPalette.muted,
-                                  fontSize: 10,
-                                ),
-                              ),
-                              const SizedBox(width: 3),
-                              Text(
-                                totalVisitors.toString(),
-                                style: const TextStyle(
-                                  color: TinniPalette.gold,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.account_balance_wallet_rounded,
+                        color: Color(0xFFFFD700),
+                        size: 38,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        darkVibeXText(language, 'wallet'),
+                        style: const TextStyle(
+                          color: Color(0xFFFFD700),
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                      const Spacer(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            colors: <Color>[
+                              Color(0xFF6B4E1F),
+                              Color(0xFF8B5D82),
                             ],
                           ),
-                        ],
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: const Color(0xFFFFD700).withValues(alpha: .7),
+                          ),
+                        ),
+                        child: const Text(
+                          'First Recharge',
+                          style: TextStyle(
+                            color: Color(0xFFFFE9B8),
+                            fontSize: 9,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ),
-                    ),
+                    ],
                   ),
                 ),
-              ],
+              ),
             ),
-            const SizedBox(height: 13),
-            // Wallet + VIP half cards (Mr. Wrong, 2026-12-06): half
-            // Wallet, half VIP — tall purple-gold cards, same style.
-            // Wallet shows only "Wallet" (coins/diamonds live inside
-            // the wallet page, not on this card). VIP shows its crown
-            // + level badge the same way Wallet is written.
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(15),
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute<void>(
-                          builder: (_) => RechargeScreen(state: state),
-                        ),
-                      ),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 18,
-                        ),
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: <Color>[
-                              Color(0xF53A2358),
-                              Color(0xF58B5D82),
-                            ],
-                          ),
-                          borderRadius: BorderRadius.circular(15),
-                          border: Border.all(
-                            color: const Color(0xFFFFD700).withValues(alpha: .52),
-                          ),
-                          boxShadow: <BoxShadow>[
-                            BoxShadow(
-                              color: const Color(0xFFFFD700).withValues(alpha: .08),
-                              blurRadius: 18,
-                              offset: const Offset(0, 5),
-                            ),
-                          ],
-                        ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(
-                              Icons.account_balance_wallet_rounded,
-                              color: Color(0xFFFFD700),
-                              size: 38,
-                            ),
-                            const SizedBox(height: 10),
-                            Text(
-                              darkVibeXText(language, 'wallet'),
-                              style: const TextStyle(
-                                color: Color(0xFFFFD700),
-                                fontSize: 20,
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 9,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                gradient: const LinearGradient(
-                                  colors: <Color>[
-                                    Color(0xFF6B4E1F),
-                                    Color(0xFF8B5D82),
-                                  ],
-                                ),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: const Color(0xFFFFD700).withValues(alpha: .7),
-                                ),
-                              ),
-                              child: const Text(
-                                'First Recharge',
-                                style: TextStyle(
-                                  color: Color(0xFFFFE9B8),
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+            const SizedBox(height: 8),
+            // VIP card, full width below Wallet, same style as Wallet
+            // (Mr. Wrong, 2026-12-06): crown + "VIP" + real-time level
+            // badge at the end — VIP and its number together in one
+            // badge. No VIP → gray "Not Obtained".
+            Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(15),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => VipScreen(state: state),
                   ),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(15),
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute<void>(
-                          builder: (_) => VipScreen(state: state),
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: <Color>[
+                        Color(0xF53A2358),
+                        Color(0xF58B5D82),
+                      ],
+                    ),
+                    borderRadius: BorderRadius.circular(15),
+                    border: Border.all(
+                      color: const Color(0xFFFFD700).withValues(alpha: .52),
+                    ),
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: const Color(0xFFFFD700).withValues(alpha: .08),
+                        blurRadius: 18,
+                        offset: const Offset(0, 5),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.workspace_premium_rounded,
+                        color: state.vipIsActive && state.vipLevel > 0
+                            ? const Color(0xFFFFD700)
+                            : const Color(0xFF9AA0B0),
+                        size: 38,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        'VIP',
+                        style: TextStyle(
+                          color: state.vipIsActive && state.vipLevel > 0
+                              ? const Color(0xFFFFD700)
+                              : const Color(0xFF9AA0B0),
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900,
                         ),
                       ),
-                      child: Container(
+                      const Spacer(),
+                      Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 18,
+                          horizontal: 9,
+                          vertical: 3,
                         ),
                         decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
+                          gradient: LinearGradient(
                             colors: <Color>[
-                              Color(0xF53A2358),
-                              Color(0xF58B5D82),
+                              if (state.vipIsActive && state.vipLevel > 0) ...[
+                                const Color(0xFF6B4E1F),
+                                const Color(0xFF8B5D82),
+                              ] else ...[
+                                const Color(0xFF5A5F6B),
+                                const Color(0xFF3A3F4A),
+                              ],
                             ],
                           ),
-                          borderRadius: BorderRadius.circular(15),
+                          borderRadius: BorderRadius.circular(10),
                           border: Border.all(
-                            color: const Color(0xFFFFD700).withValues(alpha: .52),
+                            color: state.vipIsActive && state.vipLevel > 0
+                                ? const Color(0xFFFFD700).withValues(alpha: .7)
+                                : const Color(0xFF9AA0B0).withValues(alpha: .7),
                           ),
-                          boxShadow: <BoxShadow>[
-                            BoxShadow(
-                              color: const Color(0xFFFFD700).withValues(alpha: .08),
-                              blurRadius: 18,
-                              offset: const Offset(0, 5),
-                            ),
-                          ],
                         ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(
-                              Icons.workspace_premium_rounded,
-                              color: Color(0xFFFFD700),
-                              size: 38,
-                            ),
-                            const SizedBox(height: 10),
-                            const Text(
-                              'VIP',
-                              style: TextStyle(
-                                color: Color(0xFFFFD700),
-                                fontSize: 20,
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 9,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                gradient: const LinearGradient(
-                                  colors: <Color>[
-                                    Color(0xFF6B4E1F),
-                                    Color(0xFF8B5D82),
-                                  ],
-                                ),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: const Color(0xFFFFD700).withValues(alpha: .7),
-                                ),
-                              ),
-                              child: Text(
-                                'Lv. ${state.vipLevel}',
-                                style: const TextStyle(
-                                  color: Color(0xFFFFE9B8),
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ),
-                          ],
+                        child: Text(
+                          state.vipIsActive && state.vipLevel > 0
+                              ? 'VIP ${state.vipLevel}'
+                              : 'Not Obtained',
+                          style: TextStyle(
+                            color: state.vipIsActive && state.vipLevel > 0
+                                ? const Color(0xFFFFE9B8)
+                                : const Color(0xFFC9CED6),
+                            fontSize: 9,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
                       ),
-                    ),
+                    ],
                   ),
                 ),
-              ],
+              ),
             ),
             const SizedBox(height: 8),
             Material(
@@ -874,55 +771,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
               ),
             ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: _mineStatusCard(
-                    title: 'VIP',
-                    subtitle: state.vipLevel > 0
-                        ? 'VIP ${state.vipLevel}'
-                        : 'Not obtained',
-                    icon: Icons.workspace_premium_rounded,
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) =>
-                            const H5WebViewScreen(page: H5Page.vip),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: _mineStatusCard(
-                    title: 'Dollar Level',
-                    subtitle:
-                        'LV.${((socialStats['dollar_level'] is Map ? (socialStats['dollar_level'] as Map)['level'] : 0) ?? 0)}',
-                    icon: Icons.attach_money_rounded,
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) => WealthLevelScreen(state: state),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
+            // No VIP / Dollar Level half cards here (Mr. Wrong, 2026-12-06):
+            // VIP lives in the full-width VIP card above — nothing shows
+            // twice on this page. Dollar Level lives on the main ID page.
             const SizedBox(height: 9),
             _mineMenuGroup([
-              _MineMenuTile(
-                icon: Icons.hexagon_rounded,
-                accent: _MineMenuPalette.purple,
-                title: darkVibeXText(language, 'medal_of_honor'),
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => MedalOfHonorScreen(state: state),
-                  ),
-                ),
-              ),
               _item(
                 context,
                 state,
@@ -930,18 +783,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 darkVibeXText(language, 'shop'),
                 'Frames, vehicles and entry effects',
               ),
+              // Level row (Mr. Wrong, 2026-12-06): tapping it opens the
+              // separate ID Level page (level + EXP, same purple-gold bg).
               _MineMenuTile(
-                icon: Icons.auto_awesome_rounded,
-                accent: _MineMenuPalette.cyan,
-                title: darkVibeXText(language, 'trends'),
-                subtitle: 'Profile posts and updates',
+                icon: Icons.diamond_rounded,
+                accent: _MineMenuPalette.purple,
+                title: 'Level',
+                subtitle: 'LV.${state.idLevel}',
                 onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute<void>(
-                    builder: (_) => TrendsScreen(state: state),
+                    builder: (_) => IdLevelScreen(state: state),
                   ),
                 ),
               ),
+              // No Trends row here (Mr. Wrong, 2026-12-06).
             ]),
             const SizedBox(height: 9),
             _mineMenuGroup([
@@ -971,17 +827,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   context,
                   MaterialPageRoute<void>(
                     builder: (_) => TopFamiliesScreen(state: state),
-                  ),
-                ),
-              ),
-              _MineMenuTile(
-                icon: Icons.favorite_rounded,
-                accent: _MineMenuPalette.pink,
-                title: darkVibeXText(language, 'cp_nest'),
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => CpScreen(state: state),
                   ),
                 ),
               ),
@@ -1088,72 +933,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
           color: _MineMenuPalette.white,
           fontSize: 9,
           fontWeight: FontWeight.w800,
-        ),
-      ),
-    );
-  }
-
-  Widget _mineStatusCard({
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    required VoidCallback onTap,
-  }) {
-    final accent =
-        title == 'VIP' ? _MineMenuPalette.purple : _MineMenuPalette.cyan;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(13),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(11, 9, 9, 9),
-          decoration: BoxDecoration(
-            // Semi-transparent dark card (Mr. Wrong, 2026-12-05): the
-            // purple-gold global background shows through.
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: <Color>[Color(0xB3172044), Color(0xB30D1531)],
-            ),
-            borderRadius: BorderRadius.circular(13),
-            border: Border.all(color: accent.withValues(alpha: .48)),
-          ),
-          child: SizedBox(
-            height: 48,
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: _MineMenuPalette.white,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: _MineMenuPalette.muted,
-                          fontSize: 10,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                _MineMenuIcon(icon: icon, accent: accent, size: 38),
-              ],
-            ),
-          ),
         ),
       ),
     );
