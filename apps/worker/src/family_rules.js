@@ -73,14 +73,34 @@ export function familyMemberLimit(level) {
   return Math.floor(base * 1.5 + 0.5);
 }
 
-// Deputy (admin) limit per level (other app x1.5, rounded half up).
-// Other app: 2 deputies at Lv.1-5, +1 at levels 6, 9, 12, 15, 18, 21,
-// 24, 26, 28, 30, capped at 12. Ours: 3 at Lv.1-5 ... 18 at Lv.30+.
-export function familyDeputyLimit(level) {
+// Manager/admin limits per family level (Mr. Wrong, 2026-12-06; corrected
+// same day: Lv.1 allows 1 admin, 0 managers). The limit is the row for
+// the highest threshold the family's level has reached — e.g. Lv.7 uses
+// the Lv.5 row (2 managers / 5 admins), Lv.12 uses the Lv.10 row
+// (3 / 10); Lv.50+ uses the Lv.50 row (10 / 30). The leader is never
+// counted in these limits. This replaces the old deputy-only limit
+// (familyDeputyLimit: Lv.1-5: 3 ... Lv.30+: 18 admins, managers
+// unlimited), which is removed.
+export const FAMILY_ROLE_LIMITS = [
+  { level: 1, managers: 0, admins: 1 },
+  { level: 2, managers: 1, admins: 3 },
+  { level: 5, managers: 2, admins: 5 },
+  { level: 10, managers: 3, admins: 10 },
+  { level: 15, managers: 3, admins: 12 },
+  { level: 20, managers: 4, admins: 14 },
+  { level: 30, managers: 5, admins: 18 },
+  { level: 40, managers: 5, admins: 21 },
+  { level: 50, managers: 10, admins: 30 },
+];
+
+export function familyRoleLimits(level) {
   const l = Math.max(1, Math.min(FAMILY_MAX_LEVEL, Math.floor(Number(level ?? 1))));
-  const thresholds = [6, 9, 12, 15, 18, 21, 24, 26, 28, 30];
-  const base = 2 + thresholds.filter((t) => t <= l).length;
-  return Math.floor(Math.min(12, base) * 1.5 + 0.5);
+  let limits = FAMILY_ROLE_LIMITS[0];
+  for (const row of FAMILY_ROLE_LIMITS) {
+    if (row.level <= l) limits = row;
+    else break;
+  }
+  return { managers: limits.managers, admins: limits.admins };
 }
 
 // Vault coins the family vault receives when the family reaches a level
@@ -282,19 +302,48 @@ export const FAMILY_LUCKY_WHEEL_SEGMENTS = [
   { coins: 217688, weight: 1.5 },
 ];
 
-export function familyLuckyWheelTopPrize() {
-  return Math.max(...FAMILY_LUCKY_WHEEL_SEGMENTS.map((s) => s.coins));
+export function familyLuckyWheelTopPrize(level) {
+  return Math.max(...familyLuckyWheelSegmentsForLevel(level).map((s) => s.coins));
 }
 
-// Weighted roll: returns one segment. `random` is injectable for tests.
-export function familyLuckyWheelRoll(random = Math.random) {
-  const total = FAMILY_LUCKY_WHEEL_SEGMENTS.reduce((sum, s) => sum + s.weight, 0);
+// Wheel prize multiplier by family level (Mr. Wrong, 2026-12-06): the
+// higher the family's level, the bigger the wheel prizes. Lv.1-9: 3,
+// Lv.10-19: 4.5, Lv.20-29: 6, Lv.30-39: 7.5, Lv.40-49: 9, Lv.50: 12.
+// No level (tests / legacy callers) means the base segments (x1).
+export function familyWheelLevelFactor(level) {
+  if (level == null) return 1;
+  const n = Number(level);
+  if (!Number.isFinite(n)) return 1;
+  const l = Math.max(1, Math.min(FAMILY_MAX_LEVEL, Math.floor(n)));
+  if (l <= 9) return 3;
+  if (l <= 19) return 4.5;
+  if (l <= 29) return 6;
+  if (l <= 39) return 7.5;
+  if (l <= 49) return 9;
+  return 12;
+}
+
+// Wheel segments for a family level: base amounts x the level factor,
+// rounded to whole coins. No level = the base segments.
+export function familyLuckyWheelSegmentsForLevel(level) {
+  const factor = familyWheelLevelFactor(level);
+  return FAMILY_LUCKY_WHEEL_SEGMENTS.map((s) => ({
+    coins: Math.round(s.coins * factor),
+    weight: s.weight,
+  }));
+}
+
+// Weighted roll: returns one segment. `random` is injectable for tests;
+// `level` scales the prize to the family's level (no level = base).
+export function familyLuckyWheelRoll(random = Math.random, level) {
+  const segments = familyLuckyWheelSegmentsForLevel(level);
+  const total = segments.reduce((sum, s) => sum + s.weight, 0);
   let roll = random() * total;
-  for (const segment of FAMILY_LUCKY_WHEEL_SEGMENTS) {
+  for (const segment of segments) {
     roll -= segment.weight;
     if (roll < 0) return segment;
   }
-  return FAMILY_LUCKY_WHEEL_SEGMENTS[FAMILY_LUCKY_WHEEL_SEGMENTS.length - 1];
+  return segments[segments.length - 1];
 }
 
 // Daily draws for the whole family, by rank (video rule: draws depend on
