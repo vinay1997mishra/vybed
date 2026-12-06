@@ -49,6 +49,7 @@ import '../widgets/gift_media_preview.dart';
 import '../widgets/cosmetic_store_previews.dart';
 import '../widgets/vip_chat_bubble.dart';
 import '../widgets/room_chat_sender_header.dart';
+import '../widgets/mention_autocomplete.dart';
 import '../widgets/custom_asset_effect_playback.dart';
 import '../widgets/vehicle_entry_effect.dart';
 import '../widgets/vehicle_entry_effect_v2.dart';
@@ -121,6 +122,11 @@ class _RoomScreenState extends State<RoomScreen>
   }
   final TextEditingController roomChatController = TextEditingController();
   final ScrollController roomChatScrollController = ScrollController();
+  // @mention autocomplete (Mr. Wrong, 2026-12-06): "@" type karne par
+  // room me maujood users ki list aati hai, select karke tag karo.
+  final FocusNode _roomChatFocusNode = FocusNode();
+  String? _mentionQuery;
+  int _mentionStart = -1;
   bool roomMessageSending = false;
   bool uploadingRoomImage = false;
   final Map<int, Map<String, dynamic>> membersBySeat = <int, Map<String, dynamic>>{};
@@ -429,6 +435,8 @@ class _RoomScreenState extends State<RoomScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    roomChatController.addListener(_onRoomChatTextChanged);
+    _roomChatFocusNode.addListener(_onRoomChatFocusChanged);
     roomAvatarKey = widget.room.avatarKey;
     roomName = widget.room.name;
     roomSeatCount = widget.room.seatCount;
@@ -3297,6 +3305,9 @@ class _RoomScreenState extends State<RoomScreen>
     }
     seatPandaEmoteTimers.clear();
     _silentSpeakingLevels.dispose();
+    roomChatController.removeListener(_onRoomChatTextChanged);
+    _roomChatFocusNode.removeListener(_onRoomChatFocusChanged);
+    _roomChatFocusNode.dispose();
     roomChatController.dispose();
     roomChatScrollController.dispose();
     unawaited(roomMusic.dispose());
@@ -3442,7 +3453,7 @@ class _RoomScreenState extends State<RoomScreen>
       isScrollControlled: true,
       showDragHandle: false,
       backgroundColor: Colors.transparent,
-      barrierColor: Colors.black54,
+      barrierColor: Colors.transparent,
       builder: (sheetContext) {
         return Align(
           alignment: Alignment.bottomCenter,
@@ -3452,7 +3463,9 @@ class _RoomScreenState extends State<RoomScreen>
             child: Stack(
               children: [
                 // VIP animation background (VIP1-18) behind the card.
-                // Non-VIP shows the plain dark card, like the video.
+                // Card is purple-gold like the app (Mr. Wrong,
+                // 2026-12-06); VIP animation shows through the
+                // semi-transparent purple overlay.
                 if (activeVipLevel > 0)
                   Positioned.fill(
                     child: ProfileCardAnimBackground.forVipLevel(
@@ -3463,9 +3476,22 @@ class _RoomScreenState extends State<RoomScreen>
                   ),
                 Container(
                   width: double.infinity,
-                  color: activeVipLevel > 0
-                      ? Colors.black.withValues(alpha: 0.55)
-                      : const Color(0xFF0D0D1A),
+                  decoration: BoxDecoration(
+                    gradient: activeVipLevel > 0
+                        ? null
+                        : const LinearGradient(
+                            colors: [
+                              Color(0xFF7B4FB8),
+                              Color(0xFF5B2A86),
+                            ],
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                          ),
+                    color: activeVipLevel > 0
+                        ? const Color(0xFF6B3FA0)
+                            .withValues(alpha: 0.80)
+                        : null,
+                  ),
                   child: SafeArea(
                     top: false,
                     child: Column(
@@ -3606,14 +3632,13 @@ class _RoomScreenState extends State<RoomScreen>
                         ],
                         // VIP box.
                         Container(
-                          width: double.infinity,
                           margin:
                               const EdgeInsets.symmetric(horizontal: 24),
                           padding:
-                              const EdgeInsets.symmetric(vertical: 14),
+                              const EdgeInsets.symmetric(vertical: 8),
                           decoration: BoxDecoration(
-                            color: const Color(0xFF3A3A3A),
-                            borderRadius: BorderRadius.circular(12),
+                            color: const Color(0xFF3F1D63),
+                            borderRadius: BorderRadius.circular(10),
                           ),
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.center,
@@ -3621,16 +3646,16 @@ class _RoomScreenState extends State<RoomScreen>
                               const Icon(
                                 Icons.workspace_premium_rounded,
                                 color: Color(0xFFD4AF37),
-                                size: 28,
+                                size: 22,
                               ),
-                              const SizedBox(width: 12),
+                              const SizedBox(width: 8),
                               Text(
                                 activeVipLevel > 0
                                     ? 'VIP $activeVipLevel'
                                     : 'Non-VIP',
                                 style: const TextStyle(
                                   color: Colors.white,
-                                  fontSize: 24,
+                                  fontSize: 18,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
@@ -5852,7 +5877,52 @@ class _RoomScreenState extends State<RoomScreen>
     if (ok) await _loadRoomMembers();
   }
 
-  Future<void> _reportRoom() async {
+  /// Chat message long-press (Mr. Wrong, 2026-12-06): neeche ki typing
+  /// par long-press karne se Copy / Report options aate hain.
+  Future<void> _showChatMessageOptions({
+    required String text,
+    required String senderId,
+    required String senderName,
+  }) async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: TinniPalette.nearBlack,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.copy_rounded),
+              title: const Text('Copy'),
+              onTap: () => Navigator.pop(sheetContext, 'copy'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.flag_rounded),
+              title: const Text('Report'),
+              onTap: () => Navigator.pop(sheetContext, 'report'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    if (choice == 'copy') {
+      await Clipboard.setData(ClipboardData(text: text));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Copied')),
+      );
+      return;
+    }
+    // Report: room report sheet khulta hai, reported message pehle se
+    // details me hota hai.
+    await _reportRoom(
+      reportedMessage: 'From ${senderName.isEmpty ? senderId : senderName}: $text',
+    );
+  }
+
+  Future<void> _reportRoom({String? reportedMessage}) async {
     // Report page: 7 feedback types, Other -> reason field,
     // pic upload (pic only, max 8, mandatory as proof for Other).
     const types = [
@@ -5904,6 +5974,26 @@ class _RoomScreenState extends State<RoomScreen>
                     ],
                   ),
                   const SizedBox(height: 8),
+                  // Chat message report: reported message dikhao taaki
+                  // pata chale kis message ki report ho rahi hai.
+                  if (reportedMessage != null) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.white10,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        reportedMessage,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   const Text(
                     'select feedback type',
                     style: TextStyle(
@@ -6055,6 +6145,7 @@ class _RoomScreenState extends State<RoomScreen>
       if (uploaded != null) picKeys.add(key);
     }
     final details = [
+      if (reportedMessage != null) reportedMessage,
       if (selected == 'Other' && reasonText.isNotEmpty) reasonText,
       if (picKeys.isNotEmpty) 'Evidence: ${picKeys.join(', ')}',
     ].join('\n');
@@ -11269,6 +11360,81 @@ class _RoomScreenState extends State<RoomScreen>
     await _sendGiftToSeatUser('');
   }
 
+  /// @mention autocomplete (Mr. Wrong, 2026-12-06): "@" type karne par
+  /// room me maujood users ki list aati hai. Cursor se pehle "@query"
+  /// ho to list dikhao, nahi to band karo.
+  void _onRoomChatTextChanged() {
+    final value = roomChatController.value;
+    final cursor = value.selection.baseOffset;
+    final query = parseMentionQuery(value.text, cursor);
+    final nextQuery = query?.query;
+    final nextStart = query?.start ?? -1;
+    if (nextQuery == _mentionQuery && nextStart == _mentionStart) return;
+    setState(() {
+      _mentionQuery = nextQuery;
+      _mentionStart = nextStart;
+    });
+  }
+
+  /// Input se focus hatne par mention list band karo.
+  void _onRoomChatFocusChanged() {
+    if (!_roomChatFocusNode.hasFocus &&
+        (_mentionQuery != null || _mentionStart != -1)) {
+      setState(() {
+        _mentionQuery = null;
+        _mentionStart = -1;
+      });
+    }
+  }
+
+  /// Room me maujood users (sirf current room members) — naam / UID se
+  /// filter. Khud ko list me nahi dikhate.
+  List<MentionCandidate> get _mentionCandidates {
+    if (_mentionQuery == null || !_roomChatFocusNode.hasFocus) {
+      return const <MentionCandidate>[];
+    }
+    final q = _mentionQuery!.toLowerCase();
+    final out = <MentionCandidate>[];
+    for (final member in roomMembers) {
+      final id = member['user_id']?.toString() ?? '';
+      if (id.isEmpty || id == widget.state.userId) continue;
+      final name = member['display_name']?.toString().trim() ?? '';
+      if (name.isEmpty) continue;
+      final publicId = member['public_id']?.toString() ?? '';
+      if (q.isNotEmpty &&
+          !name.toLowerCase().contains(q) &&
+          !publicId.toLowerCase().contains(q)) {
+        continue;
+      }
+      final avatarKey = member['avatar_key']?.toString().trim() ?? '';
+      out.add(
+        MentionCandidate(
+          id: id,
+          name: name,
+          subtitle: publicId.isEmpty
+              ? ''
+              : 'ID ${formatPublicUserId(publicId)}',
+          avatarUrl: avatarKey.isEmpty
+              ? null
+              : widget.state.backend.fileUrl(avatarKey),
+          avatarHeaders: widget.state.backend.fileHeaders,
+        ),
+      );
+    }
+    return out;
+  }
+
+  /// List se user select karne par "@query" ki jagah "@Name " daalo.
+  void _insertMention(MentionCandidate candidate) {
+    final cursor = roomChatController.selection.baseOffset;
+    applyMention(
+      roomChatController,
+      _mentionStart,
+      cursor,
+      candidate.name,
+    );
+  }
+
   Future<void> _sendInlineMessage([String? override]) async {
     if (roomMessageSending) return;
     if (chatBanned) {
@@ -12795,20 +12961,33 @@ class _RoomScreenState extends State<RoomScreen>
                             ),
                           );
                         }
-                        return Padding(
-                          key: Key('room-chat-message-$index'),
-                          // Keep every room message visually separate and
-                          // reserve the floating Rocket/Game lane on the right.
-                          padding: const EdgeInsets.fromLTRB(0, 7, 76, 7),
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 280),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  RoomChatSenderHeader(
+                        // Long-press par Copy / Report options (Mr. Wrong,
+                        // 2026-12-06) — sirf normal messages par, system
+                        // note aur lucky number banner par nahi.
+                        return GestureDetector(
+                          onLongPress: text.isEmpty
+                              ? null
+                              : () => _showChatMessageOptions(
+                                    text: text,
+                                    senderId: senderId,
+                                    senderName:
+                                        name == null || name.isEmpty ? 'User' : name,
+                                  ),
+                          child: Padding(
+                            key: Key('room-chat-message-$index'),
+                            // Keep every room message visually separate and
+                            // reserve the floating Rocket/Game lane on the right.
+                            padding: const EdgeInsets.fromLTRB(0, 7, 76, 7),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: ConstrainedBox(
+                                constraints:
+                                    const BoxConstraints(maxWidth: 280),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    RoomChatSenderHeader(
                                     displayName: name == null || name.isEmpty
                                         ? 'User'
                                         : name,
@@ -12846,7 +13025,8 @@ class _RoomScreenState extends State<RoomScreen>
                               ),
                             ),
                           ),
-                        );
+                        ),
+                      );
                       },
                     ),
                   ),
@@ -13376,6 +13556,13 @@ class _RoomScreenState extends State<RoomScreen>
                   onOpenPlaylist: _showRoomMusic,
                   onStateChanged: () => setState(() {}),
                 ),
+              // @mention suggestions (Mr. Wrong, 2026-12-06): "@" type
+              // karne par room members ki list input ke upar dikhti hai.
+              if (_mentionCandidates.isNotEmpty)
+                MentionSuggestionList(
+                  candidates: _mentionCandidates,
+                  onSelect: _insertMention,
+                ),
               Container(
             // Smaller + semi-transparent dark purple (Mr. Wrong,
             // 2026-12-05: "Niche ka dark wala bohot bada hai usko thoda
@@ -13392,6 +13579,7 @@ class _RoomScreenState extends State<RoomScreen>
                   child: TextField(
                     key: const Key('room-chat-composer'),
                     controller: roomChatController,
+                    focusNode: _roomChatFocusNode,
                     enabled: !chatBanned && (publicScreenEnabled || isRoomAdmin),
                     textInputAction: TextInputAction.send,
                     minLines: 1,

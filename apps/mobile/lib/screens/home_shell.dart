@@ -47,7 +47,10 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int index = 0;
   int _refreshToken = 0;
-  final Set<int> visited = <int>{0};
+  // Main tabs swipe (Mr. Wrong, 2026-12-06): PageView se Party /
+  // Discover / Message / Mine left-right slide karke badalte hain —
+  // neeche button dabana jaruri nahi hai.
+  final PageController _mainPageController = PageController();
   bool _weeklyDialogScheduled = false;
   bool _dailyRewardDialogScheduled = false;
   bool _welcomePackDialogScheduled = false;
@@ -106,6 +109,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _mainPageController.dispose();
     _cpInvitePollTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     widget.state.removeListener(_weeklyStateChanged);
@@ -138,11 +142,21 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   }
 
   void _selectMainTab(int value) {
+    if (value == index) return;
     setState(() {
       index = value;
-      visited.add(value);
       _refreshToken++;
     });
+    // Bottom nav tap se aaya hai to PageView ko us page par slide
+    // karo; swipe se aaya hai to PageView pehle se hi us page par hai.
+    if (_mainPageController.hasClients &&
+        _mainPageController.page?.round() != value) {
+      _mainPageController.animateToPage(
+        value,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeInOut,
+      );
+    }
     unawaited(_refreshMainTab(value));
   }
 
@@ -524,23 +538,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         child: Stack(
           children: [
             Positioned.fill(
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onHorizontalDragEnd: (details) {
-                  final velocity = details.primaryVelocity ?? 0;
-                  if (velocity.abs() < 250) return;
-                  final next = (index + (velocity < 0 ? 1 : -1))
-                      .clamp(0, pages.length - 1)
-                      .toInt();
-                  _selectMainTab(next);
-                },
-                child: IndexedStack(
-                  index: index,
-                  children: [
-                    for (var i = 0; i < pages.length; i++)
-                      visited.contains(i) ? pages[i] : const SizedBox.shrink(),
-                  ],
-                ),
+              child: PageView(
+                controller: _mainPageController,
+                onPageChanged: _selectMainTab,
+                children: pages,
               ),
             ),
             if (widget.minimizedRoom != null)
