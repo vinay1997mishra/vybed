@@ -9,7 +9,6 @@ import {
   FAMILY_MAX_LEVEL,
   FAMILY_LEVEL_EXP,
   FAMILY_TASK_REWARDS,
-  familyDeputyLimit,
   familyGameExp,
   familyGiftExp,
   familyLevelForExp,
@@ -19,6 +18,7 @@ import {
   familyMemberLimit,
   familyMonthlyVaultReward,
   familyRankForMonthlyExp,
+  familyRoleLimits,
   familyUpgradeVaultReward,
 } from "../src/family_rules.js";
 
@@ -53,19 +53,24 @@ test("member limits: other app x1.5 (Lv.1 60 ... Lv.50 495)", () => {
   assert.equal(familyMemberLimit(50), 495);
 });
 
-test("deputy limits: other app x1.5 (Lv.1-5: 3 ... Lv.30+: 18)", () => {
-  assert.equal(familyDeputyLimit(1), 3);
-  assert.equal(familyDeputyLimit(5), 3);
-  assert.equal(familyDeputyLimit(6), 5);
-  assert.equal(familyDeputyLimit(9), 6);
-  assert.equal(familyDeputyLimit(12), 8);
-  assert.equal(familyDeputyLimit(18), 11);
-  assert.equal(familyDeputyLimit(21), 12);
-  assert.equal(familyDeputyLimit(24), 14);
-  assert.equal(familyDeputyLimit(26), 15);
-  assert.equal(familyDeputyLimit(28), 17);
-  assert.equal(familyDeputyLimit(30), 18);
-  assert.equal(familyDeputyLimit(50), 18);
+test("role limits: Lv.1 0/1, Lv.2 1/3 ... Lv.50 10/30 (highest threshold crossed)", () => {
+  assert.deepEqual(familyRoleLimits(1), { managers: 0, admins: 1 });
+  assert.deepEqual(familyRoleLimits(2), { managers: 1, admins: 3 });
+  assert.deepEqual(familyRoleLimits(5), { managers: 2, admins: 5 });
+  assert.deepEqual(familyRoleLimits(10), { managers: 3, admins: 10 });
+  assert.deepEqual(familyRoleLimits(15), { managers: 3, admins: 12 });
+  assert.deepEqual(familyRoleLimits(20), { managers: 4, admins: 14 });
+  assert.deepEqual(familyRoleLimits(30), { managers: 5, admins: 18 });
+  assert.deepEqual(familyRoleLimits(40), { managers: 5, admins: 21 });
+  assert.deepEqual(familyRoleLimits(50), { managers: 10, admins: 30 });
+  // Between thresholds the lower row applies: Lv.7 -> Lv.5 row,
+  // Lv.12 -> Lv.10 row, Lv.49 -> Lv.40 row.
+  assert.deepEqual(familyRoleLimits(7), { managers: 2, admins: 5 });
+  assert.deepEqual(familyRoleLimits(12), { managers: 3, admins: 10 });
+  assert.deepEqual(familyRoleLimits(49), { managers: 5, admins: 21 });
+  // Clamped: below 1 -> Lv.1 row, above 50 -> Lv.50 row.
+  assert.deepEqual(familyRoleLimits(0), { managers: 0, admins: 1 });
+  assert.deepEqual(familyRoleLimits(99), { managers: 10, admins: 30 });
 });
 
 test("vault rewards: monthly top-10 and level-up, other app x1.5", () => {

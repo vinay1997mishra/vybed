@@ -73,6 +73,7 @@ import {
   familyState,
   familyRequestJoin,
   familyResolveJoin,
+  familySetRole,
   familySetAdmin,
   familyRemoveMember,
   familyLeave,
@@ -969,7 +970,7 @@ const H5_SIGN_TTL_SECONDS = 120;
 const h5LinkCache = new Map(); // id -> { r2Key, userId, exp }
 // Pages the app loads (H5WebView + lamp). Any other .html key is not
 // signable, so it can never be served to a browser.
-const H5_PAGE_KEY_PATTERN = /^(?:vip\/vip|store\/store|ludo|girls-party|greedy-girl|wishing-well|engine\/room)\.html$/;
+const H5_PAGE_KEY_PATTERN = /^(?:vip\/vip|store\/store|ludo|girls-party|greedy-girl|wishing-well|ranking|room-gift-ranking|cp|family-detail|top-families|family-monthly-ranking|family-members|family-rooms|engine\/room)\.html$/;
 
 async function ensureH5SignedLinksTable(db) {
   await db.prepare(
@@ -6146,11 +6147,17 @@ async function handleApi(request, env, url) {
     const authError = await requireSession(request, env, userId);
     if (authError) return authError;
     try {
-      return json(await familySetAdmin(
+      // Family roles (2026-12-06): body.role wins when present
+      // ("manager"/"admin"/"member"); otherwise the old boolean
+      // body.admin still works (true -> admin, false -> member).
+      const role = typeof body.role === "string" && body.role.trim() !== ""
+        ? body.role.trim()
+        : body.admin === true ? "admin" : "member";
+      return json(await familySetRole(
         db,
         userId,
         String(body.target_user_id ?? ""),
-        body.admin === true,
+        role,
       ));
     } catch (error) {
       return json({ ok: false, error: String(error?.message ?? error) }, { status: 400 });

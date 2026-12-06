@@ -105,6 +105,15 @@ test("sign returns a random path valid for ~120s", async () => {
   assert.notEqual(res2.body.url, res.body.url);
 });
 
+test("sign mints the ranking pages", async () => {
+  const fx = await fixture();
+  for (const key of ["ranking.html", "room-gift-ranking.html"]) {
+    const res = await mint(fx, "alice", key);
+    assert.equal(res.status, 200, key + ": " + JSON.stringify(res.body));
+    assert.match(res.body.url, new RegExp(`^https://test\\.invalid/assets/${ASSET_SECRET}/h5/[0-9a-f]{32}/${key}$`));
+  }
+});
+
 test("signed link loads the page with the same user's token, no-store", async () => {
   const fx = await fixture();
   const signed = await mint(fx, "alice", "girls-party.html");

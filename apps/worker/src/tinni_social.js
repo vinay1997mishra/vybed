@@ -1,22 +1,22 @@
 import { rocketMedalObjects, userRocketMedals } from "./rocket_medal_grants.js";
 import { checkContent } from "./content_filter.js";
 import {
-  FAMILY_LUCKY_WHEEL_SEGMENTS,
   FAMILY_MAX_LEVEL,
   FAMILY_TASK_REWARDS,
   FAMILY_WEEKLY_ELIGIBILITY_COINS,
   FAMILY_WEEKLY_TIERS,
-  familyDeputyLimit,
   familyGameExp,
   familyGiftExp,
   familyLevelBand,
   familyLevelForExp,
   familyLuckyWheelDrawsForRank,
   familyLuckyWheelRoll,
+  familyLuckyWheelSegmentsForLevel,
   familyLuckyWheelTopPrize,
   familyMemberLimit,
   familyMonthlyVaultReward,
   familyRankForMonthlyExp,
+  familyRoleLimits,
   familyUpgradeVaultReward,
   familyWeeklyTierForTotal,
   familyWeeklyTopCoins,
@@ -1043,8 +1043,8 @@ export async function familyUpdateNameTag(db, userId, changes = {}) {
 
 // Leader auto-transfer (Mr. Wrong, 2026-11-24): if the family leader
 // does not log in for 15 days, the leader position automatically moves
-// to the longest-joined admin, else the longest-joined member. Activity
-// is the leader's last device seen time (owner_user_devices.last_seen_at,
+// to the longest-joined manager, else the longest-joined admin, else
+// the longest-joined member. Activity is the leader's last device seen
 // refreshed on every authenticated request with a device id). A leader
 // with no device record is left alone — no data, no transfer.
 export const FAMILY_LEADER_INACTIVE_MS = 15 * 24 * 60 * 60 * 1000;
@@ -1073,7 +1073,7 @@ export async function transferInactiveFamilyLeaders(db, onlyFamilyId) {
     if (Date.now() - lastSeen < FAMILY_LEADER_INACTIVE_MS) continue;
     const successor = await db.prepare(
       `SELECT user_id FROM family_members WHERE family_id=? AND user_id<>?
-        ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, joined_at ASC LIMIT 1`
+        ORDER BY CASE role WHEN 'manager' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, joined_at ASC LIMIT 1`
     ).bind(familyId, leaderId).first();
     if (!successor) continue;
     const successorId = String(successor.user_id);
@@ -1118,11 +1118,11 @@ export async function familyState(db, userId) {
        FROM family_members fm JOIN users u ON u.id=fm.user_id
        LEFT JOIN owner_user_overrides io ON io.user_id=fm.user_id
       WHERE fm.family_id=?
-      ORDER BY CASE fm.role WHEN 'leader' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END,
+      ORDER BY CASE fm.role WHEN 'leader' THEN 0 WHEN 'manager' THEN 1 WHEN 'admin' THEN 2 ELSE 3 END,
                fm.joined_at ASC`
   ).bind(member.family_id).all();
   let joinRequests = [];
-  if (member.role === "leader" || member.role === "admin") {
+  if (member.role === "leader" || member.role === "manager" || member.role === "admin") {
     const requests = await db.prepare(
       `SELECT r.user_id,r.created_at,u.display_name,u.avatar_key
          FROM family_join_requests r JOIN users u ON u.id=r.user_id
@@ -1178,7 +1178,16 @@ export async function familyRequestJoin(db, userId, familyId) {
 export async function familyResolveJoin(db, actorId, targetId, approve) {
   await ensureTinniSocialSchema(db);
   const actor = await familyMembership(db, actorId);
-  if (!actor || !["leader","admin"].includes(String(actor.role))) throw new Error("family_admin_required");
+  // Family roles (2026-12-06): leader, manager and admin can all
+  // APPROVE a join request, but only leader/manager can REJECT (delete)
+  // one — an admin cannot reject. The request must belong to the
+  // actor's own family (bound by actor.family_id below).
+  if (!actor || !["leader","manager","admin"].includes(String(actor.role))) {
+    throw new Error("family_admin_required");
+  }
+  if (!approve && !["leader","manager"].includes(String(actor.role))) {
+    throw new Error("family_permission_required");
+  }
   const request = await db.prepare(
     "SELECT 1 AS ok FROM family_join_requests WHERE family_id=? AND user_id=? AND status='pending'"
   ).bind(actor.family_id,targetId).first();
@@ -1216,29 +1225,63 @@ async function enforceFamilyMemberLimit(db, family) {
   }
 }
 
-export async function familySetAdmin(db, actorId, targetId, admin) {
+// Family roles (2026-12-06): leader > manager > admin > member.
+// Owner can appoint/remove managers and admins; a manager can only
+// toggle member <-> admin (never touch a manager or the leader, never
+// appoint a manager); admin/member cannot set any role. Manager/admin
+// counts are capped by the family's level (familyRoleLimits) — only
+// when APPOINTING; demoting to member or re-setting the same role is
+// never limited, and the leader is never counted.
+export async function familySetRole(db, actorId, targetId, role) {
+  if (!["manager","admin","member"].includes(String(role))) {
+    throw new Error("invalid_family_role");
+  }
   const actor = await familyMembership(db, actorId);
   const target = await familyMembership(db, targetId);
-  if (!actor || actor.role !== "leader") throw new Error("family_leader_required");
-  if (!target || target.family_id !== actor.family_id || target.role === "leader") {
+  if (!actor || !target || target.family_id !== actor.family_id || target.role === "leader") {
     throw new Error("invalid_family_member");
   }
-  if (admin && target.role !== "admin") {
-    // Deputy limit (Family Rules, Mr. Wrong 2026-11-24): the leader can
-    // appoint only familyDeputyLimit(level) deputies — Lv.1-5: 3 ... Lv.30+: 18.
+  if (String(actorId) === String(targetId)) throw new Error("invalid_family_member");
+  const actorRole = String(actor.role);
+  if (actorRole === "leader") {
+    // Leader can set any role (manager/admin/member) on anyone except
+    // the leader — checked above.
+  } else if (actorRole === "manager") {
+    // Manager: only member <-> admin. A manager is never touched and
+    // a manager is never appointed.
+    if (target.role === "manager" || role === "manager") {
+      throw new Error("family_permission_required");
+    }
+  } else {
+    throw new Error("family_permission_required");
+  }
+  if ((role === "manager" || role === "admin") && target.role !== role) {
+    // Level-based role limits (Mr. Wrong, 2026-12-06): appointing a
+    // manager/admin is allowed only while the current count is below
+    // the max for the family's current level — Lv.1: 0 managers /
+    // 1 admin, Lv.2: 1 / 3, Lv.5: 2 / 5, Lv.10: 3 / 10, Lv.15: 3 / 12,
+    // Lv.20: 4 / 14, Lv.30: 5 / 18, Lv.40: 5 / 21, Lv.50+: 10 / 30.
+    // A level drop never removes existing managers/admins; only new
+    // appointments are checked. Demoting to member (or re-setting the
+    // same role) skips this check — see the target.role !== role guard.
     const family = await db.prepare("SELECT experience FROM families WHERE id=?").bind(actor.family_id).first();
-    const level = familyLevel(Number(family?.experience ?? 0)).level;
+    const limits = familyRoleLimits(familyLevel(Number(family?.experience ?? 0)).level);
+    const max = role === "manager" ? limits.managers : limits.admins;
     const count = await db.prepare(
-      "SELECT COUNT(*) AS total FROM family_members WHERE family_id=? AND role='admin'"
-    ).bind(actor.family_id).first();
-    if (Number(count?.total ?? 0) >= familyDeputyLimit(level)) {
-      throw new Error("family_deputy_limit");
+      "SELECT COUNT(*) AS total FROM family_members WHERE family_id=? AND role=?"
+    ).bind(actor.family_id, role).first();
+    if (Number(count?.total ?? 0) >= max) {
+      throw new Error(role === "manager" ? "family_manager_limit" : "family_admin_limit");
     }
   }
   await db.prepare(
     "UPDATE family_members SET role=? WHERE family_id=? AND user_id=?"
-  ).bind(admin ? "admin" : "member",actor.family_id,targetId).run();
-  return { ok: true, role: admin ? "admin" : "member" };
+  ).bind(role,actor.family_id,targetId).run();
+  return { ok: true, role };
+}
+
+export async function familySetAdmin(db, actorId, targetId, admin) {
+  return familySetRole(db, actorId, targetId, admin ? "admin" : "member");
 }
 
 export async function familyRemoveMember(db, actorId, targetId) {
@@ -1247,7 +1290,9 @@ export async function familyRemoveMember(db, actorId, targetId) {
   if (!actor || !target || actor.family_id !== target.family_id) throw new Error("invalid_family_member");
   const allowed = actor.role === "leader"
     ? target.role !== "leader"
-    : actor.role === "admin" && target.role === "member";
+    : actor.role === "manager"
+      ? target.role === "member" || target.role === "admin"
+      : actor.role === "admin" && target.role === "member";
   if (!allowed) throw new Error("family_permission_required");
   await db.prepare(
     "DELETE FROM family_members WHERE family_id=? AND user_id=?"
@@ -1289,7 +1334,7 @@ export async function familyLeave(db, userId) {
 
 export async function familyUpdateNotice(db, userId, noticeValue) {
   const member = await familyMembership(db, userId);
-  if (!member || !["leader","admin"].includes(String(member.role))) {
+  if (!member || !["leader","manager","admin"].includes(String(member.role))) {
     throw new Error("family_admin_required");
   }
   const notice = clean(noticeValue, 300);
@@ -1744,7 +1789,7 @@ export async function familyDetail(db, familyId, viewerUserId) {
        FROM family_members fm JOIN users u ON u.id=fm.user_id
        LEFT JOIN owner_user_overrides io ON io.user_id=fm.user_id
       WHERE fm.family_id=?
-      ORDER BY CASE fm.role WHEN 'leader' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END,
+      ORDER BY CASE fm.role WHEN 'leader' THEN 0 WHEN 'manager' THEN 1 WHEN 'admin' THEN 2 ELSE 3 END,
                fm.joined_at ASC`
   ).bind(familyId).all();
   const memberRows = members.results ?? [];
@@ -1761,10 +1806,10 @@ export async function familyDetail(db, familyId, viewerUserId) {
   const room = await familyRoomFor(db, familyId);
   const wheel = await familyLuckyWheelState(db, familyId, viewerUserId);
   // Join requests (Mr. Wrong, 2026-11-24): the members page shows them
-  // too, exactly like the Management page — but only to the leader and
-  // admins of this family, never to plain members or outsiders.
+  // too, exactly like the Management page — but only to the leader,
+  // managers and admins of this family, never to plain members or outsiders.
   let joinRequests = [];
-  if (isMember && (viewer.role === "leader" || viewer.role === "admin")) {
+  if (isMember && (viewer.role === "leader" || viewer.role === "manager" || viewer.role === "admin")) {
     const requests = await db.prepare(
       `SELECT r.user_id,r.created_at,u.display_name,u.avatar_key
          FROM family_join_requests r JOIN users u ON u.id=r.user_id
@@ -2083,9 +2128,13 @@ export async function familyLuckyWheelSpin(db, familyId, userId) {
     throw new Error("join_family_first");
   }
   const family = await db.prepare(
-    "SELECT id FROM families WHERE id=?"
+    "SELECT id, experience FROM families WHERE id=?"
   ).bind(familyId).first();
   if (!family) throw new Error("family_not_found");
+  // Wheel prizes scale with the family's level (Mr. Wrong, 2026-12-06):
+  // the spin below and the state below both use this level, so the win
+  // banner always shows the amount the wheel displayed.
+  const level = familyLevelForExp(Number(family.experience ?? 0)).level;
   const dayStart = new Date();
   dayStart.setUTCHours(0, 0, 0, 0);
   const dayStartMs = dayStart.getTime();
@@ -2105,7 +2154,7 @@ export async function familyLuckyWheelSpin(db, familyId, userId) {
   ).bind(familyId, dayStartMs).first();
   const drawsUsed = Number(used?.total ?? 0);
   if (drawsUsed >= drawsTotal) throw new Error("no_draws_left");
-  const segment = familyLuckyWheelRoll();
+  const segment = familyLuckyWheelRoll(Math.random, level);
   const coins = segment.coins;
   const createdAt = ts();
   const user = await db.prepare(
@@ -2144,17 +2193,19 @@ export async function familyLuckyWheelSpin(db, familyId, userId) {
     coins,
     draws_left: drawsTotal - drawsUsed - 1,
     draws_total: drawsTotal,
-    top_prize: familyLuckyWheelTopPrize(),
-    segments: FAMILY_LUCKY_WHEEL_SEGMENTS.map((s) => s.coins),
+    top_prize: familyLuckyWheelTopPrize(level),
+    segments: familyLuckyWheelSegmentsForLevel(level).map((s) => s.coins),
   };
 }
 
 // Wheel state for the detail page: draws left today, whether the viewer
-// already spun, top prize, and the 8 segment values.
+// already spun, top prize, and the 8 segment values — all scaled to the
+// family's level, so the wheel shows the same amounts a spin can pay.
 export async function familyLuckyWheelState(db, familyId, viewerUserId) {
   await ensureTinniSocialSchema(db);
-  const family = await db.prepare("SELECT id FROM families WHERE id=?").bind(familyId).first();
+  const family = await db.prepare("SELECT id, experience FROM families WHERE id=?").bind(familyId).first();
   if (!family) throw new Error("family_not_found");
+  const level = familyLevelForExp(Number(family.experience ?? 0)).level;
   const dayStart = new Date();
   dayStart.setUTCHours(0, 0, 0, 0);
   const dayStartMs = dayStart.getTime();
@@ -2182,8 +2233,8 @@ export async function familyLuckyWheelState(db, familyId, viewerUserId) {
     draws_left: Math.max(0, drawsTotal - drawsUsed),
     has_spun: hasSpun,
     spins_left: hasSpun ? 0 : 1,
-    top_prize: familyLuckyWheelTopPrize(),
-    segments: FAMILY_LUCKY_WHEEL_SEGMENTS.map((s) => s.coins),
+    top_prize: familyLuckyWheelTopPrize(level),
+    segments: familyLuckyWheelSegmentsForLevel(level).map((s) => s.coins),
   };
 }
 
