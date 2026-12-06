@@ -367,7 +367,7 @@ class _CosmeticsShopScreenState extends State<CosmeticsShopScreen> {
                         decoration: BoxDecoration(
                           color: selected
                               ? TinniPalette.deepGold.withValues(alpha: .22)
-                              : TinniPalette.nearBlack,
+                              : const Color(0xFF37275C),
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
                             color: selected

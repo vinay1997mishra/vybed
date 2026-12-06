@@ -100,9 +100,11 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _pickAvatar() async {
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
-      backgroundColor: TinniPalette.nearBlack,
+      backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (context) => SafeArea(
+      builder: (context) => Container(
+        decoration: TinniPalette.sheetDecoration,
+        child: SafeArea(
         child: Wrap(
           children: [
             ListTile(
@@ -117,6 +119,7 @@ class _LoginScreenState extends State<LoginScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
     if (source == null) return;

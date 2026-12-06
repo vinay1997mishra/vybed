@@ -3,8 +3,30 @@ import 'package:material_ui/material_ui.dart';
 abstract final class TinniPalette {
   static const black = Color(0xFF030518);
   static const nearBlack = Color(0xE60A0D24);
-  static const panel = Color(0xE6121230);
-  static const panel2 = Color(0xE61A123A);
+  // Dark cards → Mine purple-gold (Mr. Wrong, 2026-12-06): panel/panel2
+  // were dark navy; now Mine palette purples (same 0xE6 alpha as before).
+  static const panel = Color(0xE61E0B33);
+  static const panel2 = Color(0xE637275C);
+
+  /// Mine purple-gold background (Mr. Wrong, 2026-12-06): every dark
+  /// surface uses this gradient, same as the Mine page.
+  static const pageGradient = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [
+      Color(0xFF1E0B33),
+      Color(0xFF37275C),
+      Color(0xFF8B5D82),
+    ],
+    stops: [0, .5, 1],
+  );
+
+  /// Bottom-sheet background: Mine gradient in a container (the sheet
+  /// itself stays transparent). Same pattern as Mine _showFriends.
+  static const sheetDecoration = BoxDecoration(
+    gradient: pageGradient,
+    borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+  );
   static const gold = Color(0xFF8B7CFF);
   static const brightGold = Color(0xFF50D8FF);
   static const deepGold = Color(0xFF5146A8);
@@ -137,16 +159,16 @@ ThemeData buildTinniStyleTheme() {
     colorScheme: scheme,
     scaffoldBackgroundColor: Colors.transparent,
     appBarTheme: const AppBarTheme(
-      // 60% transparent bars (Mr. Wrong, 2026-12-06): the purple-gold
+      // 50% transparent bars (Mr. Wrong, 2026-12-06): the purple-gold
       // background shows through every bar.
-      backgroundColor: Color(0x66080B20),
+      backgroundColor: Color(0x80080B20),
       foregroundColor: TinniPalette.cream,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
     ),
     navigationBarTheme: NavigationBarThemeData(
       height: 70,
-      backgroundColor: const Color(0x660A0D24),
+      backgroundColor: const Color(0x800A0D24),
       indicatorColor: TinniPalette.gold.withValues(alpha: .14),
       labelTextStyle: WidgetStateProperty.resolveWith(
         (states) => TextStyle(
@@ -177,7 +199,7 @@ ThemeData buildTinniStyleTheme() {
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: TinniPalette.nearBlack,
+      fillColor: const Color(0xFF37275C),
       labelStyle: const TextStyle(color: TinniPalette.gold),
       hintStyle: const TextStyle(color: TinniPalette.muted),
       enabledBorder: OutlineInputBorder(

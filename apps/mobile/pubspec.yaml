@@ -65,6 +65,9 @@ flutter:
     # they now load from the asset store (R2). The files stay in the repo.
     - assets/images/gold_trophy.png
     - assets/images/gold_lamp.png
+    # Official room theme (Mr. Wrong, 2026-12-06): 3D black dragon,
+    # red eyes, purple-gold — default room background for new rooms.
+    - assets/images/room_theme_official.webp
     # Family main page (Mr. Wrong, 2026-11-24 — v9): light glass
     # purple+gold background, shared by the Create Family page.
     - assets/images/shield_gold.png
