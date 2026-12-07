@@ -1,5 +1,5 @@
 // Ported from Tinni Star's approved non-excluded gift definitions.
-// Intentionally excludes Lucky Gift and Country gift catalogs.
+// Lucky Gift catalog (65 glass gifts) is included; Country gift catalogs are not in this file.
 export const BASE_GIFT_CATALOG = [
   {
     "id": "rose",

@@ -1352,7 +1352,6 @@ class _RoomScreenState extends State<RoomScreen>
         // gift shows SIMPLE (mid-screen -> receiver's seat -> banner).
         if (!blockGiftEffects &&
             svgaKey.isNotEmpty &&
-            _isBigGift(gift) &&
             !_isDragonGift(gift)) {
           await _playGiftSvga(
             gift,
@@ -3206,7 +3205,6 @@ class _RoomScreenState extends State<RoomScreen>
       // Block gift effects ON: every gift shows SIMPLE, no full-screen.
       if (!blockGiftEffects &&
           svgaKey.isNotEmpty &&
-          _isBigGift(gift) &&
           !_isDragonGift(gift)) {
         await _playGiftSvga(gift, receiverId: receiverId, svgaKey: svgaKey, senderName: senderName);
       } else if (!blockGiftEffects && videoKey.isNotEmpty) {
@@ -11012,6 +11010,9 @@ class _RoomScreenState extends State<RoomScreen>
   /// gifts under 5 lakh are small, 5 lakh and above are big.
   static const int _bigGiftCoinThreshold = 500000;
 
+  // Kept intentionally (gift fix, 2026-12-07): the SVGA gate was removed
+  // so any gift with an svga_key plays; the helper stays for the tests.
+  // ignore: unused_element
   bool _isBigGift(Map<String, dynamic> gift) {
     final cost = int.tryParse(gift['coin_cost']?.toString() ?? '') ?? 0;
     return cost >= _bigGiftCoinThreshold;
@@ -11284,7 +11285,6 @@ class _RoomScreenState extends State<RoomScreen>
         // Block gift effects ON: every gift shows SIMPLE, no full-screen.
         if (!blockGiftEffects &&
             svgaKey.isNotEmpty &&
-            _isBigGift(displayGift) &&
             !_isDragonGift(displayGift)) {
           await _playGiftSvga(displayGift, receiverId: receiverId, svgaKey: svgaKey);
         } else if (!blockGiftEffects && videoKey.isNotEmpty) {
