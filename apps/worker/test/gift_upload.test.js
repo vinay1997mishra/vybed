@@ -32,9 +32,10 @@ test("H5 gift upload: effectiveGiftCatalog maps svga_key from overrides", () => 
   assert.match(worker, /svga_key: String\(row\.data\?\.svga_key \?\? previous\.svga_key \?\? ""\)/);
 });
 
-test("H5 gift upload: baseStoreItems gift data carries svga_key", () => {
-  // Otherwise editing a base gift via H5 would wipe its svga_key.
-  assert.match(ownerApi, /svga_key:String\(item\.svga_key \?\? ""\)/);
+test("H5 gift upload: no base gifts, so no base svga_key to wipe on edit", () => {
+  // H5-only catalog (2026-12-07): baseStoreItems("gift") returns [] — there
+  // is no hardcoded base gift whose svga_key an H5 edit could wipe.
+  assert.match(ownerApi, /if \(k==="gift"\) \{\n    \/\/ H5-only catalog/);
 });
 
 test("H5 gift upload: gift-upload.html is an allowed H5 page key", () => {

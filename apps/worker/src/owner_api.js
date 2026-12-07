@@ -2,7 +2,6 @@ import { normalizeRole } from "./role_policy.js";
 import { ensureSupportSchema } from "./support_store.js";
 import { adjustRoleWallet, ensureRoleWallet, roleWalletDetail } from "./role_wallets.js";
 import { COSMETIC_CATALOG } from "./cosmetics.js";
-import { BASE_GIFT_CATALOG, DARKVIBE_EXTRA_GIFTS } from "./gift_catalog.js";
 import { BASE_UNIQUE_ID_CATALOG } from "./unique_id_store.js";
 import { VIP_LEVELS } from "./vip_policy.js";
 import { ensureVipSchema, getVipStatus, createVipGrant } from "./vip_store.js";
@@ -2808,21 +2807,9 @@ async function handleVipRules(request, db, actor, parts) {
 function baseStoreItems(kind) {
   const k=String(kind ?? "").trim();
   if (k==="gift") {
-    return [...BASE_GIFT_CATALOG,...DARKVIBE_EXTRA_GIFTS].map((item,index)=>({
-      kind:k,id:String(item.id),name:String(item.name),enabled:1,sort_order:index,
-      price_coins:Number(item.coin_cost ?? 0),source:"base",
-      data:{
-        emoji:String(item.emoji ?? "🎁"),
-        min_vip_level:Number(item.vip_level ?? 0),
-        vip_level:Number(item.vip_level ?? 0),
-        category:String(item.category ?? "normal"),
-        asset_key:String(item.asset_key ?? ""),
-        video_key:String(item.video_key ?? ""),
-        svga_key:String(item.svga_key ?? ""),
-        duration_days:0,
-        tier:0,
-      },
-    }));
+    // H5-only catalog (2026-12-07): no hardcoded base gifts — the catalog
+    // comes from D1 owner_catalog (kind='gift') only.
+    return [];
   }
   if (k==="unique_id") {
     return BASE_UNIQUE_ID_CATALOG.map((item,index)=>({

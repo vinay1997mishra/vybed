@@ -30,7 +30,7 @@ import {
 import { changeVipUniqueId, consumeFreeSayHi, setVipPreference } from "./vip_actions.js";
 import { ensureUniqueIdStoreSchema, uniqueIdCatalog, purchaseUniqueId } from "./unique_id_store.js";
 import { ensureSupportSchema } from "./support_store.js";
-import { BASE_GIFT_CATALOG, DARKVIBE_EXTRA_GIFTS, giftById, rollLuckyWinMultiplier } from "./gift_catalog.js";
+import { rollLuckyWinMultiplier } from "./gift_catalog.js";
 import {
   roleWalletDetail,
   setRoleWalletCredential,
@@ -1391,60 +1391,11 @@ async function cpStateWithRing(db, userId) {
   };
 }
 
-// H5-only gift catalog seed (2026-12-07): one-time lazy migration of the
-// hardcoded gift list into owner_catalog (kind='gift'), so the catalog can
-// come from H5/D1 only. Runs at the start of effectiveGiftCatalog.
-// Gap-filling: INSERT OR IGNORE each hardcoded gift that has a real asset,
-// so the 98 are guaranteed present even when other gift rows already exist
-// (live /health showed gift_overrides: 121 — a plain COUNT>0 guard would
-// have skipped the seed and left gaps). Never overwrites an owner edit.
-// Emoji-only gifts (basic-star, vip-rose, vip-crown, vip-phoenix) are
-// intentionally left out per "emoji wale saare permanent hta de".
-async function ensureGiftSeed(db) {
-  try {
-    const seedable = [...BASE_GIFT_CATALOG, ...DARKVIBE_EXTRA_GIFTS].filter((gift) =>
-      String(gift.asset_key ?? gift.asset ?? "") ||
-      String(gift.svga_key ?? "") ||
-      String(gift.video_key ?? "") ||
-      String(gift.glb_key ?? "")
-    );
-    const ids = seedable.map((gift) => String(gift.id));
-    const present = await db.prepare(
-      `SELECT COUNT(*) AS c FROM owner_catalog WHERE kind='gift' AND id IN (${ids.map(() => "?").join(",")})`
-    ).bind(...ids).first();
-    if (Number(present?.c ?? 0) >= ids.length) return;
-    const ts = now();
-    for (const gift of seedable) {
-      await db.prepare(
-        `INSERT OR IGNORE INTO owner_catalog(kind,id,name,enabled,sort_order,price_coins,country,json_data,updated_at)
-         VALUES('gift',?,?,1,0,?,'',?,?)`
-      ).bind(
-        String(gift.id),
-        String(gift.name ?? gift.id),
-        Number(gift.coin_cost ?? 0),
-        JSON.stringify({
-          emoji: String(gift.emoji ?? "🎁"),
-          category: String(gift.category ?? "normal"),
-          vip_level: Number(gift.vip_level ?? 0),
-          asset_key: String(gift.asset_key ?? gift.asset ?? ""),
-          video_key: String(gift.video_key ?? ""),
-          svga_key: String(gift.svga_key ?? ""),
-          glb_key: String(gift.glb_key ?? ""),
-        }),
-        ts,
-      ).run();
-    }
-  } catch (_) {
-    // Seeding must never break the catalog (e.g. owner_catalog missing);
-    // /health gift_overrides stays low so a failed seed is visible.
-  }
-}
-
 async function effectiveGiftCatalog(db) {
-  await ensureGiftSeed(db);
-  const map = new Map(
-    [...BASE_GIFT_CATALOG, ...DARKVIBE_EXTRA_GIFTS].map((item) => [item.id, { ...item }])
-  );
+  // H5-only catalog (2026-12-07): the hardcoded gift list was permanently
+  // removed — the catalog comes from D1 owner_catalog (kind='gift') only,
+  // seeded once from the old list and managed via the H5 gift upload page.
+  const map = new Map();
   for (const row of await ownerStoreOverrides(db)) {
     if (String(row.kind) !== "gift") continue;
     const itemId = String(row.id ?? "").trim();

@@ -13,10 +13,11 @@ const pubspec = await readFile(
   "utf8",
 );
 
-test("SVGA gift: Rose catalog entry carries an svga_key on R2", () => {
-  // The Rose SVGA lives at gifts/svga/rose.svga in the public R2 bucket.
-  assert.match(catalog, /"id": "rose"/);
-  assert.match(catalog, /"svga_key": "gifts\/svga\/rose\.svga"/);
+test("SVGA gift: Rose SVGA comes from D1 now, not the hardcoded catalog", () => {
+  // H5-only catalog (2026-12-07): Rose lives in D1 owner_catalog
+  // (seeded), not in gift_catalog.js. The Worker maps svga_key from D1 rows.
+  assert.doesNotMatch(catalog, /"id": "rose"/);
+  assert.match(worker, /svga_key: String\(row\.data\?\.svga_key \?\? previous\.svga_key \?\? ""\)/);
 });
 
 test("SVGA gift: room gift-event feed carries svga_key to every viewer", () => {
