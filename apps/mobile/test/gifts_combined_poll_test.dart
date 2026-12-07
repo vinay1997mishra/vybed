@@ -72,25 +72,25 @@ void main() {
     expect(api, contains('diamondsHistory'));
   });
 
-  test('Magic Lamp never renders as a flat emoji — the gold lamp is bundled (Vinay, 2026-11-23)', () {
+  test('Magic Lamp never renders as a flat emoji — the gold lamp art comes from the catalog (Vinay, 2026-11-23)', () {
     final api = File('lib/infra/backend_api.dart').readAsStringSync();
     final preview =
         File('lib/widgets/gift_media_preview.dart').readAsStringSync();
     final gifts = File('lib/screens/gifts_screen.dart').readAsStringSync();
-    // The offline fallback entry carries the real art, not the 🪔 emoji,
-    // and its category is normal (a Normal-panel gift, not lucky).
-    final start = api.indexOf("'id': 'magic-lamp'");
-    expect(start, isNot(-1));
-    final entry = api.substring(start, api.indexOf('},', start));
-    expect(entry, contains("'local_asset': 'assets/images/gold_lamp.png'"));
-    expect(entry, contains("'asset_key': 'gifts/normal-3d/magic-lamp.png'"));
-    expect(entry, contains("'category': 'normal'"));
-    expect(entry, isNot(contains('🪔')));
-    expect(entry, isNot(contains("'emoji'")));
-    // The preview renders a bundled image before any network art, and the
-    // gift grid passes the entry's local asset through.
+    // H5-only catalog (2026-12-07): no hardcoded fallback entry anymore —
+    // the Magic Lamp gift comes from D1 with its real asset art
+    // (asset_key gifts/normal-3d/magic-lamp.png), so the tile shows the
+    // gold lamp render, never the flat 🪔 emoji.
+    expect(api, isNot(contains("'id': 'magic-lamp'")));
+    expect(api, isNot(contains('_featuredRoomGifts')));
+    // The preview renders art before any emoji, and the gift grid passes
+    // the entry's local asset through.
     expect(preview, contains('widget.localAsset'));
     expect(preview, contains('Image.asset(localAsset'));
+    expect(preview, contains('Image.network'));
     expect(gifts, contains("gift['local_asset']"));
+    // The room-header lamp button still uses the bundled gold lamp image.
+    final room = File('lib/screens/room_screen.dart').readAsStringSync();
+    expect(room, contains('assets/images/gold_lamp.png'));
   });
 }
