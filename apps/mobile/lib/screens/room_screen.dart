@@ -8860,7 +8860,8 @@ class _RoomScreenState extends State<RoomScreen>
     final emoji = gift['emoji']?.toString() ?? '🎁';
     // Glass gifts (Vinay, 2026-11-22): when the gift has an R2 image
     // (asset_key), the flying gift IS that 3D glass image, not the emoji.
-    // The emoji stays only as the fallback for gifts without an image.
+    // No emoji fallback (Vinay, 2026-12-07: "Emoji mat laga") — a gift
+    // without an image shows empty, never an emoji.
     final assetKey = gift['asset_key']?.toString().trim() ?? '';
     final videoKey = gift['video_key']?.toString().trim() ?? '';
     final glbKey = gift['glb_key']?.toString().trim() ?? '';
@@ -8970,10 +8971,7 @@ class _RoomScreenState extends State<RoomScreen>
                                 fit: BoxFit.contain,
                               ),
                             )
-                          : Text(
-                              emoji,
-                              style: TextStyle(fontSize: seatDiameter * .56),
-                            ),
+                          : const SizedBox.shrink(),
                 ),
               ),
             ),
@@ -13574,10 +13572,28 @@ class _RoomScreenState extends State<RoomScreen>
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Text(
-                                _giftComboGifts!.first['emoji']?.toString() ??
-                                    '🎁',
-                                style: const TextStyle(fontSize: 24),
+                              // Combo button shows the gift's image, never
+                              // an emoji (Vinay, 2026-12-07: "Emoji mat
+                              // laga") — empty when the gift has no image.
+                              SizedBox(
+                                width: 28,
+                                height: 28,
+                                child: GiftMediaPreview(
+                                  backend: widget.state.backend,
+                                  videoKey:
+                                      _giftComboGifts!.first['video_key']
+                                              ?.toString() ??
+                                          '',
+                                  assetKey:
+                                      _giftComboGifts!.first['asset_key']
+                                              ?.toString() ??
+                                          '',
+                                  glbKey: _giftComboGifts!.first['glb_key']
+                                          ?.toString() ??
+                                      '',
+                                  emoji: '',
+                                  fit: BoxFit.contain,
+                                ),
                               ),
                               const Text(
                                 'Combo',
@@ -13696,10 +13712,28 @@ class _RoomScreenState extends State<RoomScreen>
                                     color: TinniPalette.brightGold,
                                   ),
                                 ),
-                                child: Text(
-                                  activeGiftEffect?['emoji']?.toString() ??
-                                      '🎁',
-                                  style: const TextStyle(fontSize: 15),
+                                // Ribbon badge shows the gift's image, never
+                                // an emoji (Vinay, 2026-12-07: "Emoji mat
+                                // laga") — empty when the gift has no image.
+                                child: SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: GiftMediaPreview(
+                                    backend: widget.state.backend,
+                                    videoKey:
+                                        activeGiftEffect?['video_key']
+                                                ?.toString() ??
+                                            '',
+                                    assetKey:
+                                        activeGiftEffect?['asset_key']
+                                                ?.toString() ??
+                                            '',
+                                    glbKey: activeGiftEffect?['glb_key']
+                                            ?.toString() ??
+                                        '',
+                                    emoji: '',
+                                    fit: BoxFit.contain,
+                                  ),
                                 ),
                               ),
                             ),

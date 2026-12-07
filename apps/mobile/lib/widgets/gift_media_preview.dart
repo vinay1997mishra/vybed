@@ -40,7 +40,8 @@ class _GiftMediaPreviewState extends State<GiftMediaPreview> {
 
   /// Disk-cached tile file (2026-12-07): a gift touched once is saved
   /// permanently and shown from disk afterwards — never re-downloaded.
-  /// Null while the first download is still running (emoji shows then).
+  /// Null while the first download is still running (empty shows then —
+  /// no emoji fallback, Vinay 2026-12-07: "Emoji mat laga").
   File? _cachedTile;
 
   @override
@@ -137,9 +138,9 @@ class _GiftMediaPreviewState extends State<GiftMediaPreview> {
     final assetKey = widget.assetKey.trim();
     if (assetKey.isNotEmpty) {
       // Disk cache first: a tile downloaded once shows from the phone's
-      // storage forever. While the first download runs, the emoji shows
-      // (never a spinner); video / GLB gifts keep loading over the
-      // network as before.
+      // storage forever. While the first download runs, empty shows
+      // (never a spinner, never an emoji); video / GLB gifts keep
+      // loading over the network as before.
       final cachedTile = _cachedTile;
       if (cachedTile != null) {
         return Image.file(
@@ -187,12 +188,7 @@ class _GiftMediaPreviewState extends State<GiftMediaPreview> {
     return _emojiFallback();
   }
 
-  Widget _emojiFallback() => Container(
-        alignment: Alignment.center,
-        color: const Color(0xFF21183F),
-        child: Text(
-          widget.emoji.isEmpty ? '🎁' : widget.emoji,
-          style: const TextStyle(fontSize: 30),
-        ),
-      );
+  // No emoji fallback (Vinay, 2026-12-07: "Emoji mat laga" — fallback
+  // me bhi nhi dikhna chahiye emoji): a gift with no image shows empty.
+  Widget _emojiFallback() => const SizedBox.shrink();
 }
