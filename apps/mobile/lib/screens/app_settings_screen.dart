@@ -7,6 +7,7 @@ import 'legal_policy_screen.dart';
 import 'mine_social_screens.dart';
 import 'call_settings_screen.dart';
 import 'settings_function_screens.dart';
+import '../utils/nav_guard.dart';
 
 class AppSettingsScreen extends StatelessWidget {
   const AppSettingsScreen({super.key, required this.state});
@@ -48,7 +49,7 @@ class AppSettingsScreen extends StatelessWidget {
                       key: const Key('setting-message-notification'),
                       icon: Icons.notifications_active_rounded,
                       title: darkVibeXText(language, 'message_notification'),
-                      onTap: () => Navigator.of(context).push(
+                      onTap: () => NavGuard.push(context, 
                         MaterialPageRoute<void>(
                           builder: (_) =>
                               MessageNotificationScreen(state: state),
@@ -60,7 +61,7 @@ class AppSettingsScreen extends StatelessWidget {
                       key: const Key('setting-call-settings'),
                       icon: Icons.call_rounded,
                       title: 'Call settings',
-                      onTap: () => Navigator.of(context).push(
+                      onTap: () => NavGuard.push(context, 
                         MaterialPageRoute<void>(
                           builder: (_) =>
                               CallSettingsScreen(state: state),
@@ -72,7 +73,7 @@ class AppSettingsScreen extends StatelessWidget {
                       key: const Key('setting-bind-account'),
                       icon: Icons.link_rounded,
                       title: darkVibeXText(language, 'bind_account'),
-                      onTap: () => Navigator.of(context).push(
+                      onTap: () => NavGuard.push(context, 
                         MaterialPageRoute<void>(
                           builder: (_) => BindAccountScreen(state: state),
                         ),
@@ -83,7 +84,7 @@ class AppSettingsScreen extends StatelessWidget {
                       key: const Key('setting-language'),
                       icon: Icons.language_rounded,
                       title: darkVibeXText(language, 'language_settings'),
-                      onTap: () => Navigator.of(context).push(
+                      onTap: () => NavGuard.push(context, 
                         MaterialPageRoute<void>(
                           builder: (_) => LanguageSettingsScreen(state: state),
                         ),
@@ -94,7 +95,7 @@ class AppSettingsScreen extends StatelessWidget {
                       key: const Key('setting-about'),
                       icon: Icons.info_outline_rounded,
                       title: darkVibeXText(language, 'about_tinni'),
-                      onTap: () => Navigator.of(context).push(
+                      onTap: () => NavGuard.push(context, 
                         MaterialPageRoute<void>(
                           builder: (_) => AboutVybeDScreen(state: state),
                         ),
@@ -105,7 +106,7 @@ class AppSettingsScreen extends StatelessWidget {
                       key: const Key('setting-feedback'),
                       icon: Icons.chat_bubble_outline_rounded,
                       title: darkVibeXText(language, 'feedback'),
-                      onTap: () => Navigator.of(context).push(
+                      onTap: () => NavGuard.push(context, 
                         MaterialPageRoute<void>(
                           builder: (_) => FeedbackScreen(state: state),
                         ),
@@ -116,7 +117,7 @@ class AppSettingsScreen extends StatelessWidget {
                       key: const Key('setting-blocklist'),
                       icon: Icons.block_rounded,
                       title: darkVibeXText(language, 'blocklist'),
-                      onTap: () => Navigator.of(context).push(
+                      onTap: () => NavGuard.push(context, 
                         MaterialPageRoute<void>(
                           builder: (_) => BlocklistScreen(state: state),
                         ),
@@ -127,7 +128,7 @@ class AppSettingsScreen extends StatelessWidget {
                       key: const Key('setting-privacy-statement'),
                       icon: Icons.privacy_tip_outlined,
                       title: darkVibeXText(language, 'privacy_statement'),
-                      onTap: () => Navigator.of(context).push(
+                      onTap: () => NavGuard.push(context, 
                         MaterialPageRoute<void>(
                           builder: (_) => const LegalPolicyScreen(),
                         ),

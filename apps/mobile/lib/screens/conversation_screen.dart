@@ -8,6 +8,7 @@ import '../infra/backend_api.dart';
 import '../infra/live_socket.dart';
 import '../infra/local_message_cache.dart';
 import '../ui/tinni_style.dart';
+import '../utils/nav_guard.dart';
 import '../widgets/cosmetic_store_previews.dart';
 import '../widgets/gift_media_preview.dart';
 import '../widgets/vip_chat_bubble.dart';
@@ -282,7 +283,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
     }
     if (sendingEnvelope || !widget.state.hasVipPrivilege('red_envelope')) return;
     final amountController = TextEditingController();
-    final amount = await showDialog<int>(
+    final amount = await NavGuard.showDialog<int>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Send to ${widget.otherName}'),
@@ -412,7 +413,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
       return;
     }
     if (!widget.state.backendConnected || uploadingImage) return;
-    final source = await showModalBottomSheet<ImageSource>(
+    final source = await NavGuard.showSheet<ImageSource>(
       context: context,
       showDragHandle: true,
       builder: (sheetContext) => SafeArea(
@@ -520,7 +521,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
       );
       return;
     }
-    final chosen = await showModalBottomSheet<Map<String, dynamic>>(
+    final chosen = await NavGuard.showSheet<Map<String, dynamic>>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
@@ -541,7 +542,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
       );
       return;
     }
-    final confirmed = await showDialog<bool>(
+    final confirmed = await NavGuard.showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('Send ${chosen['name'] ?? 'gift'}?'),
@@ -639,7 +640,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
       return;
     }
     final call = Map<String, dynamic>.from(raw);
-    await Navigator.of(context).push<void>(
+    await NavGuard.push<void>(context, 
       MaterialPageRoute<void>(
         builder: (_) => DirectCallScreen(
           state: widget.state,

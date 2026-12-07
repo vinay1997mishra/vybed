@@ -10,6 +10,7 @@ import 'package:vybed/infra/family_rules.dart';
 import 'package:material_ui/material_ui.dart';
 import 'family_common.dart';
 import 'profile_screen.dart';
+import '../utils/nav_guard.dart';
 
 class FamilyMembersScreen extends StatefulWidget {
   const FamilyMembersScreen({
@@ -101,7 +102,7 @@ class _FamilyMembersScreenState extends State<FamilyMembersScreen> {
   Future<void> _openMemberProfile(Map<String, dynamic> member) async {
     final userId = member['user_id']?.toString() ?? '';
     if (userId.isEmpty) return;
-    await Navigator.push<void>(
+    await NavGuard.push<void>(
       context,
       MaterialPageRoute<void>(
         builder: (_) => PublicProfileScreen(

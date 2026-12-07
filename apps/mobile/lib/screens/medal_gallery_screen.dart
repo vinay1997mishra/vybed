@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../ui/tinni_style.dart';
+import '../utils/nav_guard.dart';
 import '../widgets/level_medal.dart';
 import '../widgets/vip_badge_video.dart';
 
@@ -256,7 +257,7 @@ class _MedalGrid extends StatelessWidget {
   /// Plays one level's badge video in a dialog. The video plays once
   /// and falls back to the LevelMedal SVG on completion/error.
   void _showVipBadge(BuildContext context, int level) {
-    showDialog<void>(
+    NavGuard.showDialog<void>(
       context: context,
       builder: (dialogContext) => Dialog(
         backgroundColor: const Color(0xFF37275C),

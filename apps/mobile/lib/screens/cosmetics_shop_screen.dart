@@ -3,6 +3,7 @@ import 'package:model_viewer_plus/model_viewer_plus.dart';
 
 import '../app/app_state.dart';
 import '../ui/tinni_style.dart';
+import '../utils/nav_guard.dart';
 import '../widgets/cosmetic_store_previews.dart';
 import '../widgets/custom_asset_media_preview.dart';
 import '../widgets/vehicle_entry_effect.dart';
@@ -191,7 +192,7 @@ class _CosmeticsShopScreenState extends State<CosmeticsShopScreen> {
     final id = item['id']?.toString() ?? '';
     if (id.isEmpty || _busy.contains(id)) return;
     final controller = TextEditingController();
-    final recipient = await showDialog<String>(
+    final recipient = await NavGuard.showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('Send ${item['name']}'),
@@ -221,7 +222,7 @@ class _CosmeticsShopScreenState extends State<CosmeticsShopScreen> {
       return;
     }
 
-    final confirm = await showDialog<bool>(
+    final confirm = await NavGuard.showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Confirm gift'),
@@ -299,7 +300,7 @@ class _CosmeticsShopScreenState extends State<CosmeticsShopScreen> {
   void _selectCategory(int index) {
     final item = _categories[index];
     if (item.kind == 'unique_id') {
-      Navigator.of(context).push<void>(
+      NavGuard.push<void>(context, 
         MaterialPageRoute<void>(
           builder: (_) => UniqueIdStoreScreen(state: widget.state),
         ),

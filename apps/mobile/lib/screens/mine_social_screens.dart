@@ -8,6 +8,7 @@ import '../infra/backend_api.dart';
 import '../infra/device_info.dart';
 import '../infra/family_rules.dart';
 import '../ui/tinni_style.dart';
+import '../utils/nav_guard.dart';
 import '../utils/public_user_id.dart';
 import '../widgets/cosmetic_store_previews.dart';
 import 'family_detail_screen.dart';
@@ -56,7 +57,7 @@ class _TrendsScreenState extends State<TrendsScreen> {
   Future<void> _post() async {
     if (posting) return;
     final controller = TextEditingController();
-    final text = await showDialog<String>(
+    final text = await NavGuard.showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('New Trend'),
@@ -946,7 +947,7 @@ class _FamilyScreenState extends State<FamilyScreen> {
   Future<void> _create() async {
     final name = TextEditingController();
     final tag = TextEditingController();
-    final result = await showDialog<(String, String)>(
+    final result = await NavGuard.showDialog<(String, String)>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Create Family'),
@@ -1003,7 +1004,7 @@ class _FamilyScreenState extends State<FamilyScreen> {
 
   Future<void> _notice() async {
     final controller = TextEditingController(text: family?['notice']?.toString() ?? '');
-    final text = await showDialog<String>(
+    final text = await NavGuard.showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Family notice'),
@@ -1041,7 +1042,7 @@ class _FamilyScreenState extends State<FamilyScreen> {
         int.tryParse(family?['name_changed_at']?.toString() ?? '') ?? 0;
     final tagChangedAt =
         int.tryParse(family?['tag_changed_at']?.toString() ?? '') ?? 0;
-    final result = await showDialog<(String, String)?>(
+    final result = await NavGuard.showDialog<(String, String)?>(
       context: context,
       builder: (dialogContext) => _RenameFamilyDialog(
         initialName: currentName,
@@ -1242,7 +1243,7 @@ class _FamilyScreenState extends State<FamilyScreen> {
             Expanded(
               child: FilledButton.icon(
                 key: const Key('family-wallet-open'),
-                onPressed: () => Navigator.push<void>(
+                onPressed: () => NavGuard.push<void>(
                   context,
                   MaterialPageRoute<void>(
                     builder: (_) => FamilyWalletScreen(
@@ -1260,7 +1261,7 @@ class _FamilyScreenState extends State<FamilyScreen> {
         const SizedBox(height: 8),
         FilledButton.icon(
           key: const Key('family-detail-open'),
-          onPressed: () => Navigator.push<void>(
+          onPressed: () => NavGuard.push<void>(
             context,
             MaterialPageRoute<void>(
               builder: (_) => FamilyDetailScreen(
@@ -1559,7 +1560,7 @@ class _CpScreenState extends State<CpScreen> {
 
   Future<void> _requestTo(String id) async {
     if (busy || id.isEmpty) return;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await NavGuard.showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('CP Invite'),
@@ -1630,7 +1631,7 @@ class _CpScreenState extends State<CpScreen> {
 
   Future<void> _disconnect() async {
     if (busy) return;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await NavGuard.showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Disconnect CP'),
@@ -1721,7 +1722,7 @@ class _CpScreenState extends State<CpScreen> {
 
   Future<void> _addMemory() async {
     final controller = TextEditingController();
-    final text = await showDialog<String>(
+    final text = await NavGuard.showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Add CP memory'),
@@ -1762,7 +1763,7 @@ class _CpScreenState extends State<CpScreen> {
   }
 
   Future<void> _showMemories() async {
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       showDragHandle: true,
       backgroundColor: Colors.transparent,
@@ -1842,7 +1843,7 @@ class _CpScreenState extends State<CpScreen> {
         .toList(growable: false);
     final selected = cp?['ring_id']?.toString();
 
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       showDragHandle: true,
       backgroundColor: Colors.transparent,
@@ -1928,7 +1929,7 @@ class _CpScreenState extends State<CpScreen> {
   }
 
   Future<void> _showRules() async {
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
@@ -2049,7 +2050,7 @@ class _CpScreenState extends State<CpScreen> {
           ),
           IconButton(
             tooltip: 'CP Ranking',
-            onPressed: () => Navigator.of(context).push(
+            onPressed: () => NavGuard.push(context, 
               MaterialPageRoute<void>(
                 builder: (_) => CpRankingScreen(state: widget.state),
               ),

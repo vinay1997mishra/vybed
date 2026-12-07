@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app/app_state.dart';
 import '../ui/weekly_signin_panel_data.dart';
 import '../ui/weekly_reward_images_b64.dart';
+import '../utils/nav_guard.dart';
 
 /// Daily light colour for the weekly sign-in panel (Vinay, 2026-11-24):
 /// the glow on top of the panel follows the SIGN-IN day — Day 1 gets
@@ -28,7 +29,7 @@ Future<void> showWeeklySignInDialog(
   BuildContext context, {
   required AppState state,
 }) async {
-  await showDialog<void>(
+  await NavGuard.showDialog<void>(
     context: context,
     barrierDismissible: false,
     barrierColor: const Color(0xB300020C),
@@ -45,7 +46,7 @@ Future<bool> _showWeeklyRewardReceipt(
 
   // Returns true when the user taps OK (close the whole popup) and
   // false when the user taps X (close only this receipt).
-  final confirmed = await showDialog<bool>(
+  final confirmed = await NavGuard.showDialog<bool>(
     context: context,
     barrierDismissible: false,
     barrierColor: const Color(0xB800020C),

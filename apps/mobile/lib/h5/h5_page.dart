@@ -13,6 +13,7 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 import '../app/app_state.dart';
 import '../core/hidden_url.dart';
 import '../infra/backend_api.dart';
+import '../utils/nav_guard.dart';
 
 /// H5 pages the app can open.
 enum H5Page {
@@ -485,7 +486,7 @@ class H5WebViewState extends State<H5WebView> {
 
   Future<String?> _askStoreRecipient(String itemName) async {
     final TextEditingController controller = TextEditingController();
-    final String? recipient = await showDialog<String>(
+    final String? recipient = await NavGuard.showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('Send $itemName'),
@@ -510,7 +511,7 @@ class H5WebViewState extends State<H5WebView> {
   }
 
   Future<bool> _confirmStoreSend(String itemName, String recipient) async {
-    final bool? confirm = await showDialog<bool>(
+    final bool? confirm = await NavGuard.showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Confirm gift'),

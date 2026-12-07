@@ -7,6 +7,7 @@ import 'package:vybed/widgets/ranking_shield.dart';
 import 'package:vybed/screens/create_family_screen.dart';
 import 'package:vybed/screens/family_join_screen.dart';
 import 'package:material_ui/material_ui.dart';
+import '../utils/nav_guard.dart';
 
 /// Top Families of the Month (Mr. Wrong, 2026-11-24 — approved v9 design
 /// "Aise hi dikhega list ka thik hai"): light glass purple+gold page,
@@ -144,7 +145,7 @@ class _TopFamiliesScreenState extends State<TopFamiliesScreen> {
     // The full Create Family page (Mr. Wrong, 2026-11-24). The small
     // dialog below (_CreateFamilyDialog) is superseded and stays
     // unwired in this file.
-    await Navigator.push<void>(
+    await NavGuard.push<void>(
       context,
       MaterialPageRoute<void>(
         builder: (_) =>
@@ -178,7 +179,7 @@ class _TopFamiliesScreenState extends State<TopFamiliesScreen> {
   Future<void> _showFamilyDialog(Map<String, dynamic> row) async {
     final level = TopFamiliesScreen.familyLevelOf(row);
     final levelColor = TinniPalette.familyLevelColor(level);
-    await showDialog<void>(
+    await NavGuard.showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(row['name']?.toString() ?? 'Family'),
@@ -258,7 +259,7 @@ class _TopFamiliesScreenState extends State<TopFamiliesScreen> {
   }
 
   void _showHelp() {
-    showDialog<void>(
+    NavGuard.showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Top Families of the Month'),
@@ -730,7 +731,7 @@ class _TopFamiliesScreenState extends State<TopFamiliesScreen> {
                             // (Mr. Wrong, 2026-11-24). The Join page pops
                             // `true` when the user joined directly.
                             onPressed: () async {
-                              final joined = await Navigator.push<bool>(
+                              final joined = await NavGuard.push<bool>(
                                 context,
                                 MaterialPageRoute<bool>(
                                   builder: (_) => FamilyJoinScreen(

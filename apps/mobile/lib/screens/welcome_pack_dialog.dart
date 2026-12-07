@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
+import '../utils/nav_guard.dart';
 
 /// Welcome-pack pop-up (Vinay, 2026-11-24): a new user gets 500,000
 /// coins + VIP1 free for 15 days, once, at signup. The pack is
@@ -12,7 +13,7 @@ Future<void> showWelcomePackDialog(
   BuildContext context, {
   required AppState state,
 }) async {
-  await showDialog<void>(
+  await NavGuard.showDialog<void>(
     context: context,
     barrierDismissible: false,
     barrierColor: const Color(0xB300020C),

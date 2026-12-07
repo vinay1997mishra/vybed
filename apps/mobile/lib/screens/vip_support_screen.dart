@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
+import '../utils/nav_guard.dart';
 
 class VipSupportScreen extends StatefulWidget {
   const VipSupportScreen({super.key, required this.state});
@@ -24,7 +25,7 @@ class _VipSupportScreenState extends State<VipSupportScreen> {
   Future<void> _newTicket() async {
     final subject = TextEditingController();
     final message = TextEditingController();
-    final values = await showDialog<(String, String)>(
+    final values = await NavGuard.showDialog<(String, String)>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('New VIP support ticket'),
@@ -57,7 +58,7 @@ class _VipSupportScreenState extends State<VipSupportScreen> {
       return;
     }
     _reload();
-    await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => _VipTicketThread(state: widget.state, ticketId: id)));
+    await NavGuard.push(context, MaterialPageRoute<void>(builder: (_) => _VipTicketThread(state: widget.state, ticketId: id)));
     if (mounted) _reload();
   }
 
@@ -86,7 +87,7 @@ class _VipSupportScreenState extends State<VipSupportScreen> {
                 subtitle: Text('Updated ${_date(ticket['updated_at'])}'),
                 trailing: Chip(label: Text(open ? 'Open' : 'Closed')),
                 onTap: () async {
-                  await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => _VipTicketThread(state: widget.state, ticketId: ticket['id'].toString())));
+                  await NavGuard.push(context, MaterialPageRoute<void>(builder: (_) => _VipTicketThread(state: widget.state, ticketId: ticket['id'].toString())));
                   if (mounted) _reload();
                 },
               ));

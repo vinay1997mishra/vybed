@@ -6,6 +6,7 @@ import '../app/app_state.dart';
 import '../ui/tinni_style.dart';
 import '../ui/currency_badge.dart';
 import 'wallet_detail_screens.dart';
+import '../utils/nav_guard.dart';
 
 class WalletScreen extends StatefulWidget {
   const WalletScreen({super.key, required this.state});
@@ -28,7 +29,7 @@ class _WalletScreenState extends State<WalletScreen> {
   Future<void> _openRoleWallet(BuildContext context) async {
     final role = state.userRole;
     if (role != 'coin_seller' && role != 'merchant') return;
-    await Navigator.of(context).push<void>(
+    await NavGuard.push<void>(context, 
       MaterialPageRoute<void>(
         builder: (_) => RoleWalletDetailScreen(
           state: state,
@@ -77,7 +78,7 @@ class _WalletScreenState extends State<WalletScreen> {
                         icon: Icons.monetization_on_rounded,
                         label: 'Coins',
                         value: state.coins.toString(),
-                        onTap: () => Navigator.of(context).push<void>(
+                        onTap: () => NavGuard.push<void>(context, 
                           MaterialPageRoute<void>(
                             builder: (_) =>
                                 CoinsHistoryScreen(state: state),
@@ -92,7 +93,7 @@ class _WalletScreenState extends State<WalletScreen> {
                         icon: Icons.diamond_rounded,
                         label: 'Diamonds',
                         value: state.diamonds.toString(),
-                        onTap: () => Navigator.of(context).push<void>(
+                        onTap: () => NavGuard.push<void>(context, 
                           MaterialPageRoute<void>(
                             builder: (_) =>
                                 DiamondsWalletScreen(state: state),

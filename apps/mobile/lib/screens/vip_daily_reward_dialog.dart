@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
+import '../utils/nav_guard.dart';
 
 /// Daily reward pop-up (Vinay, 2026-11-20): when the app opens, a VIP5+
 /// user who has not claimed today sees this dialog with today's coins
@@ -10,7 +11,7 @@ Future<void> showVipDailyRewardDialog(
   BuildContext context, {
   required AppState state,
 }) async {
-  await showDialog<void>(
+  await NavGuard.showDialog<void>(
     context: context,
     barrierDismissible: false,
     barrierColor: const Color(0xB300020C),

@@ -15,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 import 'create_family_screen.dart';
 import 'family_common.dart';
 import 'family_detail_screen.dart';
+import '../utils/nav_guard.dart';
 
 class FamilyJoinScreen extends StatefulWidget {
   const FamilyJoinScreen({super.key, required this.state, this.backend});
@@ -82,7 +83,7 @@ class _FamilyJoinScreenState extends State<FamilyJoinScreen> {
   }
 
   void _openDetail(Map<String, dynamic> family) {
-    Navigator.push(
+    NavGuard.push(
       context,
       MaterialPageRoute(
         builder: (_) => FamilyDetailScreen(
@@ -95,7 +96,7 @@ class _FamilyJoinScreenState extends State<FamilyJoinScreen> {
   }
 
   Future<void> _create() async {
-    final created = await Navigator.push<String?>(
+    final created = await NavGuard.push<String?>(
       context,
       MaterialPageRoute<String?>(
         builder: (_) => CreateFamilyScreen(state: widget.state),
