@@ -24,6 +24,7 @@ import '../h5/h5_page.dart';
 import '../background/room_foreground_service.dart';
 import '../background/room_permission_bridge.dart';
 import '../infra/backend_api.dart';
+import '../infra/gift_media_cache.dart';
 import '../infra/live_socket.dart';
 import '../infra/agora_rtc.dart';
 import '../infra/local_message_cache.dart';
@@ -10725,6 +10726,11 @@ class _RoomScreenState extends State<RoomScreen>
         '&userId=${Uri.encodeComponent(widget.state.userId)}'
         '&roomName=${Uri.encodeComponent(widget.room.name)}'
         '&token=${Uri.encodeQueryComponent(token.trim())}&t=$t';
+    // Lamp media disk cache (2026-12-07): the Wishing Well page's media
+    // is downloaded once into lamp_media/ and never again; the page
+    // itself still opens live from the signed URL above, so its tasks
+    // keep updating from the server on every open.
+    unawaited(MediaDiskCache.precacheLampPageMedia(pageUrl: url));
     setState(() => _overlayUrl = url);
   }
 

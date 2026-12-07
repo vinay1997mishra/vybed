@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:model_viewer_plus/model_viewer_plus.dart';
 import 'package:video_player/video_player.dart';
 
 import '../infra/backend_api.dart';
+import '../infra/gift_media_cache.dart';
 
 class GiftMediaPreview extends StatefulWidget {
   const GiftMediaPreview({
@@ -36,10 +38,16 @@ class _GiftMediaPreviewState extends State<GiftMediaPreview> {
   VideoPlayerController? _controller;
   bool _videoReady = false;
 
+  /// Disk-cached tile file (2026-12-07): a gift touched once is saved
+  /// permanently and shown from disk afterwards — never re-downloaded.
+  /// Null while the first download is still running (emoji shows then).
+  File? _cachedTile;
+
   @override
   void initState() {
     super.initState();
     unawaited(_configureVideo());
+    unawaited(_loadCachedTile());
   }
 
   @override
@@ -49,6 +57,26 @@ class _GiftMediaPreviewState extends State<GiftMediaPreview> {
         oldWidget.assetKey != widget.assetKey) {
       unawaited(_configureVideo());
     }
+    if (oldWidget.assetKey != widget.assetKey) {
+      _cachedTile = null;
+      unawaited(_loadCachedTile());
+    }
+  }
+
+  Future<void> _loadCachedTile() async {
+    final assetKey = widget.assetKey.trim();
+    if (assetKey.isEmpty) return;
+    final url = widget.backend.fileUrl(assetKey);
+    final file = await MediaDiskCache.download(
+      area: MediaCacheArea.gift,
+      fileUrl: url,
+      headers: widget.backend.fileHeaders,
+    );
+    if (!mounted || file == null) return;
+    // The tile may have changed while downloading; only keep the file
+    // for the URL this widget is still showing.
+    if (widget.backend.fileUrl(widget.assetKey.trim()) != url) return;
+    setState(() => _cachedTile = file);
   }
 
   Future<void> _configureVideo() async {
@@ -108,12 +136,19 @@ class _GiftMediaPreviewState extends State<GiftMediaPreview> {
 
     final assetKey = widget.assetKey.trim();
     if (assetKey.isNotEmpty) {
-      return Image.network(
-        widget.backend.fileUrl(assetKey),
-        headers: widget.backend.fileHeaders,
-        fit: widget.fit,
-        errorBuilder: (_, __, ___) => _emojiFallback(),
-      );
+      // Disk cache first: a tile downloaded once shows from the phone's
+      // storage forever. While the first download runs, the emoji shows
+      // (never a spinner); video / GLB gifts keep loading over the
+      // network as before.
+      final cachedTile = _cachedTile;
+      if (cachedTile != null) {
+        return Image.file(
+          cachedTile,
+          fit: widget.fit,
+          errorBuilder: (_, __, ___) => _emojiFallback(),
+        );
+      }
+      return _emojiFallback();
     }
 
     final controller = _controller;

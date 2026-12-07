@@ -87,7 +87,10 @@ void main() {
     // the entry's local asset through.
     expect(preview, contains('widget.localAsset'));
     expect(preview, contains('Image.asset(localAsset'));
-    expect(preview, contains('Image.network'));
+    // Disk cache (2026-12-07): the tile art renders from the saved file
+    // after its one download, never a live network image.
+    expect(preview, contains('MediaDiskCache.download'));
+    expect(preview, contains('Image.file'));
     expect(gifts, contains("gift['local_asset']"));
     // The room-header lamp button still uses the bundled gold lamp image.
     final room = File('lib/screens/room_screen.dart').readAsStringSync();

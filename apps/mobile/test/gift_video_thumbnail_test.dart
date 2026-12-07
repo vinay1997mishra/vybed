@@ -13,7 +13,10 @@ void main() {
     expect(pubspec, contains('video_player:'));
     expect(festival, contains("gift['video_key']"));
     expect(festival, contains("gift['asset_key']"));
-    expect(preview, contains('Image.network('));
+    // Disk cache (2026-12-07): the tile art downloads once via the disk
+    // cache and renders from the saved file afterwards — no Image.network.
+    expect(preview, contains('MediaDiskCache.download'));
+    expect(preview, contains('Image.file'));
     expect(preview, contains('backend.fileUrl(assetKey)'));
     expect(festival, contains('GiftMediaPreview('));
     for (final category in [
@@ -42,7 +45,9 @@ void main() {
       preview.indexOf('final assetKey = widget.assetKey.trim();'),
       lessThan(preview.indexOf('if (_videoReady')),
     );
-    expect(preview, contains('Image.network('));
+    // Disk cache (2026-12-07): tiles render from the saved file.
+    expect(preview, contains('MediaDiskCache.download'));
+    expect(preview, contains('Image.file'));
     expect(preview, contains('setLooping(false)'));
     expect(preview, contains('setVolume(0)'));
     expect(preview, contains('controller.play()'));

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
 import '../app/app_state.dart';
+import '../infra/gift_media_cache.dart';
 import '../ui/tinni_style.dart';
 import '../utils/nav_guard.dart';
 import '../vip/vip_visual_assets.dart';
@@ -196,13 +197,13 @@ class _GreedyGirlScreenState extends State<GreedyGirlScreen> {
   }
 
   /// Keep the game board's static R2 artwork visible during betting.
-  Widget _kissBackground() => Image.network(
-        greedyGirlBackgroundUrl,
+  /// Disk-cached (2026-12-07): the background downloads once into
+  /// game_media/ and shows from disk on every later open.
+  Widget _kissBackground() => DiskCachedImage(
+        fileUrl: greedyGirlBackgroundUrl,
+        area: MediaCacheArea.game,
         key: const Key('greedy-girl-mascot'),
         fit: BoxFit.cover,
-        alignment: Alignment.center,
-        filterQuality: FilterQuality.high,
-        errorBuilder: (_, _, _) => const SizedBox.shrink(),
       );
 
   Future<void> _load({bool silent = false}) async {
