@@ -1450,6 +1450,97 @@ async function handleGiftMediaUpload(request, env, db, actor) {
   return json({ ok: true, key, media_type: type, extension, max_bytes: maxBytes }, { status: 201 });
 }
 
+async function handleGiftUpload(request, env, db, actor) {
+  if (request.method !== "PUT") return null;
+  requirePermission(actor, "gifts.save");
+  if (!env.FILES) {
+    return json({ ok: false, error: "file_storage_not_bound" }, { status: 503 });
+  }
+
+  const giftId = String(request.headers.get("x-gift-id") ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80);
+  if (!giftId) {
+    return json({ ok: false, error: "gift_id_required" }, { status: 400 });
+  }
+
+  const mediaKind = String(request.headers.get("x-media-kind") ?? "").trim().toLowerCase();
+  if (mediaKind !== "svga" && mediaKind !== "image") {
+    return json({ ok: false, error: "gift_upload_kind_invalid" }, { status: 400 });
+  }
+
+  const category = String(request.headers.get("x-gift-category") ?? "normal").trim().toLowerCase();
+  const type = String(request.headers.get("content-type") ?? "")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+
+  let key = "";
+  let contentType = "";
+  if (mediaKind === "svga") {
+    if (type !== "application/octet-stream") {
+      return json({ ok: false, error: "gift_upload_type_invalid" }, { status: 400 });
+    }
+    key = "gifts/svga/" + giftId + ".svga";
+    contentType = "application/octet-stream";
+  } else {
+    const imageTypes = {
+      "image/png": "png",
+      "image/jpeg": "jpg",
+      "image/webp": "webp",
+    };
+    const ext = imageTypes[type];
+    if (!ext) {
+      return json({ ok: false, error: "gift_upload_type_invalid" }, { status: 400 });
+    }
+    key = (category === "lucky" ? "gifts/glass/" : "gifts/normal-3d/") + giftId + "." + ext;
+    contentType = type;
+  }
+
+  const maxBytes = 5 * 1024 * 1024;
+  const declared = Number(request.headers.get("content-length") ?? 0);
+  if (declared > maxBytes) {
+    return json({ ok: false, error: "gift_upload_max_5mb" }, { status: 413 });
+  }
+
+  const body = new Uint8Array(await request.arrayBuffer());
+  if (!body.length || body.length > maxBytes) {
+    return json({ ok: false, error: "gift_upload_max_5mb" }, { status: 413 });
+  }
+
+  const ascii = (start, end) => String.fromCharCode(...body.slice(start, end));
+  if (mediaKind === "svga") {
+    const valid = body.length >= 4 && body[0] === 0x50 && body[1] === 0x4b && body[2] === 0x03 && body[3] === 0x04;
+    if (!valid) {
+      return json({ ok: false, error: "gift_upload_svga_invalid" }, { status: 400 });
+    }
+  } else {
+    let valid = false;
+    if (type === "image/png") {
+      valid = body.length >= 8 && ascii(0, 8) === "\x89PNG\r\n\x1a\n";
+    } else if (type === "image/jpeg") {
+      valid = body.length >= 3 && body[0] === 0xff && body[1] === 0xd8 && body[2] === 0xff;
+    } else if (type === "image/webp") {
+      valid = body.length >= 12 && ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP";
+    }
+    if (!valid) {
+      return json({ ok: false, error: "gift_upload_image_invalid" }, { status: 400 });
+    }
+  }
+
+  await env.FILES.put(key, body, {
+    httpMetadata: {
+      contentType,
+      cacheControl: "public, max-age=3600",
+    },
+  });
+  await audit(db, actor, "gift_media_upload", "gift", giftId, key);
+  return json({ ok: true, key, media_type: mediaKind }, { status: 201 });
+}
+
 function imageFileDeclaresTransparency(type, bytes) {
   const ascii = (start, end) => String.fromCharCode(...bytes.slice(start, end));
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -2727,6 +2818,7 @@ function baseStoreItems(kind) {
         category:String(item.category ?? "normal"),
         asset_key:String(item.asset_key ?? ""),
         video_key:String(item.video_key ?? ""),
+        svga_key:String(item.svga_key ?? ""),
         duration_days:0,
         tier:0,
       },
@@ -3439,6 +3531,7 @@ export async function handleOwnerApi(request, env, url) {
     let response = null;
     if (parts[2] === "theme-media") response = await handleThemeMediaUpload(request, env, db, actor);
     else if (parts[2] === "gift-media") response = await handleGiftMediaUpload(request, env, db, actor);
+    else if (parts[2] === "gift-upload") response = await handleGiftUpload(request, env, db, actor);
     else if (parts[2] === "asset-media") response = await handleAssetMediaUpload(request, env, db, actor);
     else if (parts[2] === "banner-media") response = await handleBannerMediaUpload(request, env, db, actor);
     else if (parts[2] === "message-media") response = await handleOwnerMessageMedia(request, env, db, actor, url);
