@@ -91,7 +91,10 @@ test("Owner Panel lets staff with gift-save permission upload and preview a gift
   assert.match(panelApp, /setGiftImagePreview\(d\.asset_key\|\|d\.asset\|\|""\)/);
   assert.match(panelApp, /asset_key:\$\("#giftAsset"\)\.value\.trim\(\)/);
   assert.match(giftScreen, /gift\['asset_key'\]/);
-  assert.match(giftPreview, /Image\.network\(/);
+  // Disk cache (2026-12-07): the gift DP downloads once via the disk
+  // cache and renders from the saved file afterwards — no Image.network.
+  assert.match(giftPreview, /MediaDiskCache\.download\(/);
+  assert.match(giftPreview, /Image\.file\(/);
   assert.match(giftPreview, /backend\.fileUrl\(assetKey\)/);
 });
 test("uploaded chat bubbles resolve the owner catalog media key and preserve artwork scale", () => {

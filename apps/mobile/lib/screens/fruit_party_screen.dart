@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
 import '../app/app_state.dart';
+import '../infra/gift_media_cache.dart';
 import '../ui/tinni_style.dart';
 import '../utils/nav_guard.dart';
 import '../vip/vip_visual_assets.dart';
@@ -1308,12 +1309,13 @@ class _FruitPartyScreenState extends State<FruitPartyScreen> {
       message: 'Round ${result['round_id']}: ${_resultLabel(result)}',
       child: ClipRRect(
         borderRadius: BorderRadius.circular(5),
-        child: Image.network(
-          fruitPartyGirlStillUrl(girl),
+        child: DiskCachedImage(
+          fileUrl: fruitPartyGirlStillUrl(girl),
+          area: MediaCacheArea.game,
           width: 26,
           height: 20,
           fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => Text(
+          fallback: Text(
             _resultLabel(result),
             style: const TextStyle(fontSize: 18),
           ),
@@ -1465,10 +1467,11 @@ class _GirlTile extends StatelessWidget {
                           stillUrl: fruitPartyGirlStillUrl(girl),
                           fit: BoxFit.contain,
                         )
-                      : Image.network(
-                          fruitPartyGirlStillUrl(girl),
+                      : DiskCachedImage(
+                          fileUrl: fruitPartyGirlStillUrl(girl),
+                          area: MediaCacheArea.game,
                           fit: BoxFit.contain,
-                          errorBuilder: (_, _, _) => Center(
+                          fallback: Center(
                             child: Text(
                               fruit['emoji']?.toString() ?? '🎰',
                               style: const TextStyle(fontSize: 24),

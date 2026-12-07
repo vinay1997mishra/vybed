@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../core/hidden_url.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class BackendApi {
   const BackendApi();
@@ -1492,30 +1494,152 @@ class BackendApi {
     return value?['ok'] == true;
   }
 
-  Future<List<Map<String, dynamic>>> giftCatalog({required String userId}) async {
+  /// Gift catalog meta (disk cache, 2026-12-07): hash + count + last
+  /// change, so the app can tell whether its disk catalog is still
+  /// current without downloading the whole catalog again. Null when the
+  /// server cannot be reached.
+  Future<Map<String, dynamic>?> catalogMeta({required String userId}) async {
+    final value = await _json(
+      'GET',
+      '/api/gifts/catalog-meta?user_id=${Uri.encodeQueryComponent(userId)}',
+      returnErrorBody: true,
+    );
+    if (value == null || value['ok'] != true) return null;
+    return value;
+  }
+
+  /// Disk keys for the saved gift catalog (2026-12-07, Mr. Wrong: "Jo
+  /// ek baar download ho jaye, wo SAVE ho jayega aur DUBARA download
+  /// NAHI hoga"). The JSON + hash are stored per user; another user's
+  /// login never reads this user's catalog.
+  static const String _diskCatalogJsonKey = 'gift_catalog_json';
+  static const String _diskCatalogHashKey = 'gift_catalog_hash';
+  static const String _diskCatalogUserKey = 'gift_catalog_user';
+
+  Future<List<Map<String, dynamic>>> _readDiskCatalog(String userId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getString(_diskCatalogUserKey) != userId) return const <Map<String, dynamic>>[];
+      final raw = prefs.getString(_diskCatalogJsonKey);
+      if (raw == null || raw.isEmpty) return const <Map<String, dynamic>>[];
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const <Map<String, dynamic>>[];
+      return decoded
+          .whereType<Map>()
+          .map((row) => Map<String, dynamic>.from(row))
+          .toList(growable: false);
+    } catch (_) {
+      return const <Map<String, dynamic>>[];
+    }
+  }
+
+  Future<String?> _readDiskCatalogHash(String userId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getString(_diskCatalogUserKey) != userId) return null;
+      return prefs.getString(_diskCatalogHashKey);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _saveDiskCatalog(
+    String userId,
+    List<Map<String, dynamic>> gifts,
+    String? hash,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_diskCatalogUserKey, userId);
+      await prefs.setString(_diskCatalogJsonKey, jsonEncode(gifts));
+      if (hash != null && hash.isNotEmpty) {
+        await prefs.setString(_diskCatalogHashKey, hash);
+      } else {
+        await prefs.remove(_diskCatalogHashKey);
+      }
+    } catch (_) {
+      // Disk save failing must never break the gift box: the fetched
+      // list is still returned to the caller.
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _fetchAndSaveCatalog(String userId) async {
     final value = await _json(
       'GET',
       '/api/gifts/catalog?user_id=${Uri.encodeQueryComponent(userId)}',
       returnErrorBody: true,
     );
     final rows = value?['gifts'];
-    final serverGifts = rows is List
-        ? rows
-            .whereType<Map>()
-            .map((row) => Map<String, dynamic>.from(row))
-            .toList(growable: false)
-        : const <Map<String, dynamic>>[];
-
-    // H5-only catalog (2026-12-07): the hardcoded featured list was
-    // permanently removed. When the Worker returns a catalog (even an empty
-    // one), it is authoritative. On failure, the last-good server list is
-    // returned; otherwise the list is empty (never a stale local list).
-    if (rows is List) {
-      _lastGoodCatalog = serverGifts;
-      return serverGifts;
+    if (rows is! List) {
+      // Fetch failed: the in-memory last-good server list, when this
+      // session already fetched once (its disk save may have failed);
+      // otherwise empty — never the deleted hardcoded list.
+      return _lastGoodCatalog;
     }
-    if (_lastGoodCatalog.isNotEmpty) return _lastGoodCatalog;
-    return const <Map<String, dynamic>>[];
+    final serverGifts = rows
+        .whereType<Map>()
+        .map((row) => Map<String, dynamic>.from(row))
+        .toList(growable: false);
+    _lastGoodCatalog = serverGifts;
+    await _saveDiskCatalog(
+      userId,
+      serverGifts,
+      value?['catalog_version']?.toString(),
+    );
+    return serverGifts;
+  }
+
+  /// Background refresh for a disk catalog that is already on screen:
+  /// checks the cheap meta endpoint, and only re-downloads the full
+  /// catalog when the hash or the count changed. A failed meta check
+  /// keeps the disk catalog untouched.
+  Future<void> _refreshGiftCatalogIfChanged({
+    required String userId,
+    required String? diskHash,
+    required int diskCount,
+  }) async {
+    try {
+      final meta = await catalogMeta(userId: userId);
+      if (meta == null) return;
+      final serverHash = meta['hash']?.toString();
+      final serverCount = int.tryParse(meta['count']?.toString() ?? '');
+      if ((serverHash != null &&
+              diskHash != null &&
+              serverHash == diskHash) &&
+          (serverCount == null || serverCount == diskCount)) {
+        return;
+      }
+      await _fetchAndSaveCatalog(userId);
+    } catch (_) {
+      // Keep the disk catalog: a failed background check is not a reason
+      // to hide gifts that are already showing.
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> giftCatalog({required String userId}) async {
+    // Disk cache first (2026-12-07): a catalog saved on disk returns
+    // instantly — the gift box never waits on the network and never
+    // re-downloads. A background meta check refreshes it only when the
+    // server catalog actually changed (new gift or catalog change).
+    final diskCatalog = await _readDiskCatalog(userId);
+    if (diskCatalog.isNotEmpty) {
+      unawaited(_refreshGiftCatalogIfChanged(
+        userId: userId,
+        diskHash: await _readDiskCatalogHash(userId),
+        diskCount: diskCatalog.length,
+      ));
+      return diskCatalog;
+    }
+
+    // No disk catalog: fetch live. On failure the list is empty (unless
+    // this session already fetched once — see _fetchAndSaveCatalog). The
+    // hardcoded featured list was permanently removed (PR-B, 2026-12-07)
+    // and must never come back, not even as a fallback.
+    try {
+      return await _fetchAndSaveCatalog(userId);
+    } catch (_) {
+      return _lastGoodCatalog;
+    }
   }
 
   Future<List<Map<String, dynamic>>> customGifts({

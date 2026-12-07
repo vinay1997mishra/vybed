@@ -1468,6 +1468,29 @@ async function giftCatalogVersion(db) {
   return await sha256Hex(lines.join("\n"));
 }
 
+// Latest change time of the gift catalog (disk-cache meta, 2026-12-07):
+// max updated_at over approved custom gifts + gift-kind owner overrides.
+// 0 when nothing has ever changed; the hash above is the real change
+// detector, this is only a human-readable "last changed" stamp.
+async function giftCatalogUpdatedAt(db) {
+  let latest = 0;
+  try {
+    await ensureCustomGiftSchema(db);
+    const custom = await db.prepare(
+      "SELECT MAX(updated_at) AS m FROM custom_gifts WHERE status='approved'"
+    ).first();
+    if (custom?.m) latest = Math.max(latest, Number(custom.m) || 0);
+  } catch (_) {
+    // A DB without the custom-gifts table has no custom-gift changes.
+  }
+  for (const row of await ownerStoreOverrides(db)) {
+    if (String(row.kind) === "gift") {
+      latest = Math.max(latest, Number(row.updated_at ?? 0) || 0);
+    }
+  }
+  return latest;
+}
+
 // Priced gift catalog for one user (Vinay, 2026-11-21):
 // VIP-gated base catalog + approved custom gifts, each priced through the
 // owner's per-user pricing. Served by GET /api/gifts/catalog.
@@ -12039,6 +12062,26 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
     if (authError) return authError;
     const priced = await loadPricedGiftCatalog(db, userId);
     return json({ ok: true, gifts: priced, catalog_version: await giftCatalogVersion(db) });
+  }
+
+  // Gift catalog meta (disk cache, 2026-12-07): the app keeps the full
+  // catalog on disk (SharedPreferences) and only re-downloads it when
+  // this meta changes. hash is the same giftCatalogVersion() the full
+  // catalog returns as catalog_version (SHA-256 hex over the effective
+  // gift set + approved custom gifts), so one change detector covers
+  // both calls. count is this user's VIP-gated catalog size, so a VIP
+  // change also invalidates the disk cache even when the hash matches.
+  if (url.pathname === "/api/gifts/catalog-meta" && request.method === "GET") {
+    const userId = String(url.searchParams.get("user_id") ?? "").trim();
+    const authError = await requireSession(request, env, userId);
+    if (authError) return authError;
+    const priced = await loadPricedGiftCatalog(db, userId);
+    return json({
+      ok: true,
+      hash: await giftCatalogVersion(db),
+      count: priced.length,
+      updated_at: await giftCatalogUpdatedAt(db),
+    });
   }
 
   // Combined gifts + diamonds + coins (Vinay, 2026-11-21 — "Har user ka

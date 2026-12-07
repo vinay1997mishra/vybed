@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
+import '../infra/gift_media_cache.dart';
 import '../ui/tinni_style.dart';
 import '../utils/nav_guard.dart';
 import '../utils/public_user_id.dart';
@@ -54,9 +57,9 @@ class _GiftsScreenState extends State<GiftsScreen> {
   }
 
   Future<void> _load() async {
-    // Separate gift catalog call (no combined gifts API any more):
-    // giftCatalog is the live source (its local featured list is only
-    // the offline fallback when the call fails).
+    // giftCatalog is the disk-cached source (2026-12-07): the saved
+    // catalog returns instantly; a background meta check refreshes it
+    // only when the server catalog actually changed.
     List<Map<String, dynamic>> rows = const <Map<String, dynamic>>[];
     if (state.backendConnected) {
       try {
@@ -70,6 +73,18 @@ class _GiftsScreenState extends State<GiftsScreen> {
       gifts = rows;
       loading = false;
     });
+    // Gift-box open (2026-12-07): prefetch the missing tile PNGs in the
+    // background so every gift touched here is saved permanently and the
+    // next open shows tiles from disk. SVGA is never prefetched.
+    unawaited(MediaDiskCache.syncGiftTiles(
+      gifts: rows,
+      tileUrlFor: (gift) {
+        final assetKey = gift['asset_key']?.toString().trim() ?? '';
+        if (assetKey.isEmpty) return '';
+        return state.backend.fileUrl(assetKey);
+      },
+      headers: state.backend.fileHeaders,
+    ));
   }
 
   String _category(Map<String, dynamic> gift) {
