@@ -27,12 +27,15 @@ test("SVGA gift: room gift-event feed carries svga_key to every viewer", () => {
 });
 
 test("SVGA gift: app plays SVGA full-screen for any gift with svga_key", () => {
-  // All three playback dispatch sites check svga_key first (and exclude
+  // All five playback dispatch sites check svga_key first (and exclude
   // dragons) — any gift with an svga_key plays the full-screen SVGA,
   // not just big gifts. Small gifts no longer fall through to the
-  // centre-pause-fly effect when they have an svga_key.
+  // centre-pause-fly effect when they have an svga_key. (3 original
+  // sites + 2 parallel batch sites: the first bulk send and the combo
+  // press, Mr. Wrong, 2026-12-07 — one SVGA dialog per gift per press,
+  // not one per recipient.)
   const sites = roomScreen.match(/svgaKey\.isNotEmpty &&\s+!_isDragonGift\(/g) ?? [];
-  assert.equal(sites.length, 3, `expected 3 SVGA dispatch sites, got ${sites.length}`);
+  assert.equal(sites.length, 5, `expected 5 SVGA dispatch sites, got ${sites.length}`);
   assert.match(roomScreen, /await _playGiftSvga\(/);
   assert.match(roomScreen, /Future<void> _playGiftSvga\(/);
   assert.match(roomScreen, /static const int _bigGiftCoinThreshold = 500000;/);
@@ -60,11 +63,12 @@ test("Dragon gift: centre of the screen, wings flapping 2-3s, then to the DP", (
   assert.match(roomScreen, /'fire-dragon',/);
   assert.match(roomScreen, /'cosmic-dragon-palace',/);
   assert.doesNotMatch(roomScreen, /'golden-dragon',/);
-  // All 3 dispatch sites exclude dragons from the full-screen dialog.
+  // All 5 dispatch sites exclude dragons from the full-screen dialog
+  // (3 original + 2 parallel batch sites, Mr. Wrong, 2026-12-07).
   const dragonExclusions =
     roomScreen.match(/!_isDragonGift\((gift|displayGift)\)/g) ?? [];
-  assert.equal(dragonExclusions.length, 3,
-    `expected 3 dragon exclusions at the dispatch sites, got ${dragonExclusions.length}`);
+  assert.equal(dragonExclusions.length, 5,
+    `expected 5 dragon exclusions at the dispatch sites, got ${dragonExclusions.length}`);
   // Centre effect: dragon tween is 3s (2s hold + 1s flight) and the
   // clear timer is 3.2s; the dragon SVGA is BIG and loops so the wings
   // keep flapping while it flies to the DP; the dragon SHRINKS as it

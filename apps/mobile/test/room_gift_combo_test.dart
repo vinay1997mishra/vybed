@@ -46,10 +46,15 @@ void main() {
     expect(consumer, contains("selection['_selected_combo_count']"));
     expect(consumer, contains('.clamp(1, 7777)'));
     expect(consumer, contains('recipientIds.length *\n        comboCount;'));
+    // Fast combo (Mr. Wrong, 2026-12-07): the first bulk send goes out
+    // in parallel too — all (gift x recipient) pairs in one Future.wait,
+    // silent + batchMode, one summary for the whole send.
+    expect(consumer, contains('final results = await Future.wait<bool>(['));
     expect(
       consumer,
-      contains('final sent = await _sendGiftByDefinition(\n          gift,\n          id,\n          count: comboCount,\n          playEffect: !isFlyGift,\n        );'),
+      contains('_sendGiftByDefinition(\n            gift,\n            id,\n            count: comboCount,\n            playEffect: false,\n            silent: true,\n            batchMode: true,'),
     );
+    expect(consumer, contains('final sentCopies =\n        results.where((sent) => sent).length * comboCount;'));
     expect(consumer, contains('_giftComboGifts = selectedGifts'));
     expect(consumer, contains('_giftComboRecipientIds = List<String>.from(recipientIds)'));
     expect(consumer, contains('_giftComboCount = comboCount;'));
@@ -73,11 +78,17 @@ void main() {
     expect(source, contains('CircularProgressIndicator('));
 
     // The combo send re-uses the same gifts, recipients and count, and
-    // grows the total by the copies actually sent.
+    // grows the total by the copies actually sent. Fast + continuous
+    // (Mr. Wrong, 2026-12-07): _sendGiftCombo is a queue driver — taps
+    // queue up and run back-to-back — and one press sends all
+    // recipients in parallel inside _runSingleComboPress.
     expect(source, contains('Future<void> _sendGiftCombo() async {'));
+    expect(source, contains('_giftComboQueuedPresses++;'));
+    expect(source, contains('while (_giftComboQueuedPresses > 0 && mounted) {'));
+    expect(source, contains('Future<int> _runSingleComboPress('));
     expect(
       source,
-      contains('final sent = await _sendGiftByDefinition(\n          gift,\n          id,\n          count: _giftComboCount,\n          playEffect: !isFlyGift,\n        );'),
+      contains('_sendGiftByDefinition(\n            gift,\n            id,\n            count: _giftComboCount,\n            playEffect: false,\n            silent: true,\n            batchMode: true,'),
     );
     expect(source, contains('setState(() => _giftComboTotal += sentCopies);'));
 
@@ -137,8 +148,9 @@ void main() {
     expect(send, contains('_giftComboSending = false;'));
     // A failed combo still hides (its ring already drained while the
     // send ran, and the hide was ignored) instead of sitting there
-    // with a dead ring.
-    expect(send, contains('if (mounted && sentCopies == 0) _hideGiftCombo();'));
+    // with a dead ring. The driver tracks the last press's result
+    // (lastSentCopies) across the queue loop.
+    expect(send, contains('if (mounted && lastSentCopies == 0) _hideGiftCombo();'));
     // A successful send still restarts the ring.
     expect(send, contains('setState(() => _giftComboTotal += sentCopies);'));
     expect(send, contains('_startGiftComboTimer();'));

@@ -191,8 +191,13 @@ void main() {
     expect(play, contains('activeGiftSenderId'));
 
     // Bulk sends suppress the per-recipient effect and play ONE split
-    // effect for the whole batch (gift box + combo button).
-    expect(room, contains('playEffect: !isFlyGift'));
+    // effect for the whole batch (gift box + combo button). Fast combo
+    // (Mr. Wrong, 2026-12-07): the sends go out silent + batchMode
+    // (playEffect: false — no per-recipient effect, no per-send
+    // snackbar/ranking), and the caller plays one split effect for
+    // the whole batch afterwards.
+    expect(room, contains('playEffect: false,'));
+    expect(room, isNot(contains('playEffect: !isFlyGift')));
     expect(room, contains('receiverIds: recipientIds'));
     expect(room, contains('bool playEffect = true'));
   });
