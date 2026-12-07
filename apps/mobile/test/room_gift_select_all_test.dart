@@ -6,8 +6,10 @@
 // - The gift goes to every selected recipient at once ONLY if the wallet
 //   can afford the whole total (catalog cost x recipient count). If not,
 //   nothing is sent and the user is told the total and the balance.
-// - The send loop stops on the first failed send, so a bulk send never
-//   keeps spending after a failure.
+// - Fast combo (Mr. Wrong, 2026-12-07): the bulk send goes out in one
+//   Future.wait — all (gift x recipient) pairs at once. A failed send
+//   no longer stops the others; the successes are counted, and only a
+//   fully failed send shows one error.
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -70,7 +72,11 @@ void main() {
     expect(loop, greaterThan(gate));
   });
 
-  test('bulk send stops on the first failed send', () {
+  test('bulk send tries every recipient at once and never stops on a failed send', () {
+    // Fast combo (Mr. Wrong, 2026-12-07): all (gift x recipient) pairs
+    // go out in one Future.wait — a failed send no longer stops the
+    // others; the successes are counted and only a fully failed send
+    // shows one error.
     final source = File('lib/screens/room_screen.dart').readAsStringSync();
     expect(source, contains('Future<bool> _sendGiftByDefinition('));
     expect(source, contains('if (giftId.isEmpty || giftCost <= 0 || receiverId.isEmpty) return false;'));
@@ -79,11 +85,16 @@ void main() {
         source.indexOf("if (recipientIds.isEmpty || selectedGifts.isEmpty) return;");
     final consumerEnd = source.indexOf('Future<void> _openRoomUserProfile', consumerStart);
     final consumer = source.substring(consumerStart, consumerEnd);
+    // One round-trip for the whole batch, not one send per recipient.
+    expect(consumer, contains('final results = await Future.wait<bool>(['));
     expect(
       consumer,
-      contains('final sent = await _sendGiftByDefinition(\n          gift,\n          id,\n          count: comboCount,\n          playEffect: !isFlyGift,\n        );'),
+      contains('_sendGiftByDefinition(\n            gift,\n            id,\n            count: comboCount,\n            playEffect: false,\n            silent: true,\n            batchMode: true,'),
     );
-    expect(consumer, contains('if (!sent) return;'));
+    // No early stop: the batch counts what landed instead.
+    expect(consumer, contains('final sentCopies =\n        results.where((sent) => sent).length * comboCount;'));
+    expect(consumer, contains('if (sentCopies <= 0) {'));
+    expect(consumer, isNot(contains('if (!sent) return;')));
   });
 
   test('recipient row shows only 7 DPs at a time, the rest by sliding right', () {
