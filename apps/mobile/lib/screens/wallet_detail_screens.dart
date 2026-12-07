@@ -7,6 +7,7 @@ import '../app/app_state.dart';
 import '../ui/tinni_style.dart';
 import '../ui/currency_badge.dart';
 import '../utils/diamond_exchange.dart';
+import '../utils/nav_guard.dart';
 import '../utils/public_user_id.dart';
 
 int _walletInt(dynamic value) =>
@@ -177,7 +178,7 @@ class _CoinsHistoryScreenState extends State<CoinsHistoryScreen> {
                             ),
                           ),
                           FilledButton.tonal(
-                            onPressed: () => Navigator.of(context).push(
+                            onPressed: () => NavGuard.push(context, 
                               MaterialPageRoute<void>(
                                 builder: (_) => SellerReceivedCoinsScreen(
                                   state: widget.state,
@@ -813,7 +814,7 @@ class _RoleWalletDetailScreenState
   }) async {
     final first = TextEditingController();
     final second = TextEditingController();
-    final result = await showDialog<String>(
+    final result = await NavGuard.showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(title),
@@ -918,7 +919,7 @@ class _RoleWalletDetailScreenState
     // normal wallet, or a Coin Seller's seller wallet (Vinay,
     // 2026-11-23). Coin Sellers send only to a normal wallet.
     String receiverWallet = 'normal';
-    final data = await showDialog<List<String>>(
+    final data = await NavGuard.showDialog<List<String>>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => AlertDialog(

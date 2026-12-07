@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
 import '../ui/tinni_style.dart';
+import '../utils/nav_guard.dart';
 import '../utils/public_user_id.dart';
 import 'profile_screen.dart';
 
@@ -100,7 +101,7 @@ class _RankingScreenState extends State<RankingScreen> {
     final isAnonymous = row['is_anonymous'] == 1 ||
         row['is_anonymous']?.toString() == '1';
     if (isAnonymous) return;
-    await Navigator.of(context).push<void>(
+    await NavGuard.push<void>(context, 
       MaterialPageRoute<void>(
         builder: (_) => PublicProfileScreen(
           state: widget.state,

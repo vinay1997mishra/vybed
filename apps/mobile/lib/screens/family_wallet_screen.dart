@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
 import '../ui/tinni_style.dart';
+import '../utils/nav_guard.dart';
 import '../utils/public_user_id.dart';
 
 class FamilyWalletScreen extends StatefulWidget {
@@ -97,7 +98,7 @@ class _FamilyWalletScreenState extends State<FamilyWalletScreen> {
     if (targetId.isEmpty || targetId == widget.state.userId) return;
     final targetName = member['display_name']?.toString().trim();
     final controller = TextEditingController();
-    final amount = await showDialog<int>(
+    final amount = await NavGuard.showDialog<int>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(

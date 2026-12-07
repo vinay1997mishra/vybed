@@ -6,10 +6,11 @@ import 'package:video_player/video_player.dart';
 
 import '../app/app_state.dart';
 import '../ui/tinni_style.dart';
+import '../utils/nav_guard.dart';
 import '../vip/vip_visual_assets.dart';
 
 Future<void> showGreedyGirl(BuildContext context, AppState state) async {
-  await showModalBottomSheet<void>(
+  await NavGuard.showSheet<void>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,

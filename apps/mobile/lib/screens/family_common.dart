@@ -4,6 +4,7 @@
 import 'package:vybed/infra/backend_api.dart';
 import 'package:vybed/infra/family_rules.dart';
 import 'package:material_ui/material_ui.dart';
+import '../utils/nav_guard.dart';
 
 /// The v9 Family background: light glass purple+gold.
 ///
@@ -213,7 +214,7 @@ class FamilyProgressBar extends StatelessWidget {
 
 /// Open the Family Rules screen ("?" button).
 void openFamilyRules(BuildContext context) {
-  Navigator.push(
+  NavGuard.push(
     context,
     MaterialPageRoute(builder: (_) => const FamilyRulesScreen()),
   );

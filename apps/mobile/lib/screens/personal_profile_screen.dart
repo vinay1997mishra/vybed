@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../app/app_state.dart';
 import '../ui/tinni_style.dart';
+import '../utils/nav_guard.dart';
 import '../utils/public_user_id.dart';
 import '../widgets/country_picker_sheet.dart';
 
@@ -76,7 +77,7 @@ class _PersonalProfileScreenState extends State<PersonalProfileScreen> {
 
   Future<void> pickDob() async {
     final now = DateTime.now();
-    final selected = await showDatePicker(
+    final selected = await NavGuard.showDatePicker(
       context: context,
       initialDate:
           dob ?? DateTime(now.year - 18, now.month, now.day),
@@ -96,7 +97,7 @@ class _PersonalProfileScreenState extends State<PersonalProfileScreen> {
     // the `material_ui` fork — the package sheet never opens on tap.
     // Build the sheet with the app's own widgets and the package's
     // country data instead (same as login).
-    showModalBottomSheet<void>(
+    NavGuard.showSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -119,7 +120,7 @@ class _PersonalProfileScreenState extends State<PersonalProfileScreen> {
   }
 
   Future<void> pickAvatar() async {
-    final source = await showModalBottomSheet<ImageSource>(
+    final source = await NavGuard.showSheet<ImageSource>(
       context: context,
       backgroundColor: Colors.transparent,
       showDragHandle: true,
@@ -200,7 +201,7 @@ class _PersonalProfileScreenState extends State<PersonalProfileScreen> {
     );
   }
 
-  Future<ImageSource?> _chooseMediaSource() => showModalBottomSheet<ImageSource>(
+  Future<ImageSource?> _chooseMediaSource() => NavGuard.showSheet<ImageSource>(
         context: context,
         backgroundColor: Colors.transparent,
         showDragHandle: true,
@@ -301,7 +302,7 @@ class _PersonalProfileScreenState extends State<PersonalProfileScreen> {
 
   Future<void> _removeMedia(String slot) async {
     if (uploadingSlot != null || media[slot] == null) return;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await NavGuard.showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(slot == 'cover' ? 'Remove cover photo?' : 'Remove photo?'),

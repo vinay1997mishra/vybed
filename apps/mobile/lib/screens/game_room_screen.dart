@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../app/app_state.dart';
+import '../utils/nav_guard.dart';
 import '../utils/public_user_id.dart';
 import '../background/room_permission_bridge.dart';
 import '../infra/backend_api.dart';
@@ -56,7 +57,7 @@ class _GameRoomLobbyScreenState extends State<GameRoomLobbyScreen> {
     final input = TextEditingController(
       text: '${widget.state.displayName} Party Room',
     );
-    final name = await showDialog<String>(
+    final name = await NavGuard.showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Create shared game room'),
@@ -140,7 +141,7 @@ class _GameRoomLobbyScreenState extends State<GameRoomLobbyScreen> {
       }
     }
     if (!mounted) return;
-    await Navigator.push<void>(
+    await NavGuard.push<void>(
       context,
       MaterialPageRoute<void>(
         builder: (_) =>
@@ -469,7 +470,7 @@ class _SharedGameRoomScreenState extends State<SharedGameRoomScreen> {
   Future<void> _openInbox() async {
     await widget.state.refreshInbox();
     if (!mounted) return;
-    await Navigator.of(context).push<void>(
+    await NavGuard.push<void>(context, 
       MaterialPageRoute<void>(
         builder: (_) => MessagesScreen(
           state: widget.state,
@@ -480,7 +481,7 @@ class _SharedGameRoomScreenState extends State<SharedGameRoomScreen> {
   }
 
   Future<void> _showMembers() async {
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       showDragHandle: true,
       builder: (sheetContext) => SafeArea(
@@ -525,7 +526,7 @@ class _SharedGameRoomScreenState extends State<SharedGameRoomScreen> {
 
   Future<void> _sendGift() async {
     if (members.isEmpty) return;
-    final receiver = await showModalBottomSheet<Map<String, dynamic>>(
+    final receiver = await NavGuard.showSheet<Map<String, dynamic>>(
       context: context,
       showDragHandle: true,
       builder: (sheetContext) => SafeArea(
@@ -579,7 +580,7 @@ class _SharedGameRoomScreenState extends State<SharedGameRoomScreen> {
       return;
     }
 
-    final gift = await showModalBottomSheet<Map<String, dynamic>>(
+    final gift = await NavGuard.showSheet<Map<String, dynamic>>(
       context: context,
       showDragHandle: true,
       builder: (sheetContext) => SafeArea(
@@ -645,7 +646,7 @@ class _SharedGameRoomScreenState extends State<SharedGameRoomScreen> {
   }
 
   Future<void> _openGames() async {
-    final selection = await showModalBottomSheet<String>(
+    final selection = await NavGuard.showSheet<String>(
       context: context,
       showDragHandle: true,
       builder: (sheetContext) => SafeArea(
@@ -693,15 +694,15 @@ class _SharedGameRoomScreenState extends State<SharedGameRoomScreen> {
 
     if (!mounted || selection == null) return;
     if (selection == 'fruit-party') {
-      await Navigator.of(context).push<void>(MaterialPageRoute<void>(builder: (_) => H5WebViewScreen(page: H5Page.girlsParty, state: widget.state)));
+      await NavGuard.push<void>(context, MaterialPageRoute<void>(builder: (_) => H5WebViewScreen(page: H5Page.girlsParty, state: widget.state)));
       return;
     }
     if (selection == 'greedy-girl') {
-      await Navigator.of(context).push<void>(MaterialPageRoute<void>(builder: (_) => H5WebViewScreen(page: H5Page.greedyGirl, state: widget.state)));
+      await NavGuard.push<void>(context, MaterialPageRoute<void>(builder: (_) => H5WebViewScreen(page: H5Page.greedyGirl, state: widget.state)));
       return;
     }
     if (selection == 'ludo') {
-      await Navigator.of(context).push<void>(
+      await NavGuard.push<void>(context, 
         MaterialPageRoute<void>(
           builder: (_) => LudoScreen(
             state: widget.state,
@@ -718,7 +719,7 @@ class _SharedGameRoomScreenState extends State<SharedGameRoomScreen> {
   }
 
   Future<void> _showRoomTools() async {
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       showDragHandle: true,
       builder: (sheetContext) => SafeArea(
@@ -771,7 +772,7 @@ class _SharedGameRoomScreenState extends State<SharedGameRoomScreen> {
   }
 
   Future<void> _showPowerMenu() async {
-    final action = await showModalBottomSheet<String>(
+    final action = await NavGuard.showSheet<String>(
       context: context,
       showDragHandle: true,
       builder: (sheetContext) => SafeArea(

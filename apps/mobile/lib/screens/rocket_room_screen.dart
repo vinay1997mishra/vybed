@@ -10,6 +10,7 @@ import 'package:vybed/utils/rocket_top_rewards.dart';
 import 'package:vybed/vip/vip_visual_assets.dart';
 import 'package:vybed/widgets/room_floating_logos.dart';
 import 'package:material_ui/material_ui.dart';
+import '../utils/nav_guard.dart';
 
 /// Rocket Room Page — full-screen Rocket view for a room.
 ///
@@ -237,7 +238,7 @@ class _RocketRoomPageState extends State<RocketRoomPage> {
   }
 
   void _showHelp() {
-    showDialog<void>(
+    NavGuard.showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
         key: const Key('rocket-room-help-dialog'),
@@ -267,7 +268,7 @@ class _RocketRoomPageState extends State<RocketRoomPage> {
   }
 
   void _showRecords() {
-    showDialog<void>(
+    NavGuard.showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
         key: const Key('rocket-room-record-dialog'),
@@ -479,7 +480,7 @@ class _RocketRoomPageState extends State<RocketRoomPage> {
   }
 
   void _openGiftRanking() {
-    Navigator.of(context).push<void>(
+    NavGuard.push<void>(context, 
       MaterialPageRoute<void>(
         builder: (_) => RoomGiftRankingScreen(
           roomId: widget.roomId,

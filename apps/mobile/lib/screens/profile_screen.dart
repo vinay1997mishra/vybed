@@ -19,6 +19,7 @@ import 'conversation_screen.dart';
 import 'direct_call_screen.dart';
 import 'personal_profile_screen.dart';
 import 'room_screen.dart';
+import '../utils/nav_guard.dart';
 import '../vip/vip_visual_assets.dart';
 import '../widgets/vip_animated_frame.dart';
 import '../widgets/vip_name_text.dart';
@@ -91,7 +92,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Future<void> _showFriends(BuildContext context) async {
     final friends = await state.backend.friends(userId: state.userId);
     if (!context.mounted) return;
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
       showDragHandle: true,
@@ -139,7 +140,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       subtitle: Text('ID ${formatPublicUserId(friend['public_id'])}'),
                       onTap: id.isEmpty
                           ? null
-                          : () => Navigator.of(sheetContext).push(
+                          : () => NavGuard.push(sheetContext, 
                                 MaterialPageRoute<void>(
                                   builder: (_) => PublicProfileScreen(
                                     state: state,
@@ -183,7 +184,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                     }
                                     final call =
                                         Map<String, dynamic>.from(raw);
-                                    await Navigator.of(sheetContext).push(
+                                    await NavGuard.push(sheetContext, 
                                       MaterialPageRoute<void>(
                                         builder: (_) => DirectCallScreen(
                                           state: state,
@@ -243,7 +244,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             InkWell(
               key: const Key('mine-profile-card'),
               borderRadius: BorderRadius.circular(16),
-              onTap: () => Navigator.push(
+              onTap: () => NavGuard.push(
                 context,
                 MaterialPageRoute<void>(
                   builder: (_) => PublicProfileScreen(
@@ -438,7 +439,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               color: Colors.transparent,
               child: InkWell(
                 borderRadius: BorderRadius.circular(15),
-                onTap: () => Navigator.push(
+                onTap: () => NavGuard.push(
                   context,
                   MaterialPageRoute<void>(
                     builder: (_) => RechargeScreen(state: state),
@@ -524,7 +525,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               color: Colors.transparent,
               child: InkWell(
                 borderRadius: BorderRadius.circular(15),
-                onTap: () => Navigator.push(
+                onTap: () => NavGuard.push(
                   context,
                   MaterialPageRoute<void>(
                     builder: (_) => VipScreen(state: state),
@@ -681,7 +682,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               color: Colors.transparent,
               child: InkWell(
                 borderRadius: BorderRadius.circular(14),
-                onTap: () => Navigator.push(
+                onTap: () => NavGuard.push(
                   context,
                   MaterialPageRoute<void>(
                     builder: (_) => CpScreen(state: state),
@@ -765,7 +766,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 accent: _MineMenuPalette.purple,
                 title: 'Level',
                 subtitle: 'LV.${state.idLevel}',
-                onTap: () => Navigator.push(
+                onTap: () => NavGuard.push(
                   context,
                   MaterialPageRoute<void>(
                     builder: (_) => IdLevelScreen(state: state),
@@ -780,7 +781,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 icon: Icons.task_alt_rounded,
                 accent: _MineMenuPalette.blue,
                 title: darkVibeXText(language, 'task'),
-                onTap: () => Navigator.push(
+                onTap: () => NavGuard.push(
                   context,
                   MaterialPageRoute<void>(
                     builder: (_) => TaskScreen(state: state),
@@ -798,7 +799,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 // Wrong, 2026-11-24) — the same v9 page the Party tab
                 // opens. The old FamilyScreen stays in the repo,
                 // unwired; it is no longer opened from anywhere.
-                onTap: () => Navigator.push(
+                onTap: () => NavGuard.push(
                   context,
                   MaterialPageRoute<void>(
                     builder: (_) => TopFamiliesScreen(state: state),
@@ -814,7 +815,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 accent: _MineMenuPalette.red,
                 title: 'Report a Problem',
                 subtitle: 'Tell us what went wrong — with a screenshot',
-                onTap: () => Navigator.push(
+                onTap: () => NavGuard.push(
                   context,
                   MaterialPageRoute<void>(
                     builder: (_) => FeedbackScreen(state: state),
@@ -827,7 +828,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 accent: _MineMenuPalette.purple,
                 title: 'Invite & Share',
                 subtitle: 'Invite friends and earn Coin Seller recharge commission',
-                onTap: () => Navigator.push(
+                onTap: () => NavGuard.push(
                   context,
                   MaterialPageRoute<void>(
                     builder: (_) => InviteShareScreen(state: state),
@@ -918,18 +919,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
       subtitle: subtitle,
       onTap: () async {
         if (icon == Icons.settings_rounded) {
-          await Navigator.of(context).push(MaterialPageRoute<void>(
+          await NavGuard.push(context, MaterialPageRoute<void>(
             builder: (_) => AppSettingsScreen(state: state),
           ));
           return;
         }
         if (icon == Icons.shopping_bag_rounded) {
-          await Navigator.of(context).push(MaterialPageRoute<void>(
+          await NavGuard.push(context, MaterialPageRoute<void>(
             builder: (_) => H5WebViewScreen(page: H5Page.store, state: state),
           ));
           return;
         }
-        await showDialog<void>(
+        await NavGuard.showDialog<void>(
           context: context,
           builder: (dialogContext) => AlertDialog(
             title: Text(title),
@@ -1365,7 +1366,7 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
   void _openPartner(Map<String, dynamic>? relation) {
     final id = _partnerId(relation);
     if (id.isEmpty) return;
-    Navigator.of(context).push(
+    NavGuard.push(context, 
       MaterialPageRoute<void>(
         builder: (_) => PublicProfileScreen(
           state: widget.state,
@@ -1422,7 +1423,7 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
 
   void _openChat() {
     if (isSelf || user == null) return;
-    Navigator.of(context).push(
+    NavGuard.push(context, 
       MaterialPageRoute<void>(
         builder: (_) => ConversationScreen(
           state: widget.state,
@@ -1445,7 +1446,7 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
     ];
     var reason = reasons.first;
     final detailsController = TextEditingController();
-    final report = await showDialog<Map<String, String>>(
+    final report = await NavGuard.showDialog<Map<String, String>>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => AlertDialog(
@@ -1529,7 +1530,7 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
 
   Future<void> _blockUser() async {
     if (isSelf || blockBusy) return;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await NavGuard.showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Block this user?'),
@@ -1690,7 +1691,7 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
   Future<void> _openCurrentRoom() async {
     final room = _currentRoomSummary();
     if (room == null || !mounted) return;
-    await Navigator.of(context).push<void>(
+    await NavGuard.push<void>(context, 
       MaterialPageRoute<void>(
         builder: (_) => RoomScreen(
           state: widget.state,
@@ -1881,7 +1882,7 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
 
   Future<void> _openRelationManager() async {
     if (!isSelf) return;
-    await Navigator.of(context).push<void>(
+    await NavGuard.push<void>(context, 
       MaterialPageRoute<void>(
         builder: (_) => CpScreen(state: widget.state),
       ),
@@ -1890,7 +1891,7 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
   }
 
   Future<void> _openCpRules() async {
-    await Navigator.of(context).push<void>(
+    await NavGuard.push<void>(context, 
       MaterialPageRoute<void>(
         builder: (_) => const _CpRuleScreen(),
       ),
@@ -1907,7 +1908,7 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
     final controller = TextEditingController();
     var query = '';
 
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -2126,7 +2127,7 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
     final avatarKey = friend['avatar_key']?.toString() ?? '';
     final image = _avatar(avatarKey);
 
-    final confirmed = await showDialog<bool>(
+    final confirmed = await NavGuard.showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => Dialog(
@@ -2291,7 +2292,7 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
   }
 
   Future<void> _showCpInviteSent() async {
-    await showDialog<void>(
+    await NavGuard.showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => Dialog(
@@ -2656,7 +2657,7 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
     return InkWell(
       key: const Key('profile-intimacy-love-store'),
       onTap: isSelf
-          ? () => Navigator.of(context).push<void>(
+          ? () => NavGuard.push<void>(context, 
                 MaterialPageRoute<void>(
                   builder: (_) =>
                       H5WebViewScreen(page: H5Page.store, state: widget.state),

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
+import '../utils/nav_guard.dart';
 import '../vip/vip_policy.dart';
 import '../vip/vip_visual_assets.dart';
 import 'vip_support_screen.dart';
@@ -49,7 +50,7 @@ class VipScreen extends StatelessWidget {
               PopupMenuButton<String>(
                 onSelected: (value) {
                   if (value == 'rules') {
-                    Navigator.of(context).push(
+                    NavGuard.push(context, 
                       MaterialPageRoute<void>(
                         builder: (_) => const VipRulesScreen(),
                       ),
@@ -82,7 +83,7 @@ class VipScreen extends StatelessWidget {
                 _DailyRewardCard(state: state),
                 const SizedBox(height: 12),
                 OutlinedButton.icon(
-                  onPressed: () => Navigator.of(context).push(
+                  onPressed: () => NavGuard.push(context, 
                     MaterialPageRoute<void>(
                       builder: (_) => const MedalGalleryScreen(),
                     ),
@@ -106,7 +107,7 @@ class VipScreen extends StatelessWidget {
                       title: const Text('VIP Customer Service'),
                       subtitle: const Text('Private VIP support tickets'),
                       trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () => Navigator.of(context).push(
+                      onTap: () => NavGuard.push(context, 
                         MaterialPageRoute<void>(
                           builder: (_) => VipSupportScreen(state: state),
                         ),
@@ -260,7 +261,7 @@ class VipScreen extends StatelessWidget {
 
   void _showExp(BuildContext context) {
     final until = state.vipActiveUntil;
-    showModalBottomSheet<void>(
+    NavGuard.showSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
       showDragHandle: true,
@@ -312,7 +313,7 @@ class VipScreen extends StatelessWidget {
 
   Future<void> _changeId(BuildContext context) async {
     final controller = TextEditingController(text: state.customVipId ?? '');
-    final value = await showDialog<String>(
+    final value = await NavGuard.showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Change Unique ID'),
@@ -359,7 +360,7 @@ class VipScreen extends StatelessWidget {
     final levelText = privilege.maxLevel == null
         ? 'VIP${privilege.minLevel}+'
         : 'VIP${privilege.minLevel}–VIP${privilege.maxLevel}';
-    showModalBottomSheet<void>(
+    NavGuard.showSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -837,7 +838,7 @@ class _IdentificationSection extends StatelessWidget {
   }
 
   void _showFramePreview(BuildContext context) {
-    showDialog<void>(
+    NavGuard.showDialog<void>(
       context: context,
       builder: (_) => AlertDialog(
         backgroundColor: const Color(0xFF37275C),
@@ -861,7 +862,7 @@ class _IdentificationSection extends StatelessWidget {
   }
 
   void _showEntryPreview(BuildContext context) {
-    showDialog<void>(
+    NavGuard.showDialog<void>(
       context: context,
       builder: (_) => AlertDialog(
         backgroundColor: const Color(0xFF37275C),

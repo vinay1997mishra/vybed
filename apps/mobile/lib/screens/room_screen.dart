@@ -16,6 +16,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart' as gift_video;
 
+import '../utils/nav_guard.dart';
 import '../utils/public_user_id.dart';
 import '../utils/room_kick_tracker.dart';
 import '../app/app_state.dart';
@@ -1415,7 +1416,7 @@ class _RoomScreenState extends State<RoomScreen>
     }
     if (!mounted) return false;
     var checked = false;
-    final accepted = await showDialog<bool>(
+    final accepted = await NavGuard.showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => StatefulBuilder(
@@ -1466,7 +1467,7 @@ class _RoomScreenState extends State<RoomScreen>
                   ),
                 ),
                 TextButton(
-                  onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                  onPressed: () => NavGuard.push(context, MaterialPageRoute<void>(
                     builder: (_) => const LegalPolicyScreen(),
                   )),
                   child: const Text('Read Terms & Privacy'),
@@ -1588,7 +1589,7 @@ class _RoomScreenState extends State<RoomScreen>
             ? 'You already claimed ${claim['frame_name'] ?? rewardFrame['name']}. It is available in Store > Frame > Inventory for ${claim['frame_days'] ?? tier['frame_days']} day(s). Tap Use to equip it. No Coins were awarded.'
             : 'You already claimed ${_formatRocketRewardCoins(int.tryParse(claim['coins']?.toString() ?? '') ?? 0)} Coins.';
       }
-      await showDialog<void>(
+      await NavGuard.showDialog<void>(
         context: context,
         barrierDismissible: true,
         builder: (dialogContext) => StatefulBuilder(
@@ -1949,7 +1950,7 @@ class _RoomScreenState extends State<RoomScreen>
   Future<void> _openRocketRoom() async {
     await _loadRoomGiftRanking();
     if (!mounted) return;
-    unawaited(Navigator.of(context).push<void>(
+    unawaited(NavGuard.push<void>(context, 
       MaterialPageRoute<void>(
         builder: (_) => RocketRoomPage(
           roomId: widget.room.id,
@@ -1978,7 +1979,7 @@ class _RoomScreenState extends State<RoomScreen>
   /// Room Score List (): opens the score list sheet.
   Future<void> _showRoomScoreList() async {
     if (!mounted) return;
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -1998,7 +1999,7 @@ class _RoomScreenState extends State<RoomScreen>
   /// Membership tag, Block list.
   Future<void> _showRoomInformation() async {
     if (!mounted) return;
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -2109,7 +2110,7 @@ class _RoomScreenState extends State<RoomScreen>
   /// List (bar chart).
   Future<void> _showMembershipCenter() async {
     if (!mounted) return;
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -2136,7 +2137,7 @@ class _RoomScreenState extends State<RoomScreen>
     final prefs = await SharedPreferences.getInstance();
     var tagName = prefs.getString('dvx.room.tag.name') ?? 'Member Group';
     var remaining = prefs.getInt('dvx.room.tag.remaining') ?? 1;
-    final newName = await showModalBottomSheet<String>(
+    final newName = await NavGuard.showSheet<String>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -2192,8 +2193,8 @@ class _RoomScreenState extends State<RoomScreen>
                         onPressed: remaining <= 0
                             ? null
                             : () async {
-                                final name = await showDialog<String>(
-                                  context: context,
+                                final name = await NavGuard.showDialog<String>(
+                                  context: sheetContext,
                                   builder: (dialogContext) {
                                     final editController =
                                         TextEditingController(text: tagName);
@@ -2276,7 +2277,7 @@ class _RoomScreenState extends State<RoomScreen>
       roomId: widget.room.id,
     );
     if (!mounted) return;
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -2393,7 +2394,7 @@ class _RoomScreenState extends State<RoomScreen>
 
   Future<void> _openRoomGiftRanking({String initialPeriod = 'day'}) async {
     if (!mounted) return;
-    await Navigator.of(context).push<void>(
+    await NavGuard.push<void>(context, 
       MaterialPageRoute<void>(
         builder: (_) => RoomGiftRankingScreen(
           roomId: widget.room.id,
@@ -2496,7 +2497,7 @@ class _RoomScreenState extends State<RoomScreen>
     final inviter =
         invite['invited_by_name']?.toString().trim();
     seatInviteDialogVisible = true;
-    final accepted = await showDialog<bool>(
+    final accepted = await NavGuard.showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => AlertDialog(
@@ -2604,7 +2605,7 @@ class _RoomScreenState extends State<RoomScreen>
     var pkEnabled = groupPkEnabled;
     var welcomeImageKey = roomWelcomeImageKey ?? '';
     var welcomeUploading = false;
-    final result = await showDialog<Map<String, dynamic>>(
+    final result = await NavGuard.showDialog<Map<String, dynamic>>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => AlertDialog(
@@ -2926,7 +2927,7 @@ class _RoomScreenState extends State<RoomScreen>
 
   // ignore: unused_element
   Future<void> _showRoomRules() async {
-    await Navigator.of(context).push<void>(
+    await NavGuard.push<void>(context, 
       MaterialPageRoute<void>(builder: (_) => const LegalPolicyScreen()),
     );
   }
@@ -2974,7 +2975,7 @@ class _RoomScreenState extends State<RoomScreen>
 
   Future<String?> _promptRoomPassword({bool invalid = false}) async {
     final controller = TextEditingController();
-    final result = await showDialog<String>(
+    final result = await NavGuard.showDialog<String>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => AlertDialog(
@@ -3478,7 +3479,7 @@ class _RoomScreenState extends State<RoomScreen>
         vipProfileCardAnim['video_key']?.toString().trim() ?? '';
     final roleTag = profile['role_tag']?.toString().trim() ?? '';
 
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: false,
@@ -3841,7 +3842,7 @@ class _RoomScreenState extends State<RoomScreen>
     final availableMembers =
         fetchedMembers.isEmpty ? roomMembers : fetchedMembers;
 
-    final selection = await showModalBottomSheet<Map<String, dynamic>>(
+    final selection = await NavGuard.showSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -4698,7 +4699,7 @@ class _RoomScreenState extends State<RoomScreen>
     if (userId.isEmpty) return;
     if (userId == widget.state.userId) {
       if (!mounted) return;
-      await Navigator.of(context).push<void>(
+      await NavGuard.push<void>(context, 
         MaterialPageRoute<void>(
           builder: (_) => PublicProfileScreen(
             state: widget.state,
@@ -4861,7 +4862,7 @@ class _RoomScreenState extends State<RoomScreen>
 
     void openFullProfile(String target) {
       if (target.isEmpty) return;
-      Navigator.of(context).push<void>(
+      NavGuard.push<void>(context, 
         MaterialPageRoute<void>(
           builder: (_) => PublicProfileScreen(
             state: widget.state,
@@ -4873,7 +4874,7 @@ class _RoomScreenState extends State<RoomScreen>
 
     Future<void> openModeration() async {
       if (!mounted) return;
-      await showModalBottomSheet<void>(
+      await NavGuard.showSheet<void>(
         context: context,
         showDragHandle: true,
         backgroundColor: Colors.transparent,
@@ -5011,7 +5012,7 @@ class _RoomScreenState extends State<RoomScreen>
       );
     }
 
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: false,
@@ -5428,7 +5429,7 @@ class _RoomScreenState extends State<RoomScreen>
                                   child: OutlinedButton.icon(
                                     onPressed: () {
                                       Navigator.pop(sheetContext);
-                                      Navigator.of(context).push<void>(
+                                      NavGuard.push<void>(context, 
                                         MaterialPageRoute<void>(
                                           builder: (_) =>
                                               ConversationScreen(
@@ -5958,7 +5959,7 @@ class _RoomScreenState extends State<RoomScreen>
     required String senderId,
     required String senderName,
   }) async {
-    final choice = await showModalBottomSheet<String>(
+    final choice = await NavGuard.showSheet<String>(
       context: context,
       backgroundColor: Colors.transparent,
       showDragHandle: true,
@@ -6014,7 +6015,7 @@ class _RoomScreenState extends State<RoomScreen>
     var selected = '';
     final reasonController = TextEditingController();
     final pickedPics = <XFile>[];
-    final submitted = await showModalBottomSheet<bool>(
+    final submitted = await NavGuard.showSheet<bool>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -6260,7 +6261,7 @@ class _RoomScreenState extends State<RoomScreen>
       );
       return;
     }
-    final seat = await showModalBottomSheet<int>(
+    final seat = await NavGuard.showSheet<int>(
       context: context,
       backgroundColor: Colors.transparent,
       showDragHandle: true,
@@ -6352,7 +6353,7 @@ class _RoomScreenState extends State<RoomScreen>
 
     final searchController = TextEditingController();
     try {
-      await showModalBottomSheet<void>(
+      await NavGuard.showSheet<void>(
         context: context,
         backgroundColor: Colors.transparent,
         showDragHandle: true,
@@ -6514,7 +6515,7 @@ class _RoomScreenState extends State<RoomScreen>
     if (!mounted) return;
     final blockIdController = TextEditingController();
     try {
-      await showModalBottomSheet<void>(
+      await NavGuard.showSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -6589,7 +6590,7 @@ class _RoomScreenState extends State<RoomScreen>
                               found['user_id']?.toString() ?? '';
                           final name =
                               found['display_name']?.toString() ?? 'User';
-                          final confirmed = await showDialog<bool>(
+                          final confirmed = await NavGuard.showDialog<bool>(
                             context: sheetContext,
                             builder: (dialogContext) => AlertDialog(
                               title: Text('Block $name?'),
@@ -6706,7 +6707,7 @@ class _RoomScreenState extends State<RoomScreen>
   Future<void> _openRoomMembers() async {
     final members = await widget.state.backend.roomMembers(roomId: widget.room.id);
     if (!mounted) return;
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
@@ -6885,7 +6886,7 @@ class _RoomScreenState extends State<RoomScreen>
 
   Future<void> _composeVipSayHi(BuildContext context, String receiverId, String receiverName) async {
     final controller = TextEditingController();
-    final message = await showDialog<String>(
+    final message = await NavGuard.showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('Free Say Hi to $receiverName'),
@@ -7018,7 +7019,7 @@ class _RoomScreenState extends State<RoomScreen>
     widget.state.clearMinimizedRoom(roomId: widget.room.id);
     await _disconnectRoomRuntime();
     if (!mounted) return;
-    await showDialog<void>(
+    await NavGuard.showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => AlertDialog(
@@ -7102,7 +7103,7 @@ class _RoomScreenState extends State<RoomScreen>
       },
     );
 
-    await Navigator.of(context).push<void>(
+    await NavGuard.push<void>(context, 
       MaterialPageRoute<void>(
         builder: (_) => HomeShell(state: widget.state),
       ),
@@ -7123,7 +7124,7 @@ class _RoomScreenState extends State<RoomScreen>
   /// Confirm enters the room.)
   Future<void> _onTopBannerTap(String roomId) async {
     if (!mounted || roomId.isEmpty || roomId == widget.room.id) return;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await NavGuard.showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Enter this room?'),
@@ -7160,7 +7161,7 @@ class _RoomScreenState extends State<RoomScreen>
   }
 
   Future<void> _openGames() async {
-    final selection = await showModalBottomSheet<String>(
+    final selection = await NavGuard.showSheet<String>(
       context: context,
       isScrollControlled: true,
       builder: (_) => SizedBox(
@@ -7221,7 +7222,7 @@ class _RoomScreenState extends State<RoomScreen>
     final roomId = formatPublicUserId(widget.room.roomNumber);
     final text =
         'Join my room "$roomName" on VybeD! Room ID: $roomId';
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
       showDragHandle: true,
@@ -7387,7 +7388,7 @@ class _RoomScreenState extends State<RoomScreen>
     }
     await roomMusic.loadLocalSongs();
     if (!mounted) return;
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -7416,7 +7417,7 @@ class _RoomScreenState extends State<RoomScreen>
   Future<void> _showLocalMusicPage() async {
     await roomMusic.loadLocalSongs();
     if (!mounted) return;
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -7450,7 +7451,7 @@ class _RoomScreenState extends State<RoomScreen>
     }
     var pouch = await refreshPouch();
     if (!mounted) return;
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       showDragHandle: true,
       builder: (sheetContext) => StatefulBuilder(
@@ -7468,8 +7469,8 @@ class _RoomScreenState extends State<RoomScreen>
                   const SizedBox(height: 12),
                   FilledButton.icon(
                     onPressed: () async {
-                      final values = await showDialog<(int, int)>(
-                        context: context,
+                      final values = await NavGuard.showDialog<(int, int)>(
+                        context: sheetContext,
                         builder: (dialogContext) {
                           const allowed = <int, List<int>>{
                             5: <int>[100000, 500000, 1000000, 2000000, 5000000, 8000000, 10000000],
@@ -7642,7 +7643,7 @@ class _RoomScreenState extends State<RoomScreen>
 
   void _openLuckyGamePanel() {
     if (!mounted) return;
-    showDialog<void>(
+    NavGuard.showDialog<void>(
       context: context,
       barrierDismissible: true,
       barrierColor: Colors.black.withValues(alpha: .35),
@@ -7733,7 +7734,7 @@ class _RoomScreenState extends State<RoomScreen>
 
   Future<void> _showMicModeControl() async {
     if (!isRoomHost) return;
-    final selected = await showModalBottomSheet<String>(
+    final selected = await NavGuard.showSheet<String>(
       context: context,
       backgroundColor: Colors.transparent,
       showDragHandle: true,
@@ -7777,7 +7778,7 @@ class _RoomScreenState extends State<RoomScreen>
 
   Future<void> _showVipOnlyRoom() async {
     if (!isRoomHost) return;
-    final selected = await showModalBottomSheet<int>(
+    final selected = await NavGuard.showSheet<int>(
       context: context,
       backgroundColor: Colors.transparent,
       showDragHandle: true,
@@ -7868,7 +7869,7 @@ class _RoomScreenState extends State<RoomScreen>
     if (!isRoomAdmin) return;
     await _loadRoomControls();
     if (!mounted) return;
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
       showDragHandle: true,
@@ -8016,7 +8017,7 @@ class _RoomScreenState extends State<RoomScreen>
       return;
     }
 
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
       showDragHandle: true,
@@ -8210,7 +8211,7 @@ class _RoomScreenState extends State<RoomScreen>
 
   Future<void> _showPublicScreen() async {
     if (!isRoomAdmin) {
-      await showDialog<void>(
+      await NavGuard.showDialog<void>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           title: const Text('Public Screen'),
@@ -8231,7 +8232,7 @@ class _RoomScreenState extends State<RoomScreen>
     }
 
     // action sheet: shows the option that is NOT active now.
-    final action = await showModalBottomSheet<String>(
+    final action = await NavGuard.showSheet<String>(
       context: context,
       backgroundColor: Colors.black,
       showDragHandle: true,
@@ -8319,7 +8320,7 @@ class _RoomScreenState extends State<RoomScreen>
   }
 
   Future<void> _showRoomEffects() async {
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -9020,7 +9021,7 @@ class _RoomScreenState extends State<RoomScreen>
       );
       return;
     }
-    final selected = await showModalBottomSheet<int>(
+    final selected = await NavGuard.showSheet<int>(
       context: context,
       backgroundColor: Colors.transparent,
       showDragHandle: true,
@@ -9104,7 +9105,7 @@ class _RoomScreenState extends State<RoomScreen>
       return;
     }
 
-    final details = await showDialog<(String, bool)>(
+    final details = await NavGuard.showDialog<(String, bool)>(
       context: context,
       builder: (dialogContext) {
         final name = TextEditingController(text: 'My Room Theme');
@@ -9229,7 +9230,7 @@ class _RoomScreenState extends State<RoomScreen>
         : const <Map<String, dynamic>>[];
 
     if (!mounted) return;
-    final selected = await showModalBottomSheet<String>(
+    final selected = await NavGuard.showSheet<String>(
       context: context,
       backgroundColor: Colors.transparent,
       showDragHandle: true,
@@ -9321,7 +9322,7 @@ class _RoomScreenState extends State<RoomScreen>
 
   Future<void> _showRoomModeSelector() async {
     if (!isRoomHost) return;
-    final selected = await showModalBottomSheet<String>(
+    final selected = await NavGuard.showSheet<String>(
       context: context,
       backgroundColor: Colors.transparent,
       showDragHandle: true,
@@ -9406,7 +9407,7 @@ class _RoomScreenState extends State<RoomScreen>
     if (!isRoomAdmin) return;
     var mode = roomPartyMode;
     var seats = roomSeatCount;
-    final confirmed = await showModalBottomSheet<bool>(
+    final confirmed = await NavGuard.showSheet<bool>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -9538,7 +9539,7 @@ class _RoomScreenState extends State<RoomScreen>
       final modeName = mode == 'Event hosting mode'
           ? 'event hosting mode'
           : 'making friends mode';
-      final go = await showDialog<bool>(
+      final go = await NavGuard.showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           title: const Text('Switch party mode?'),
@@ -9605,7 +9606,7 @@ class _RoomScreenState extends State<RoomScreen>
   // ignore: unused_element
   Future<void> _showRoomTypePanel() async {
     if (!isRoomAdmin) return;
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -10056,7 +10057,7 @@ class _RoomScreenState extends State<RoomScreen>
     ];
     final items = [...baseToolItems, ...extraItems];
 
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
@@ -10252,7 +10253,7 @@ class _RoomScreenState extends State<RoomScreen>
     setState(() {});
     if (!next) return;
     // Lock overlay ().
-    await showDialog<void>(
+    await NavGuard.showDialog<void>(
       context: context,
       barrierDismissible: true,
       builder: (dialogContext) => Center(
@@ -10311,7 +10312,7 @@ class _RoomScreenState extends State<RoomScreen>
   Future<void> _toggleCharmCounter() async {
     if (charmCounterEnabled) {
       // Counter is ON: show reset / turn-off buttons.
-      final action = await showModalBottomSheet<String>(
+      final action = await NavGuard.showSheet<String>(
         context: context,
         backgroundColor: Colors.transparent,
         builder: (sheetContext) => SafeArea(
@@ -10359,7 +10360,7 @@ class _RoomScreenState extends State<RoomScreen>
 
   Future<void> _showCounterSettings() async {
     var scope = charmCounterScope;
-    final saved = await showDialog<bool>(
+    final saved = await NavGuard.showDialog<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => AlertDialog(
@@ -10446,7 +10447,7 @@ class _RoomScreenState extends State<RoomScreen>
       (500000, '🪙 5lc'),
     ];
     const ranges = <String>['1-9', '10-99', '100-999'];
-    final saved = await showDialog<bool>(
+    final saved = await NavGuard.showDialog<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => AlertDialog(
@@ -10550,7 +10551,7 @@ class _RoomScreenState extends State<RoomScreen>
 
   Future<void> _showRoomThemeStore() async {
     // Room theme store (Feature 6) — full page with Theme / Cover frame tabs.
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -10573,7 +10574,7 @@ class _RoomScreenState extends State<RoomScreen>
 
   Future<void> _showLaunchEvent() async {
     // Launch event (Feature 13) — Room activities page.
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -10595,7 +10596,7 @@ class _RoomScreenState extends State<RoomScreen>
   }
 
   Future<void> _openExitMenu() async {
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       showDragHandle: true,
       builder: (sheetContext) => SafeArea(
@@ -10618,7 +10619,7 @@ class _RoomScreenState extends State<RoomScreen>
   }
 
   Future<void> _openRoomMenu() async {
-    await showModalBottomSheet<void>(
+    await NavGuard.showSheet<void>(
       context: context,
       showDragHandle: true,
       builder: (sheetContext) => SafeArea(
@@ -10757,7 +10758,7 @@ class _RoomScreenState extends State<RoomScreen>
     var closeTriggered = false;
     Timer? closeTimer;
     try {
-      await showDialog<void>(
+      await NavGuard.showDialog<void>(
         context: context,
         barrierDismissible: false,
         barrierColor: Colors.black,
@@ -10906,7 +10907,7 @@ class _RoomScreenState extends State<RoomScreen>
           ? senderName!.trim()
           : widget.state.displayName;
 
-      await showDialog<void>(
+      await NavGuard.showDialog<void>(
         context: context,
         barrierDismissible: false,
         barrierColor: Colors.black,
@@ -11063,7 +11064,7 @@ class _RoomScreenState extends State<RoomScreen>
           ? senderName!.trim()
           : widget.state.displayName;
 
-      await showDialog<void>(
+      await NavGuard.showDialog<void>(
         context: context,
         barrierDismissible: false,
         barrierColor: Colors.transparent,
@@ -11696,7 +11697,7 @@ class _RoomScreenState extends State<RoomScreen>
       '🎖️', '🏅', '🥇', '🥈', '🥉', '🎯', '💯', '🚀',
       '👑', '🌠', '🎆', '🎇', '💪', '🦁', '🐉', '👑',
     ];
-    final result = await showModalBottomSheet<String>(
+    final result = await NavGuard.showSheet<String>(
       context: context,
       backgroundColor: Colors.transparent,
       showDragHandle: true,
@@ -11874,7 +11875,7 @@ class _RoomScreenState extends State<RoomScreen>
   Future<void> _openRoomInbox() async {
     await widget.state.refreshInbox();
     if (!mounted) return;
-    await Navigator.of(context).push<void>(
+    await NavGuard.push<void>(context, 
       MaterialPageRoute<void>(
         builder: (_) => MessagesScreen(
           state: widget.state,
@@ -14223,7 +14224,7 @@ class _RoomThemeStoreSheetState extends State<_RoomThemeStoreSheet> {
         theme.id == 'official' ||
         await _isThemeOwned(theme.id);
     if (!mounted) return;
-    final use = await showDialog<bool>(
+    final use = await NavGuard.showDialog<bool>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: .85),
       builder: (dialogContext) => Scaffold(
@@ -14317,7 +14318,7 @@ class _RoomThemeStoreSheetState extends State<_RoomThemeStoreSheet> {
 
   Future<void> _customizeBackground() async {
     var days = 1;
-    final buy = await showDialog<bool>(
+    final buy = await NavGuard.showDialog<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => AlertDialog(
@@ -14921,7 +14922,7 @@ class _RoomActivitiesSheetState extends State<_RoomActivitiesSheet> {
               const Spacer(),
               IconButton(
                 onPressed: () async {
-                  final confirm = await showDialog<bool>(
+                  final confirm = await NavGuard.showDialog<bool>(
                     context: context,
                     builder: (dialogContext) => AlertDialog(
                       title: const Text('Cancel event?'),
@@ -15454,7 +15455,7 @@ class _BgmLocalMusicPageState extends State<_BgmLocalMusicPage> {
   }
 
   Future<void> _autoScan() async {
-    final allow = await showDialog<bool>(
+    final allow = await NavGuard.showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text(
@@ -16035,7 +16036,7 @@ class _MembershipCenterSheetState extends State<_MembershipCenterSheet> {
       roomId: _room.widget.room.id,
     );
     if (!mounted) return;
-    final picked = await showModalBottomSheet<String>(
+    final picked = await NavGuard.showSheet<String>(
       context: context,
       backgroundColor: Colors.transparent,
       showDragHandle: true,
@@ -16520,7 +16521,7 @@ class _LuckyGamePanelState extends State<_LuckyGamePanel> {
     );
     if (occupant.isNotEmpty) return;
     if (_iJoined) return;
-    showDialog<void>(
+    NavGuard.showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Join Lucky Number?'),

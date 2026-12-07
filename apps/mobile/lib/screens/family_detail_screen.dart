@@ -22,6 +22,7 @@ import 'family_common.dart';
 import 'family_members_screen.dart';
 import 'family_monthly_ranking_screen.dart';
 import 'room_screen.dart';
+import '../utils/nav_guard.dart';
 
 class FamilyDetailScreen extends StatefulWidget {
   const FamilyDetailScreen({
@@ -299,7 +300,7 @@ class _FamilyDetailScreenState extends State<FamilyDetailScreen>
   }
 
   void _openMonthlyRanking() {
-    Navigator.push(
+    NavGuard.push(
       context,
       MaterialPageRoute(
         builder: (_) => FamilyMonthlyRankingScreen(
@@ -314,7 +315,7 @@ class _FamilyDetailScreenState extends State<FamilyDetailScreen>
   void _openRoom(Map<String, dynamic> room) {
     final roomId = room['id']?.toString() ?? '';
     if (roomId.isEmpty) return;
-    Navigator.push(
+    NavGuard.push(
       context,
       MaterialPageRoute(
         builder: (_) => RoomScreen(
@@ -341,7 +342,7 @@ class _FamilyDetailScreenState extends State<FamilyDetailScreen>
   // viewer's role and the pending requests from this detail snapshot.
   void _openMembers(List<Map<String, dynamic>> members) {
     final requests = _detail?['join_requests'];
-    Navigator.push(
+    NavGuard.push(
       context,
       MaterialPageRoute(
         builder: (_) => FamilyMembersScreen(

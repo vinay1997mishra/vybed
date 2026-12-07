@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../app/app_state.dart';
 import '../h5/h5_page.dart';
 import '../i18n/vybed_localization.dart';
+import '../utils/nav_guard.dart';
 import '../utils/public_user_id.dart';
 import '../ui/tinni_style.dart';
 import 'profile_screen.dart';
@@ -447,7 +448,7 @@ class _BlocklistScreenState extends State<BlocklistScreen> {
                           child: ListTile(
                             onTap: id.isEmpty
                                 ? null
-                                : () => Navigator.of(context).push(
+                                : () => NavGuard.push(context, 
                                       MaterialPageRoute<void>(
                                         builder: (_) => PublicProfileScreen(
                                           state: widget.state,
