@@ -1023,7 +1023,6 @@ class _DmGiftPickerState extends State<_DmGiftPicker> {
   static const _categories = <String>[
     'Normal',
     'Lucky',
-    'CP',
     'Country',
     'Luxury',
     'Backpack',
@@ -1044,8 +1043,6 @@ class _DmGiftPickerState extends State<_DmGiftPicker> {
       switch (_selectedCategory) {
         case 'Lucky':
           return category == 'lucky';
-        case 'CP':
-          return category == 'cp' || category.contains('couple');
         case 'Country':
           return category == 'country';
         case 'Luxury':
