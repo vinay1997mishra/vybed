@@ -5739,6 +5739,14 @@ class _RoomScreenState extends State<RoomScreen>
       mySeat = seat;
       muted = true;
     });
+    // Voice token must follow the seat (Agora audit 2026-11-22): the
+    // server mints join-only tokens for seatless members, so the token
+    // has to be re-minted with publish privileges the moment a seat is
+    // taken — otherwise the mic unmutes in the UI but no voice can
+    // publish. The member-refresh seat-change check cannot do it here:
+    // mySeat is already set locally above, so it sees no change and
+    // never refreshes the token.
+    unawaited(rtc?.refreshToken());
     unawaited(_loadRoomMembers());
     unawaited(_loadRoomControls());
     return true;
