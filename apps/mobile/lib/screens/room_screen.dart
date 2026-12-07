@@ -326,6 +326,10 @@ class _RoomScreenState extends State<RoomScreen>
   // must not start a second loop (it would send, and charge, the batch
   // twice).
   bool _giftComboSending = false;
+  // Fast + continuous combo (Mr. Wrong, 2026-12-07): taps that land
+  // while a send runs are queued, not dropped — the driver runs them
+  // back-to-back, so rapid taps each send a batch with no gap.
+  int _giftComboQueuedPresses = 0;
   final Map<String, String> activeSeatReactions = <String, String>{};
   final Map<String, String> activeSeatReactionMessageIds = <String, String>{};
   final Set<String> seenSeatReactionMessageIds = <String>{};
@@ -4604,38 +4608,115 @@ class _RoomScreenState extends State<RoomScreen>
       );
       return;
     }
-    var sentCopies = 0;
-    // Split send (Vinay, 2026-11-22): fly-effect gifts (no video, no
-    // GLB) do NOT play one effect per recipient here. The split effect
-    // for the whole batch plays once below: one gift in the centre that
-    // splits to every receiver's DP. Video/GLB gifts keep their
-    // per-recipient dialog (a full-screen dialog cannot split).
+    // Kitne bhi logo ko gift bheje, ek saath jana chahiye (Mr. Wrong,
+    // 2026-12-07): the first bulk send goes out in parallel too — all
+    // (gift x recipient) pairs in one Future.wait, chahe 4 log ho ya
+    // kitne bhi. Same silent/batchMode params as the combo press, so
+    // the first send is just as fast and has no per-recipient repeat.
     final flyGifts = <Map<String, dynamic>>[];
+    final mediaGifts = <Map<String, dynamic>>[];
     for (final gift in selectedGifts) {
       final isFlyGift =
           (gift['video_key']?.toString().trim() ?? '').isEmpty &&
               (gift['glb_key']?.toString().trim() ?? '').isEmpty;
-      for (final id in recipientIds) {
-        if (!mounted) return;
-        final sent = await _sendGiftByDefinition(
-          gift,
-          id,
-          count: comboCount,
-          playEffect: !isFlyGift,
-        );
-        if (!sent) return;
-        sentCopies += comboCount;
+      if (isFlyGift) {
+        flyGifts.add(gift);
+      } else {
+        mediaGifts.add(gift);
       }
-      if (isFlyGift) flyGifts.add(gift);
     }
-    if (mounted && flyGifts.isNotEmpty && sentCopies > 0) {
-      for (final gift in flyGifts) {
-        final displayGift = Map<String, dynamic>.from(gift);
-        if (comboCount > 1) {
-          displayGift['name'] =
-              '${gift['name'] ?? 'Gift'} x$comboCount';
-          displayGift['count'] = comboCount;
-        }
+    final batchTotals = <int>[];
+    final results = await Future.wait<bool>([
+      for (final gift in selectedGifts)
+        for (final id in recipientIds)
+          _sendGiftByDefinition(
+            gift,
+            id,
+            count: comboCount,
+            playEffect: false,
+            silent: true,
+            batchMode: true,
+            batchTotals: batchTotals,
+          ),
+    ]);
+    if (!mounted) return;
+    final sentCopies =
+        results.where((sent) => sent).length * comboCount;
+    if (sentCopies <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Gift was not sent. Check access and coin balance.'),
+        ),
+      );
+      return;
+    }
+    // One wallet + ranking + level refresh for the whole send
+    // (per-send balance updates would arrive out of order).
+    unawaited(widget.state.refreshWallet());
+    unawaited(_loadRoomGiftRanking());
+    unawaited(widget.state.refreshIdLevel(notify: false));
+    // One summary snackbar for the whole send (not one per recipient).
+    final chargedTotal = batchTotals.fold<int>(0, (sum, value) => sum + value);
+    final firstGift = selectedGifts.first;
+    final sendGiftName = comboCount > 1
+        ? '${firstGift['name'] ?? 'Gift'} x$comboCount'
+        : (firstGift['name'] ?? 'Gift').toString();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          (firstGift['emoji']?.toString() ?? '🎁') +
+              ' ' +
+              sendGiftName +
+              ' sent • ' +
+              chargedTotal.toString() +
+              ' coins',
+        ),
+      ),
+    );
+    // Effects, once for the whole send: fly-effect gifts play ONE
+    // split effect (one gift in the centre that splits to every
+    // receiver's DP); video/GLB gifts play ONE dialog per gift
+    // (not one per recipient any more).
+    for (final gift in flyGifts) {
+      final displayGift = Map<String, dynamic>.from(gift);
+      if (comboCount > 1) {
+        displayGift['name'] =
+            '${gift['name'] ?? 'Gift'} x$comboCount';
+        displayGift['count'] = comboCount;
+      }
+      _playGiftEffect(
+        displayGift,
+        receiverId: recipientIds.first,
+        receiverIds: recipientIds,
+        senderId: widget.state.userId,
+      );
+    }
+    for (final gift in mediaGifts) {
+      if (!mounted) return;
+      final displayGift = Map<String, dynamic>.from(gift);
+      if (comboCount > 1) {
+        displayGift['name'] =
+            '${gift['name'] ?? 'Gift'} x$comboCount';
+        displayGift['count'] = comboCount;
+      }
+      final videoKey =
+          (gift['video_key'] ?? gift['videoKey'] ?? '').toString().trim();
+      final glbKey =
+          (gift['glb_key'] ?? gift['glbKey'] ?? '').toString().trim();
+      final svgaKey =
+          (gift['svga_key'] ?? gift['svgaKey'] ?? '').toString().trim();
+      if (!blockGiftEffects &&
+          svgaKey.isNotEmpty &&
+          !_isDragonGift(displayGift)) {
+        await _playGiftSvga(displayGift,
+            receiverId: recipientIds.first, svgaKey: svgaKey);
+      } else if (!blockGiftEffects && videoKey.isNotEmpty) {
+        await _playGiftVideo(displayGift,
+            receiverId: recipientIds.first, videoKey: videoKey);
+      } else if (!blockGiftEffects && glbKey.isNotEmpty) {
+        await _playGiftGlb(displayGift,
+            receiverId: recipientIds.first, glbKey: glbKey);
+      } else {
         _playGiftEffect(
           displayGift,
           receiverId: recipientIds.first,
@@ -4643,6 +4724,8 @@ class _RoomScreenState extends State<RoomScreen>
           senderId: widget.state.userId,
         );
       }
+    }
+    if (mounted && sentCopies > 0) {
       final firstReceiver = membersBySeat.values.firstWhere(
         (member) => member['user_id']?.toString() == recipientIds.first,
         orElse: () => <String, dynamic>{},
@@ -4654,18 +4737,13 @@ class _RoomScreenState extends State<RoomScreen>
                   ? widget.state.displayName
                   : recipientIds.first))
           .toString();
-      final firstGift = flyGifts.first;
       _showGiftRibbon(
         event: <String, dynamic>{
-          'gift_name': comboCount > 1
-              ? '${firstGift['name'] ?? 'Gift'} x$comboCount'
-              : (firstGift['name'] ?? 'Gift').toString(),
+          'gift_name': sendGiftName,
         },
         senderName: widget.state.displayName,
         receiverName: firstReceiverName,
-        giftName: comboCount > 1
-            ? '${firstGift['name'] ?? 'Gift'} x$comboCount'
-            : (firstGift['name'] ?? 'Gift').toString(),
+        giftName: sendGiftName,
       );
     }
     // The whole bulk send landed: show the combo button so the same gift
@@ -11168,6 +11246,16 @@ class _RoomScreenState extends State<RoomScreen>
     // ONE split effect for the whole batch (one gift in the centre that
     // splits to every receiver) after the loop.
     bool playEffect = true,
+    // Fast combo (Mr. Wrong, 2026-12-07): a combo press sends to
+    // several recipients at once. Each call stays quiet (silent) and
+    // skips its own balance/effect/ranking work (batchMode) — the
+    // combo driver does those once for the whole press after all
+    // sends land, so parallel replies cannot overwrite each other.
+    bool silent = false,
+    bool batchMode = false,
+    // Batch totals (combo only): each landed send appends the actual
+    // charged total here, so the driver can show one true summary.
+    List<int>? batchTotals,
   }) async {
     final giftId = gift['id']?.toString() ?? '';
     final giftCost = int.tryParse(gift['coin_cost']?.toString() ?? '') ?? 0;
@@ -11185,7 +11273,7 @@ class _RoomScreenState extends State<RoomScreen>
     } catch (_) {
       // _json throws on a network drop; a failed send must show a
       // snackbar instead of crashing the gift flow.
-      if (mounted) {
+      if (mounted && !silent) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Gift could not be sent. Check your connection and try again.')),
         );
@@ -11210,6 +11298,7 @@ class _RoomScreenState extends State<RoomScreen>
       final sentTotal =
           int.tryParse(result?['gift_total_cost']?.toString() ?? '') ??
               (giftCost * sentCount);
+      batchTotals?.add(sentTotal);
       final displayGiftName = sentCount > 1
           ? '${gift['name'] ?? 'Gift'} x$sentCount'
           : (gift['name'] ?? 'Gift').toString();
@@ -11248,7 +11337,10 @@ class _RoomScreenState extends State<RoomScreen>
           }));
         }
       }
-      widget.state.setCoinBalance(remoteBalance);
+      // Batch mode: the combo driver refreshes the wallet once after
+      // all parallel sends land (per-send balances arrive out of
+      // order and would overwrite each other).
+      if (!batchMode) widget.state.setCoinBalance(remoteBalance);
       final videoKey = (gift['video_key'] ?? gift['videoKey'] ?? '')
           .toString()
           .trim();
@@ -11282,7 +11374,7 @@ class _RoomScreenState extends State<RoomScreen>
         userId: widget.state.userId,
         text: '🎁 ${widget.state.displayName} sent $giftName to $receiverName$winSuffix',
       ));
-      if (playEffect) {
+      if (playEffect && !batchMode) {
         // Dragon gifts skip the full-screen SVGA dialog (Vinay,
         // 2026-11-22): they fly in the screen centre, then to the DP.
         // Block gift effects ON: every gift shows SIMPLE, no full-screen.
@@ -11311,28 +11403,35 @@ class _RoomScreenState extends State<RoomScreen>
           giftName: giftName,
         );
       }
-      await widget.state.refreshIdLevel(notify: false);
-      if (!mounted) return false;
-      unawaited(_loadRoomGiftRanking());
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            // Lucky win (Vinay, 2026-11-22): the sender's win is the
-            // headline — it replaces the plain "sent" snackbar.
-            luckyWinCoins > 0
-                ? '🎉 Lucky win! You won $luckyWinCoins coins (${luckyMultiplier}×)!'
-                : (gift['emoji']?.toString() ?? '🎁') +
-                    ' ' +
-                    displayGiftName +
-                    ' sent • ' +
-                    sentTotal.toString() +
-                    ' coins',
+      // Batch mode: the combo driver refreshes level + ranking once
+      // for the whole press and shows one summary snackbar.
+      if (!batchMode) {
+        await widget.state.refreshIdLevel(notify: false);
+        if (!mounted) return false;
+        unawaited(_loadRoomGiftRanking());
+      }
+      if (!silent && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              // Lucky win (Vinay, 2026-11-22): the sender's win is the
+              // headline — it replaces the plain "sent" snackbar.
+              luckyWinCoins > 0
+                  ? '🎉 Lucky win! You won $luckyWinCoins coins (${luckyMultiplier}×)!'
+                  : (gift['emoji']?.toString() ?? '🎁') +
+                      ' ' +
+                      displayGiftName +
+                      ' sent • ' +
+                      sentTotal.toString() +
+                      ' coins',
+            ),
           ),
-        ),
-      );
+        );
+      }
       return true;
     }
     if (!mounted) return false;
+    if (silent) return false;
     final error = result?['error']?.toString() ?? '';
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -11374,6 +11473,13 @@ class _RoomScreenState extends State<RoomScreen>
   /// window. Each press sends the same batch again (users x combo
   /// count) and restarts the 5s timer. To change users, re-select from
   /// the gift box (a new gift-box send replaces this combo).
+  ///
+  /// Fast + continuous (Mr. Wrong, 2026-12-07): a press used to await
+  /// one network send per recipient in a row (4 users = 3-4s per press)
+  /// and a tap while a send ran was dropped, so rapid taps felt slow and
+  /// broken. Now all recipients of one press go out in parallel (one
+  /// round-trip), and taps that land mid-send are queued and run
+  /// back-to-back — no tap is ever dropped.
   Future<void> _sendGiftCombo() async {
     final gifts = _giftComboGifts;
     final recipientIds = _giftComboRecipientIds;
@@ -11383,21 +11489,56 @@ class _RoomScreenState extends State<RoomScreen>
         recipientIds.isEmpty) {
       return;
     }
+    // Touching the combo button restarts the 5s timer, whether or not
+    // this press can afford the send — and a tap is never dropped: while
+    // a send runs, presses queue up and run back-to-back after it.
+    _giftComboQueuedPresses++;
+    _startGiftComboTimer();
     // A second tap while a send is still running must not start a
     // second loop (it would send — and charge — the batch twice).
+    // Queued presses run in the same loop, one at a time.
     if (_giftComboSending) return;
     _giftComboSending = true;
-    var sentCopies = 0;
+    var lastSentCopies = -1;
     try {
-    // Touching the combo button restarts the 5s timer, whether or not
-    // this press can afford the send.
-    _startGiftComboTimer();
+      // Continue (Mr. Wrong, 2026-12-07): the driver keeps running
+      // while presses are queued — sending goes on continuously,
+      // lagatar, bina ruke, until the queue is empty.
+      while (_giftComboQueuedPresses > 0 && mounted) {
+        _giftComboQueuedPresses--;
+        lastSentCopies = await _runSingleComboPress(gifts, recipientIds);
+        if (lastSentCopies == 0) {
+          // Cannot send any more (no connection / not enough coins) —
+          // drop the rest of the queue instead of spamming errors.
+          _giftComboQueuedPresses = 0;
+          break;
+        }
+      }
+    } finally {
+      _giftComboSending = false;
+      // Nothing was sent and the ring already drained while the send
+      // was running (its hide was ignored — see _hideGiftCombo), so
+      // the button would otherwise sit there with a dead ring. A
+      // failed combo hides, as it did before.
+      if (mounted && lastSentCopies == 0) _hideGiftCombo();
+    }
+  }
+
+  /// One combo press: the same gift-box batch, sent to every recipient in
+  /// parallel (server-side the debit is one conditional D1 batch per send,
+  /// so concurrent sends cannot spend the same balance twice). Effects,
+  /// balance and ranking are done once for the whole press, not per send.
+  /// Returns how many copies were sent (0 = nothing sent).
+  Future<int> _runSingleComboPress(
+    List<Map<String, dynamic>> gifts,
+    List<String> recipientIds,
+  ) async {
+    if (!mounted) return 0;
     if (!widget.state.backendConnected) {
-      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Connect to the server to send a gift')),
       );
-      return;
+      return 0;
     }
     final totalCost = gifts.fold<int>(
           0,
@@ -11407,7 +11548,7 @@ class _RoomScreenState extends State<RoomScreen>
         recipientIds.length *
         _giftComboCount;
     if (widget.state.coins < totalCost) {
-      if (!mounted) return;
+      if (!mounted) return 0;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -11415,38 +11556,123 @@ class _RoomScreenState extends State<RoomScreen>
           ),
         ),
       );
-      return;
+      return 0;
     }
-    // Split send (Vinay, 2026-11-22): same as the gift-box bulk send —
-    // fly-effect gifts play ONE split effect for the whole batch below
-    // (one gift in the centre that splits to every receiver's DP);
-    // video/GLB gifts keep their per-recipient dialog.
+    // Split send (Vinay, 2026-11-22): fly-effect gifts (no video, no
+    // GLB) play ONE split effect for the whole batch below (one gift in
+    // the centre that splits to every receiver's DP); video/GLB gifts
+    // play ONE dialog per gift below (not one per recipient any more —
+    // the per-recipient dialogs were the "bohot show" repeat).
     final flyGifts = <Map<String, dynamic>>[];
+    final mediaGifts = <Map<String, dynamic>>[];
     for (final gift in gifts) {
       final isFlyGift =
           (gift['video_key']?.toString().trim() ?? '').isEmpty &&
               (gift['glb_key']?.toString().trim() ?? '').isEmpty;
-      for (final id in recipientIds) {
-        if (!mounted) return;
-        final sent = await _sendGiftByDefinition(
-          gift,
-          id,
-          count: _giftComboCount,
-          playEffect: !isFlyGift,
-        );
-        if (!sent) return;
-        sentCopies += _giftComboCount;
+      if (isFlyGift) {
+        flyGifts.add(gift);
+      } else {
+        mediaGifts.add(gift);
       }
-      if (isFlyGift) flyGifts.add(gift);
     }
-    if (mounted && flyGifts.isNotEmpty && sentCopies > 0) {
-      for (final gift in flyGifts) {
-        final displayGift = Map<String, dynamic>.from(gift);
-        if (_giftComboCount > 1) {
-          displayGift['name'] =
-              '${gift['name'] ?? 'Gift'} x$_giftComboCount';
-          displayGift['count'] = _giftComboCount;
-        }
+    // All recipients of this press go out together — one round-trip
+    // instead of one per recipient (4 users = 3-4s before).
+    // Kitne bhi logo ko gift bheje, ek saath jana chahiye (Mr. Wrong,
+    // 2026-12-07): no cap on recipients — every (gift x recipient)
+    // pair goes out in the same Future.wait, chahe 4 log ho ya 10 ya
+    // kitne bhi.
+    final batchTotals = <int>[];
+    final results = await Future.wait<bool>([
+      for (final gift in gifts)
+        for (final id in recipientIds)
+          _sendGiftByDefinition(
+            gift,
+            id,
+            count: _giftComboCount,
+            playEffect: false,
+            silent: true,
+            batchMode: true,
+            batchTotals: batchTotals,
+          ),
+    ]);
+    if (!mounted) return 0;
+    final sentCopies =
+        results.where((sent) => sent).length * _giftComboCount;
+    if (sentCopies <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Gift was not sent. Check access and coin balance.'),
+        ),
+      );
+      return 0;
+    }
+    // One wallet + ranking + level refresh for the whole press
+    // (per-send balance updates would arrive out of order).
+    unawaited(widget.state.refreshWallet());
+    unawaited(_loadRoomGiftRanking());
+    unawaited(widget.state.refreshIdLevel(notify: false));
+    // Count climbs live the moment the press lands.
+    setState(() => _giftComboTotal += sentCopies);
+    _startGiftComboTimer();
+    // One summary snackbar for the whole press (not one per send).
+    final chargedTotal = batchTotals.fold<int>(0, (sum, value) => sum + value);
+    final firstGift = gifts.first;
+    final pressGiftName = _giftComboCount > 1
+        ? '${firstGift['name'] ?? 'Gift'} x$_giftComboCount'
+        : (firstGift['name'] ?? 'Gift').toString();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          (firstGift['emoji']?.toString() ?? '🎁') +
+              ' ' +
+              pressGiftName +
+              ' sent • ' +
+              chargedTotal.toString() +
+              ' coins',
+        ),
+      ),
+    );
+    // Effects, once for the whole press.
+    for (final gift in flyGifts) {
+      final displayGift = Map<String, dynamic>.from(gift);
+      if (_giftComboCount > 1) {
+        displayGift['name'] =
+            '${gift['name'] ?? 'Gift'} x$_giftComboCount';
+        displayGift['count'] = _giftComboCount;
+      }
+      _playGiftEffect(
+        displayGift,
+        receiverId: recipientIds.first,
+        receiverIds: recipientIds,
+        senderId: widget.state.userId,
+      );
+    }
+    for (final gift in mediaGifts) {
+      if (!mounted) return sentCopies;
+      final displayGift = Map<String, dynamic>.from(gift);
+      if (_giftComboCount > 1) {
+        displayGift['name'] =
+            '${gift['name'] ?? 'Gift'} x$_giftComboCount';
+        displayGift['count'] = _giftComboCount;
+      }
+      final videoKey =
+          (gift['video_key'] ?? gift['videoKey'] ?? '').toString().trim();
+      final glbKey =
+          (gift['glb_key'] ?? gift['glbKey'] ?? '').toString().trim();
+      final svgaKey =
+          (gift['svga_key'] ?? gift['svgaKey'] ?? '').toString().trim();
+      if (!blockGiftEffects &&
+          svgaKey.isNotEmpty &&
+          !_isDragonGift(displayGift)) {
+        await _playGiftSvga(displayGift,
+            receiverId: recipientIds.first, svgaKey: svgaKey);
+      } else if (!blockGiftEffects && videoKey.isNotEmpty) {
+        await _playGiftVideo(displayGift,
+            receiverId: recipientIds.first, videoKey: videoKey);
+      } else if (!blockGiftEffects && glbKey.isNotEmpty) {
+        await _playGiftGlb(displayGift,
+            receiverId: recipientIds.first, glbKey: glbKey);
+      } else {
         _playGiftEffect(
           displayGift,
           receiverId: recipientIds.first,
@@ -11454,6 +11680,8 @@ class _RoomScreenState extends State<RoomScreen>
           senderId: widget.state.userId,
         );
       }
+    }
+    if (mounted) {
       final firstReceiver = membersBySeat.values.firstWhere(
         (member) => member['user_id']?.toString() == recipientIds.first,
         orElse: () => <String, dynamic>{},
@@ -11465,32 +11693,16 @@ class _RoomScreenState extends State<RoomScreen>
                   ? widget.state.displayName
                   : recipientIds.first))
           .toString();
-      final firstGift = flyGifts.first;
       _showGiftRibbon(
         event: <String, dynamic>{
-          'gift_name': _giftComboCount > 1
-              ? '${firstGift['name'] ?? 'Gift'} x$_giftComboCount'
-              : (firstGift['name'] ?? 'Gift').toString(),
+          'gift_name': pressGiftName,
         },
         senderName: widget.state.displayName,
         receiverName: firstReceiverName,
-        giftName: _giftComboCount > 1
-            ? '${firstGift['name'] ?? 'Gift'} x$_giftComboCount'
-            : (firstGift['name'] ?? 'Gift').toString(),
+        giftName: pressGiftName,
       );
     }
-    if (mounted && sentCopies > 0) {
-      setState(() => _giftComboTotal += sentCopies);
-      _startGiftComboTimer();
-    }
-    } finally {
-      _giftComboSending = false;
-      // Nothing was sent and the ring already drained while the send
-      // was running (its hide was ignored — see _hideGiftCombo), so
-      // the button would otherwise sit there with a dead ring. A
-      // failed combo hides, as it did before.
-      if (mounted && sentCopies == 0) _hideGiftCombo();
-    }
+    return sentCopies;
   }
 
   Future<void> _sendGift() async {
