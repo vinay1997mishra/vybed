@@ -26,7 +26,6 @@ class _GiftsScreenState extends State<GiftsScreen> {
     'Normal',
     'Gift Box',
     'Lucky',
-    'CP',
     'Country',
     'Luxury',
     'Backpack',

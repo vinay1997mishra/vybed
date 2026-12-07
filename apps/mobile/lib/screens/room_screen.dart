@@ -3911,8 +3911,6 @@ class _RoomScreenState extends State<RoomScreen>
               switch (selectedGiftCategory) {
                 case 'Lucky':
                   return category == 'lucky';
-                case 'CP':
-                  return category == 'cp' || category.contains('couple');
                 case 'Country':
                   return category == 'country';
                 case 'Luxury':
@@ -4010,7 +4008,6 @@ class _RoomScreenState extends State<RoomScreen>
                           for (final category in const [
                             'Normal',
                             'Lucky',
-                            'CP',
                             'Country',
                             'Luxury',
                             'Backpack',

@@ -47,14 +47,13 @@ void main() {
     expect(conversation, contains('refreshWallet()'));
   });
 
-  test('DM gift picker has the same 6 categories as the room gift panel', () {
+  test('DM gift picker has the same 5 categories as the room gift panel', () {
     final conversation =
         File('lib/screens/conversation_screen.dart').readAsStringSync();
-    for (final category in ['Normal', 'Lucky', 'CP', 'Country', 'Luxury', 'Backpack']) {
+    for (final category in ['Normal', 'Lucky', 'Country', 'Luxury', 'Backpack']) {
       expect(conversation, contains("'$category'"));
     }
     expect(conversation, contains("category == 'lucky'"));
-    expect(conversation, contains("category == 'cp'"));
     expect(conversation, contains("category == 'country'"));
     expect(conversation, contains("category == 'luxury'"));
     expect(conversation, contains("category == 'backpack'"));
