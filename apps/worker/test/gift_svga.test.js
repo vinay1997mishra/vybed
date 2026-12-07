@@ -25,11 +25,12 @@ test("SVGA gift: room gift-event feed carries svga_key to every viewer", () => {
   assert.match(worker, /svga_key:String\(gift\.svga_key \?\? gift\.svgaKey \?\? ""\)/);
 });
 
-test("SVGA gift: app plays SVGA full-screen for BIG gifts only", () => {
-  // All three playback dispatch sites check svga_key first — but only
-  // for big gifts (1,000,000+ coins). Small gifts fall through to the
-  // centre-pause-fly effect instead.
-  const sites = roomScreen.match(/svgaKey\.isNotEmpty &&\s+_isBigGift\(/g) ?? [];
+test("SVGA gift: app plays SVGA full-screen for any gift with svga_key", () => {
+  // All three playback dispatch sites check svga_key first (and exclude
+  // dragons) — any gift with an svga_key plays the full-screen SVGA,
+  // not just big gifts. Small gifts no longer fall through to the
+  // centre-pause-fly effect when they have an svga_key.
+  const sites = roomScreen.match(/svgaKey\.isNotEmpty &&\s+!_isDragonGift\(/g) ?? [];
   assert.equal(sites.length, 3, `expected 3 SVGA dispatch sites, got ${sites.length}`);
   assert.match(roomScreen, /await _playGiftSvga\(/);
   assert.match(roomScreen, /Future<void> _playGiftSvga\(/);
@@ -60,7 +61,7 @@ test("Dragon gift: centre of the screen, wings flapping 2-3s, then to the DP", (
   assert.doesNotMatch(roomScreen, /'golden-dragon',/);
   // All 3 dispatch sites exclude dragons from the full-screen dialog.
   const dragonExclusions =
-    roomScreen.match(/_isBigGift\((gift|displayGift)\) &&\s+!_isDragonGift\(\1\)/g) ?? [];
+    roomScreen.match(/!_isDragonGift\((gift|displayGift)\)/g) ?? [];
   assert.equal(dragonExclusions.length, 3,
     `expected 3 dragon exclusions at the dispatch sites, got ${dragonExclusions.length}`);
   // Centre effect: dragon tween is 3s (2s hold + 1s flight) and the

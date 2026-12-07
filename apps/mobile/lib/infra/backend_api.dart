@@ -33,6 +33,11 @@ class BackendApi {
   static HttpClient? _sharedClient;
   static HttpClient get _client => _sharedClient ??= HttpClient();
 
+  /// Last-good server gift catalog (gift fix, 2026-12-07): when the
+  /// catalog fetch fails, return the last list the server gave us, so the
+  /// Gift Box never flips to the stale local list or goes empty.
+  static List<Map<String, dynamic>> _lastGoodCatalog = [];
+
   static const List<Map<String, Object>> _featuredRoomGifts =
       <Map<String, Object>>[
     <String, Object>{'id': 'marigold-garland', 'name': 'Marigold Garland', 'emoji': '🌼', 'coin_cost': 200000, 'vip_level': 0, 'category': 'normal'},
@@ -123,8 +128,14 @@ class BackendApi {
             ? <String, dynamic>{'ok': true}
             : null;
       }
-      final value = jsonDecode(text);
-      if (value is! Map<String, dynamic>) return null;
+      Map<String, dynamic>? value;
+      try {
+        final decoded = jsonDecode(text);
+        value = decoded is Map<String, dynamic> ? decoded : null;
+      } on FormatException {
+        return null;
+      }
+      if (value == null) return null;
       if (response.statusCode < 200 || response.statusCode >= 300) { return returnErrorBody ? value : null; }
       return value;
     } on SocketException {
@@ -1522,7 +1533,11 @@ class BackendApi {
     // The local featured list is only an offline fallback. When the Worker
     // returns a catalog (even an empty one), it is authoritative: this makes
     // Owner edits and deletes take effect rather than resurrecting local gifts.
-    if (rows is List) return serverGifts;
+    if (rows is List) {
+      _lastGoodCatalog = serverGifts;
+      return serverGifts;
+    }
+    if (_lastGoodCatalog.isNotEmpty) return _lastGoodCatalog;
     return featured;
   }
 

@@ -1352,7 +1352,6 @@ class _RoomScreenState extends State<RoomScreen>
         // gift shows SIMPLE (mid-screen -> receiver's seat -> banner).
         if (!blockGiftEffects &&
             svgaKey.isNotEmpty &&
-            _isBigGift(gift) &&
             !_isDragonGift(gift)) {
           await _playGiftSvga(
             gift,
@@ -3206,7 +3205,6 @@ class _RoomScreenState extends State<RoomScreen>
       // Block gift effects ON: every gift shows SIMPLE, no full-screen.
       if (!blockGiftEffects &&
           svgaKey.isNotEmpty &&
-          _isBigGift(gift) &&
           !_isDragonGift(gift)) {
         await _playGiftSvga(gift, receiverId: receiverId, svgaKey: svgaKey, senderName: senderName);
       } else if (!blockGiftEffects && videoKey.isNotEmpty) {
@@ -11284,7 +11282,6 @@ class _RoomScreenState extends State<RoomScreen>
         // Block gift effects ON: every gift shows SIMPLE, no full-screen.
         if (!blockGiftEffects &&
             svgaKey.isNotEmpty &&
-            _isBigGift(displayGift) &&
             !_isDragonGift(displayGift)) {
           await _playGiftSvga(displayGift, receiverId: receiverId, svgaKey: svgaKey);
         } else if (!blockGiftEffects && videoKey.isNotEmpty) {
