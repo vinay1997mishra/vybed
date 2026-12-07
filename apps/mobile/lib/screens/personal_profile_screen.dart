@@ -1,6 +1,5 @@
 import 'dart:typed_data';
 
-import 'package:country_picker/country_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -8,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import '../app/app_state.dart';
 import '../ui/tinni_style.dart';
 import '../utils/public_user_id.dart';
+import '../widgets/country_picker_sheet.dart';
 
 class PersonalProfileScreen extends StatefulWidget {
   const PersonalProfileScreen({super.key, required this.state});
@@ -91,18 +91,30 @@ class _PersonalProfileScreenState extends State<PersonalProfileScreen> {
 
   void pickCountry() {
     if (widget.state.countryChangesRemaining <= 0) return;
-    showCountryPicker(
+    // Country picker fix (2026-12-07): the `country_picker` package opens
+    // its sheet with real flutter/material widgets, but this app runs on
+    // the `material_ui` fork — the package sheet never opens on tap.
+    // Build the sheet with the app's own widgets and the package's
+    // country data instead (same as login).
+    showModalBottomSheet<void>(
       context: context,
-      showPhoneCode: true,
+      isScrollControlled: true,
       useSafeArea: true,
-      onSelect: (country) {
-        if (!mounted) return;
-        setState(() {
-          countryCode = country.countryCode;
-          countryName = country.name;
-          flagEmoji = country.flagEmoji;
-        });
-      },
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) => CountryPickerSheet(
+        onSelect: (country) {
+          Navigator.of(sheetContext).pop();
+          if (!mounted) return;
+          setState(() {
+            countryCode = country.countryCode;
+            countryName = country.name;
+            flagEmoji = country.flagEmoji;
+          });
+        },
+      ),
     );
   }
 
