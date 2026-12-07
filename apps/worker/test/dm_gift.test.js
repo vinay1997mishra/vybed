@@ -44,10 +44,19 @@ async function sessionToken(userId, secret) {
   return `${input}.${base64url(signature)}`;
 }
 
+// H5-only catalog (2026-12-07): gifts live in D1 owner_catalog now — seed
+// the gifts this file sends, with the same values the old hardcoded list had.
+function seedGift(sqlite, { id, name, coin_cost, category, emoji, asset_key = "", svga_key = "", video_key = "", glb_key = "", vip_level = 0 }) {
+  sqlite.prepare(
+    "INSERT OR IGNORE INTO owner_catalog(kind,id,name,enabled,sort_order,price_coins,country,json_data,updated_at) VALUES('gift',?,?,1,0,?,'',?,?)"
+  ).run(id, name, coin_cost, JSON.stringify({ emoji, category, vip_level, asset_key, video_key, svga_key, glb_key }), Date.now());
+}
+
 async function fixture() {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(readFileSync(new URL("../schema.sql", import.meta.url), "utf8"));
   const DB = new D1Mock(sqlite);
+  seedGift(sqlite, { id: "basic-star", name: "Star", coin_cost: 5000, category: "normal", emoji: "⭐" });
   const secret = "dm-gift-test-secret";
   const files = {
     deleted: [],
