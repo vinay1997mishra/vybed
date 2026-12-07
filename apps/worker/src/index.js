@@ -1393,25 +1393,28 @@ async function cpStateWithRing(db, userId) {
 
 // H5-only gift catalog seed (2026-12-07): one-time lazy migration of the
 // hardcoded gift list into owner_catalog (kind='gift'), so the catalog can
-// come from H5/D1 only. Runs at the start of effectiveGiftCatalog; skips
-// when any gift override already exists, and INSERT OR IGNORE never
-// overwrites an owner edit. Only gifts WITH a real asset are seeded —
-// emoji-only gifts (basic-star, vip-rose, vip-crown, vip-phoenix) are
+// come from H5/D1 only. Runs at the start of effectiveGiftCatalog.
+// Gap-filling: INSERT OR IGNORE each hardcoded gift that has a real asset,
+// so the 98 are guaranteed present even when other gift rows already exist
+// (live /health showed gift_overrides: 121 — a plain COUNT>0 guard would
+// have skipped the seed and left gaps). Never overwrites an owner edit.
+// Emoji-only gifts (basic-star, vip-rose, vip-crown, vip-phoenix) are
 // intentionally left out per "emoji wale saare permanent hta de".
 async function ensureGiftSeed(db) {
   try {
-    const existing = await db.prepare(
-      "SELECT COUNT(*) AS c FROM owner_catalog WHERE kind='gift'"
-    ).first();
-    if (Number(existing?.c ?? 0) > 0) return;
+    const seedable = [...BASE_GIFT_CATALOG, ...DARKVIBE_EXTRA_GIFTS].filter((gift) =>
+      String(gift.asset_key ?? gift.asset ?? "") ||
+      String(gift.svga_key ?? "") ||
+      String(gift.video_key ?? "") ||
+      String(gift.glb_key ?? "")
+    );
+    const ids = seedable.map((gift) => String(gift.id));
+    const present = await db.prepare(
+      `SELECT COUNT(*) AS c FROM owner_catalog WHERE kind='gift' AND id IN (${ids.map(() => "?").join(",")})`
+    ).bind(...ids).first();
+    if (Number(present?.c ?? 0) >= ids.length) return;
     const ts = now();
-    for (const gift of [...BASE_GIFT_CATALOG, ...DARKVIBE_EXTRA_GIFTS]) {
-      const hasAsset =
-        String(gift.asset_key ?? gift.asset ?? "") ||
-        String(gift.svga_key ?? "") ||
-        String(gift.video_key ?? "") ||
-        String(gift.glb_key ?? "");
-      if (!hasAsset) continue;
+    for (const gift of seedable) {
       await db.prepare(
         `INSERT OR IGNORE INTO owner_catalog(kind,id,name,enabled,sort_order,price_coins,country,json_data,updated_at)
          VALUES('gift',?,?,1,0,?,'',?,?)`
@@ -1433,7 +1436,7 @@ async function ensureGiftSeed(db) {
     }
   } catch (_) {
     // Seeding must never break the catalog (e.g. owner_catalog missing);
-    // /health gift_overrides stays 0 so a failed seed is visible.
+    // /health gift_overrides stays low so a failed seed is visible.
   }
 }
 
