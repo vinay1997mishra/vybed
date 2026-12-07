@@ -970,7 +970,7 @@ const H5_SIGN_TTL_SECONDS = 120;
 const h5LinkCache = new Map(); // id -> { r2Key, userId, exp }
 // Pages the app loads (H5WebView + lamp). Any other .html key is not
 // signable, so it can never be served to a browser.
-const H5_PAGE_KEY_PATTERN = /^(?:vip\/vip|store\/store|ludo|girls-party|greedy-girl|wishing-well|ranking|room-gift-ranking|cp|family-detail|top-families|family-monthly-ranking|family-members|family-rooms|engine\/room)\.html$/;
+const H5_PAGE_KEY_PATTERN = /^(?:vip\/vip|store\/store|ludo|girls-party|greedy-girl|wishing-well|ranking|room-gift-ranking|cp|family-detail|top-families|family-monthly-ranking|family-members|family-rooms|gift-upload|engine\/room)\.html$/;
 
 async function ensureH5SignedLinksTable(db) {
   await db.prepare(
@@ -1425,6 +1425,7 @@ async function effectiveGiftCatalog(db) {
         previous.asset ?? previous.poster_key ?? previous.image_key ?? previous.dp_key ?? ""
       ),
       video_key: String(row.data?.video_key ?? row.data?.animation_key ?? previous.video_key ?? ""),
+      svga_key: String(row.data?.svga_key ?? previous.svga_key ?? ""),
       glb_key: String(row.data?.glb_key ?? previous.glb_key ?? ""),
       media_type: String(row.data?.media_type ?? previous.media_type ?? ""),
       animation_ms: Number(row.data?.animation_ms ?? previous.animation_ms ?? 0),
@@ -1437,6 +1438,33 @@ async function effectiveGiftCatalog(db) {
     Number(a.sort_order ?? 0)-Number(b.sort_order ?? 0) ||
     Number(a.coin_cost ?? 0)-Number(b.coin_cost ?? 0)
   );
+}
+
+// Catalog version for the app disk cache (H5 gift upload contract):
+// SHA-256 over the effective gift set; changes when any gift is added,
+// edited, removed or disabled (via H5 or owner panel) or a hardcoded
+// gift's id/price/svga/asset changes. Same catalog -> same version.
+async function giftCatalogVersion(db) {
+  const effective = await effectiveGiftCatalog(db);
+  const overrideUpdated = new Map();
+  for (const row of await ownerStoreOverrides(db)) {
+    if (String(row.kind) === "gift") overrideUpdated.set(String(row.id), Number(row.updated_at ?? 0));
+  }
+  await ensureCustomGiftSchema(db);
+  const custom = await db.prepare(
+    "SELECT id,coin_cost,asset_key,updated_at FROM custom_gifts WHERE status='approved' ORDER BY updated_at DESC LIMIT 100"
+  ).all();
+  const lines = [];
+  for (const gift of effective) {
+    const id = String(gift.id ?? "");
+    lines.push(id + "|" + Number(gift.coin_cost ?? 0) + "|1|" + (overrideUpdated.get(id) ?? "hardcoded") + "|" + String(gift.svga_key ?? "") + "|" + String(gift.asset_key ?? ""));
+  }
+  for (const row of (custom.results ?? [])) {
+    const id = String(row.id ?? "");
+    lines.push(id + "|" + Number(row.coin_cost ?? 0) + "|1|" + Number(row.updated_at ?? 0) + "||" + String(row.asset_key ?? ""));
+  }
+  lines.sort();
+  return await sha256Hex(lines.join("\n"));
 }
 
 // Priced gift catalog for one user (Vinay, 2026-11-21):
@@ -12008,7 +12036,8 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
     const userId = String(url.searchParams.get("user_id") ?? "").trim();
     const authError = await requireSession(request, env, userId);
     if (authError) return authError;
-    return json({ ok: true, gifts: await loadPricedGiftCatalog(db, userId) });
+    const priced = await loadPricedGiftCatalog(db, userId);
+    return json({ ok: true, gifts: priced, catalog_version: await giftCatalogVersion(db) });
   }
 
   // Combined gifts + diamonds + coins (Vinay, 2026-11-21 — "Har user ka
