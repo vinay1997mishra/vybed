@@ -784,8 +784,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                       const SizedBox(width: 8),
                                       Flexible(
                                         child: Text(
-                                          item['text']?.toString() ??
-                                              '🎁 Gift',
+                                          item['text']?.toString() ?? 'Gift',
                                           style: const TextStyle(
                                             color: Colors.white,
                                             fontWeight: FontWeight.w700,
