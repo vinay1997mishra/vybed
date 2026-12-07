@@ -12,20 +12,24 @@ test("gift seed: ensureGiftSeed exists and runs at the start of effectiveGiftCat
   assert.match(worker, /async function effectiveGiftCatalog\(db\) \{\n  await ensureGiftSeed\(db\);/);
 });
 
-test("gift seed: skips when gift overrides already exist (idempotent)", () => {
-  assert.match(worker, /SELECT COUNT\(\*\) AS c FROM owner_catalog WHERE kind='gift'/);
-  assert.match(worker, /if \(Number\(existing\?\.c \?\? 0\) > 0\) return;/);
+test("gift seed: fills gaps even when other gift rows already exist", () => {
+  // Live /health showed gift_overrides: 121 — a plain COUNT>0 guard would
+  // have skipped the seed and left gaps. The seed must check coverage of
+  // its own 98 ids (IN query) and INSERT OR IGNORE only the missing ones.
+  assert.match(worker, /SELECT COUNT\(\*\) AS c FROM owner_catalog WHERE kind='gift' AND id IN \(/);
+  assert.match(worker, /if \(Number\(present\?\.c \?\? 0\) >= ids\.length\) return;/);
+  assert.doesNotMatch(worker, /if \(Number\(existing\?\.c \?\? 0\) > 0\) return;/);
 });
 
 test("gift seed: inserts only gifts with a real asset (emoji-only gifts skipped)", () => {
   // The 4 EXTRA emoji-only gifts (basic-star, vip-rose, vip-crown,
   // vip-phoenix) must NOT be seeded — "emoji wale saare permanent hta de".
+  assert.match(worker, /const seedable = \[\.\.\.BASE_GIFT_CATALOG, \.\.\.DARKVIBE_EXTRA_GIFTS\]\.filter\(\(gift\) =>/);
   assert.match(worker, /INSERT OR IGNORE INTO owner_catalog\(kind,id,name,enabled,sort_order,price_coins,country,json_data,updated_at\)/);
   assert.match(worker, /String\(gift\.asset_key \?\? gift\.asset \?\? ""\)/);
   assert.match(worker, /String\(gift\.svga_key \?\? ""\)/);
   assert.match(worker, /String\(gift\.video_key \?\? ""\)/);
   assert.match(worker, /String\(gift\.glb_key \?\? ""\)/);
-  assert.match(worker, /if \(!hasAsset\) continue;/);
   // And the catalog really does contain those 4 emoji-only gifts, so the
   // filter matters: they have no asset_key/svga_key/video_key/glb_key.
   for (const id of ["basic-star", "vip-rose", "vip-crown", "vip-phoenix"]) {
