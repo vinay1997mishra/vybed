@@ -11010,6 +11010,9 @@ class _RoomScreenState extends State<RoomScreen>
   /// gifts under 5 lakh are small, 5 lakh and above are big.
   static const int _bigGiftCoinThreshold = 500000;
 
+  // Kept intentionally (gift fix, 2026-12-07): the SVGA gate was removed
+  // so any gift with an svga_key plays; the helper stays for the tests.
+  // ignore: unused_element
   bool _isBigGift(Map<String, dynamic> gift) {
     final cost = int.tryParse(gift['coin_cost']?.toString() ?? '') ?? 0;
     return cost >= _bigGiftCoinThreshold;
