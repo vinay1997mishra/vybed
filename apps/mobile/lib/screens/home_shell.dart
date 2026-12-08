@@ -218,7 +218,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       final String t = DateTime.now().millisecondsSinceEpoch.toString();
       final String url =
           '$signed?userId=${Uri.encodeComponent(widget.state.userId)}'
-          '&token=<redacted>&t=$t';
+          '&token=${Uri.encodeComponent(token!)}&t=$t';
       await NavGuard.push<void>(context, 
         MaterialPageRoute<void>(
           builder: (_) => Scaffold(
