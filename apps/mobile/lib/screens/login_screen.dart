@@ -8,7 +8,6 @@ import '../app/app_state.dart';
 import '../i18n/vybed_localization.dart';
 import '../ui/tinni_style.dart';
 import 'legal_policy_screen.dart';
-import 'reset_password_screen.dart';
 import '../utils/nav_guard.dart';
 import '../widgets/country_picker_sheet.dart';
 
@@ -33,12 +32,12 @@ class _LoginScreenState extends State<LoginScreen> {
   String _avatarExtension = 'jpg';
   String _avatarContentType = 'image/jpeg';
   bool _savingProfile = false;
-  bool _emailSignupDraft = false;
   bool _agreedToTerms = false;
-  String _pendingSignupEmail = '';
 
   AppState get state => widget.state;
-  bool get _showProfileForm => state.needsProfileSetup || _emailSignupDraft;
+
+  String _t(String key) => darkVibeXText(_selectedLanguage, key);
+  bool get _showProfileForm => state.needsProfileSetup;
 
   @override
   void initState() {
@@ -85,7 +84,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   String get _dobLabel {
     final value = _dateOfBirth;
-    if (value == null) return 'Date of birth';
+    if (value == null) return _t('dob');
     final day = value.day.toString().padLeft(2, '0');
     final month = value.month.toString().padLeft(2, '0');
     return '$day/$month/${value.year}';
@@ -111,12 +110,12 @@ class _LoginScreenState extends State<LoginScreen> {
           children: [
             ListTile(
               leading: const TinniGlowIcon(icon: Icons.photo_library_rounded),
-              title: const Text('Gallery'),
+              title: Text(_t('gallery')),
               onTap: () => Navigator.pop(context, ImageSource.gallery),
             ),
             ListTile(
               leading: const TinniGlowIcon(icon: Icons.photo_camera_rounded),
-              title: const Text('Camera'),
+              title: Text(_t('camera')),
               onTap: () => Navigator.pop(context, ImageSource.camera),
             ),
           ],
@@ -144,7 +143,7 @@ class _LoginScreenState extends State<LoginScreen> {
     if (contentType == null) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Choose a JPG, PNG or WebP photo')),
+          SnackBar(content: Text(_t('choose_photo'))),
         );
       }
       return;
@@ -166,7 +165,7 @@ class _LoginScreenState extends State<LoginScreen> {
       initialDate: _dateOfBirth ?? _defaultDateOfBirthFor21Plus(),
       firstDate: DateTime(1900),
       lastDate: DateTime(now.year, now.month, now.day),
-      helpText: 'Select date of birth',
+      helpText: _t('select_dob'),
     );
     if (selected != null && mounted) {
       setState(() => _dateOfBirth = selected);
@@ -200,31 +199,31 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _validateProfile() {
     if (_nameController.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter your name')),
+        SnackBar(content: Text(_t('enter_name'))),
       );
       return false;
     }
     if (_dateOfBirth == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Select your date of birth')),
+        SnackBar(content: Text(_t('select_dob_error'))),
       );
       return false;
     }
     if (_selectedCountry == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Select your country and flag')),
+        SnackBar(content: Text(_t('select_country'))),
       );
       return false;
     }
     if (_selectedGender == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Select male or female')),
+        SnackBar(content: Text(_t('select_gender'))),
       );
       return false;
     }
     if (!darkVibeXIsSupportedLanguage(_selectedLanguage)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Select a supported language')),
+        SnackBar(content: Text(_t('select_language'))),
       );
       return false;
     }
@@ -252,7 +251,7 @@ class _LoginScreenState extends State<LoginScreen> {
         _notice(state.authError!);
       }
     } catch (error) {
-      _notice('Profile could not be saved. Check your connection and try again.');
+      _notice(_t('profile_save_failed'));
     } finally {
       if (mounted) setState(() => _savingProfile = false);
     }
@@ -272,259 +271,6 @@ class _LoginScreenState extends State<LoginScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(text.replaceAll('_', ' '))),
     );
-  }
-
-  Future<void> _emailLogin() async {
-    if (state.signingIn || _savingProfile) return;
-    final emailController = TextEditingController();
-    final passwordController = TextEditingController();
-    final action = await NavGuard.showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Email / Gmail Login'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              key: const Key('email-login-address'),
-              controller: emailController,
-              keyboardType: TextInputType.emailAddress,
-              autofillHints: const [AutofillHints.email],
-              decoration: const InputDecoration(
-                labelText: 'Email / Gmail ID',
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              key: const Key('email-login-password'),
-              controller: passwordController,
-              obscureText: true,
-              autofillHints: const [AutofillHints.password],
-              decoration: const InputDecoration(
-                labelText: 'VybeD Password',
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            key: const Key('reset-password-link'),
-            onPressed: () => Navigator.pop(dialogContext, 'reset'),
-            child: const Text('Reset password'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, 'create'),
-            child: const Text('Create Email ID'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, 'login'),
-            child: const Text('Login'),
-          ),
-        ],
-      ),
-    );
-    final email = emailController.text.trim();
-    final password = passwordController.text;
-    emailController.dispose();
-    passwordController.dispose();
-    if (!mounted || action == null) return;
-
-    if (action == 'reset') {
-      final result = await NavGuard.push<String>(context, 
-        MaterialPageRoute<String>(
-          builder: (_) => ResetPasswordScreen(
-            state: state,
-            initialEmail: email,
-          ),
-        ),
-      );
-      if (result != null && mounted) {
-        _notice('Password reset successfully. Login with your new password.');
-      }
-      return;
-    }
-
-    if (action == 'create') {
-      await _createEmailAccount(initialEmail: email);
-      return;
-    }
-
-    if (!email.contains('@') || password.isEmpty) {
-      _notice('Enter your email and VybeD password.');
-      return;
-    }
-    final ok = await state.signInWithEmail(email: email, password: password);
-    if (ok && state.needsProfileSetup && mounted) {
-      _hydrateProfileFields();
-      setState(() {});
-    }
-  }
-
-  Future<void> _createEmailAccount({
-    String initialEmail = '',
-    bool profileAlreadyCollected = false,
-  }) async {
-    if (state.signingIn || _savingProfile) return;
-    if (!profileAlreadyCollected) {
-      _pendingSignupEmail = initialEmail;
-      _hydrateProfileFields();
-      if (mounted) setState(() => _emailSignupDraft = true);
-      return;
-    }
-    if (!_validateProfile()) return;
-    final emailController = TextEditingController(text: initialEmail);
-    final email = await NavGuard.showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Create Email ID'),
-        content: TextField(
-          controller: emailController,
-          keyboardType: TextInputType.emailAddress,
-          autofillHints: const [AutofillHints.email],
-          decoration: const InputDecoration(
-            labelText: 'Email / Gmail ID',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final value = emailController.text.trim();
-              if (value.contains('@')) Navigator.pop(dialogContext, value);
-            },
-            child: const Text('Send OTP'),
-          ),
-        ],
-      ),
-    );
-    emailController.dispose();
-    if (email == null || !mounted) return;
-
-    final started = await state.backend.startEmailOtp(
-      email: email,
-      purpose: 'signup',
-    );
-    if (!mounted) return;
-    if (started?['ok'] != true) {
-      _notice(started?['error']?.toString() ?? 'OTP could not be sent');
-      return;
-    }
-    final requestId = started?['request_id']?.toString() ?? '';
-    if (requestId.isEmpty) return;
-
-    final otpController = TextEditingController();
-    final otp = await NavGuard.showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Verify Email OTP'),
-        content: TextField(
-          key: const Key('email-otp-field'),
-          controller: otpController,
-          keyboardType: TextInputType.number,
-          maxLength: 6,
-          decoration: const InputDecoration(
-            labelText: '6-digit OTP',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final value = otpController.text.trim();
-              if (RegExp(r'^\d{6}$').hasMatch(value)) {
-                Navigator.pop(dialogContext, value);
-              }
-            },
-            child: const Text('Verify'),
-          ),
-        ],
-      ),
-    );
-    otpController.dispose();
-    if (otp == null || !mounted) return;
-
-    final verified = await state.backend.verifyEmailOtp(
-      requestId: requestId,
-      otp: otp,
-    );
-    if (!mounted) return;
-    if (verified?['ok'] != true) {
-      _notice(verified?['error']?.toString() ?? 'OTP verification failed');
-      return;
-    }
-    final setupToken = verified?['setup_token']?.toString() ?? '';
-    if (setupToken.isEmpty) return;
-
-    final passwordController = TextEditingController();
-    final confirmController = TextEditingController();
-    final password = await NavGuard.showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Create VybeD Password'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              key: const Key('email-new-password'),
-              controller: passwordController,
-              obscureText: true,
-              autofillHints: const [AutofillHints.newPassword],
-              decoration: const InputDecoration(
-                labelText: 'New Password',
-                helperText: 'Minimum 8 characters',
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              key: const Key('email-confirm-password'),
-              controller: confirmController,
-              obscureText: true,
-              autofillHints: const [AutofillHints.newPassword],
-              decoration: const InputDecoration(
-                labelText: 'Confirm Password',
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final value = passwordController.text;
-              if (value.length >= 8 && value == confirmController.text) {
-                Navigator.pop(dialogContext, value);
-              }
-            },
-            child: const Text('Create'),
-          ),
-        ],
-      ),
-    );
-    passwordController.dispose();
-    confirmController.dispose();
-    if (password == null || !mounted) return;
-
-    final ok = await state.completeEmailSignup(
-      setupToken: setupToken,
-      password: password,
-      name: _nameController.text.trim(),
-      dateOfBirthValue: _dobApiValue,
-    );
-    if (ok && mounted) {
-      setState(() => _emailSignupDraft = false);
-      if (state.needsProfileSetup) await _finishProfile();
-    } else if (mounted && !state.isAuthenticated) {
-      setState(() => _emailSignupDraft = true);
-    }
   }
 
   @override
@@ -556,8 +302,8 @@ class _LoginScreenState extends State<LoginScreen> {
                       const SizedBox(height: 4),
                       Text(
                         _showProfileForm
-                            ? 'Complete your profile to continue'
-                            : 'Sign in or create your account',
+                            ? _t('complete_profile')
+                            : _t('login_subtitle'),
                         style: const TextStyle(
                           color: TinniPalette.muted,
                           fontSize: 12,
@@ -618,8 +364,8 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       ),
                       const SizedBox(height: 8),
-                      const Text(
-                        'Tap to add DP',
+                      Text(
+                        _t('tap_to_add_dp'),
                         style: TextStyle(
                           color: TinniPalette.muted,
                           fontSize: 11,
@@ -633,8 +379,8 @@ class _LoginScreenState extends State<LoginScreen> {
                               controller: _nameController,
                               textInputAction: TextInputAction.next,
                               maxLength: 60,
-                              decoration: const InputDecoration(
-                                labelText: 'Name',
+                              decoration: InputDecoration(
+                                labelText: _t('name'),
                                 prefixIcon: Icon(Icons.badge_rounded),
                                 counterText: '',
                               ),
@@ -645,8 +391,8 @@ class _LoginScreenState extends State<LoginScreen> {
                               onTap: busy ? null : _pickDateOfBirth,
                               borderRadius: BorderRadius.circular(12),
                               child: InputDecorator(
-                                decoration: const InputDecoration(
-                                  labelText: 'Date of birth',
+                                decoration: InputDecoration(
+                                  labelText: _t('dob'),
                                   prefixIcon: Icon(Icons.cake_rounded),
                                   suffixIcon: Icon(Icons.calendar_month_rounded),
                                 ),
@@ -666,14 +412,14 @@ class _LoginScreenState extends State<LoginScreen> {
                               onTap: busy ? null : _pickCountry,
                               borderRadius: BorderRadius.circular(12),
                               child: InputDecorator(
-                                decoration: const InputDecoration(
-                                  labelText: 'Country',
+                                decoration: InputDecoration(
+                                  labelText: _t('country'),
                                   prefixIcon: Icon(Icons.public_rounded),
                                   suffixIcon: Icon(Icons.arrow_drop_down_rounded),
                                 ),
                                 child: Text(
                                   _selectedCountry == null
-                                      ? 'Choose country'
+                                      ? _t('choose_country')
                                       : '${_selectedCountry!.flagEmoji} ${_selectedCountry!.name}',
                                   style: TextStyle(
                                     color: _selectedCountry == null
@@ -692,7 +438,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 Expanded(
                                   child: ChoiceChip(
                                     key: const Key('create-id-gender-male'),
-                                    label: const Text('Male'),
+                                    label: Text(_t('male')),
                                     selected: _selectedGender == 'male',
                                     onSelected: busy
                                         ? null
@@ -705,7 +451,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 Expanded(
                                   child: ChoiceChip(
                                     key: const Key('create-id-gender-female'),
-                                    label: const Text('Female'),
+                                    label: Text(_t('female')),
                                     selected: _selectedGender == 'female',
                                     onSelected: busy
                                         ? null
@@ -730,7 +476,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                       builder: (_) => const LegalPolicyScreen(),
                                     ),
                                   ),
-                          child: const Text('Read Terms & Privacy'),
+                          child: Text(_t('read_terms')),
                         ),
                       ),
                       CheckboxListTile(
@@ -742,8 +488,8 @@ class _LoginScreenState extends State<LoginScreen> {
                             : (value) => setState(
                                   () => _agreedToTerms = value ?? false,
                                 ),
-                        title: const Text(
-                          'I have read and agree to the Terms and Privacy notice, including the Refunds policy.',
+                        title: Text(
+                          _t('agree_terms'),
                         ),
                       ),
                       const SizedBox(height: 18),
@@ -752,14 +498,8 @@ class _LoginScreenState extends State<LoginScreen> {
                         height: 54,
                         child: FilledButton.icon(
                           key: const Key('complete-profile-button'),
-                          onPressed: busy || !_agreedToTerms
-                              ? null
-                              : _emailSignupDraft
-                                  ? () => _createEmailAccount(
-                                        initialEmail: _pendingSignupEmail,
-                                        profileAlreadyCollected: true,
-                                      )
-                                  : _finishProfile,
+                          onPressed:
+                              busy || !_agreedToTerms ? null : _finishProfile,
                           icon: _savingProfile
                               ? const SizedBox.square(
                                   dimension: 20,
@@ -769,23 +509,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                   ),
                                 )
                               : const Icon(Icons.check_circle_outline_rounded),
-                          label: Text(
-                            _emailSignupDraft
-                                ? 'Continue to Email Sign-up'
-                                : 'Save Profile & Enter VybeD',
-                          ),
+                          label: Text(_t('save_profile')),
                         ),
                       ),
-                      if (_emailSignupDraft)
-                        TextButton(
-                          onPressed: busy
-                              ? null
-                              : () => setState(() {
-                                    _emailSignupDraft = false;
-                                    _pendingSignupEmail = '';
-                                  }),
-                          child: const Text('Back to Login'),
-                        ),
                       ],
                       if (!_showProfileForm) ...[
                       const SizedBox(height: 18),
@@ -793,8 +519,8 @@ class _LoginScreenState extends State<LoginScreen> {
                         child: DropdownButtonFormField<String>(
                           key: const Key('login-language-selector'),
                           initialValue: _selectedLanguage,
-                          decoration: const InputDecoration(
-                            labelText: 'Language',
+                          decoration: InputDecoration(
+                            labelText: _t('language'),
                             prefixIcon: Icon(Icons.language_rounded),
                           ),
                           items: darkVibeXSupportedLanguages
@@ -829,21 +555,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                   ),
                                 )
                               : const Icon(Icons.login_rounded),
-                          label: const Text('Continue with Google'),
+                          label: Text(_t('continue_google')),
                         ),
                       ),
-                      const SizedBox(height: 11),
-                      SizedBox(
-                        width: double.infinity,
-                        height: 50,
-                        child: OutlinedButton.icon(
-                          key: const Key('email-login-button'),
-                          onPressed: busy ? null : _emailLogin,
-                          icon: const Icon(Icons.email_rounded),
-                          label: const Text('Email / Gmail Login'),
-                        ),
-                      ),
-                      const SizedBox(height: 11),
                       ],
                       if (state.authError != null) ...[
                         const SizedBox(height: 16),
@@ -869,8 +583,8 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       ],
                       const SizedBox(height: 18),
-                      const Text(
-                        'By continuing, you agree to use VybeD responsibly.',
+                      Text(
+                        _t('login_footer'),
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           color: TinniPalette.muted,

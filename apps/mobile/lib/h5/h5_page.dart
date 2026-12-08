@@ -1,4 +1,4 @@
-// H5 pages (VIP, Store, games, voice) load from the backend in a WebView,
+// H5 pages (VIP, Store, games) load from the backend in a WebView,
 // so the app stays small and content updates without a new APK.
 //
 // The content base is stored in fragments (see hidden_url.dart), hidden-
@@ -22,7 +22,6 @@ enum H5Page {
   ludo,
   girlsParty,
   greedyGirl,
-  voice,
   rocketFly,
 }
 
@@ -44,7 +43,6 @@ class H5Urls {
       H5Page.ludo => 'ludo.html',
       H5Page.girlsParty => 'girls-party.html',
       H5Page.greedyGirl => 'greedy-girl.html',
-      H5Page.voice => 'engine/room.html',
       H5Page.rocketFly => 'rocket-fly.html',
     };
   }
@@ -57,7 +55,6 @@ class H5Urls {
       H5Page.ludo => '/ludo.html',
       H5Page.girlsParty => '/girls-party.html',
       H5Page.greedyGirl => '/greedy-girl.html',
-      H5Page.voice => '/engine/room.html',
       H5Page.rocketFly => '/rocket-fly.html',
     };
     // Fresh load every time: H5 lives on the backend (R2) and must update
@@ -74,7 +71,6 @@ class H5Urls {
       H5Page.ludo => 'Ludo',
       H5Page.girlsParty => 'Girls Party',
       H5Page.greedyGirl => 'Greedy Girl',
-      H5Page.voice => 'Voice Room',
       H5Page.rocketFly => 'Rocket',
     };
   }
