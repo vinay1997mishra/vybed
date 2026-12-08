@@ -116,6 +116,14 @@ async function sendGift(fx, roomId, senderId, receiverId, giftId = "rose") {
   });
 }
 
+async function sendRoomMessage(fx, roomId, userId, text) {
+  return fx.request(`/api/rooms/${roomId}/messages`, {
+    method: "POST",
+    userId,
+    body: { user_id: userId, text },
+  });
+}
+
 // Bets run on a wall-clock round (30s bet window, 5s result phase), so a
 // first attempt can land in the locked phase — retry with fresh request
 // ids until the window opens.
@@ -484,4 +492,111 @@ test("a kick records a marker, re-join clears it, a quiet member stays and leave
   const pruneStatus = await fx.request(`/api/rooms/${roomId}/kick-status?user_id=prune-victim`, { userId: "prune-victim" });
   assert.equal(pruneStatus.status, 200, JSON.stringify(pruneStatus.body));
   assert.equal(pruneStatus.body.kicked, false);
+});
+
+// Profile 3-dot Block in rooms (Mr. Wrong, 2026-12-08): blocking
+// removes the user from the blocker's rooms at once and bars re-entry.
+test("blocking removes the user from the blocker's rooms and bars re-entry", async () => {
+  const fx = await fixture();
+  await makeUser(fx, "block-owner");
+  await makeUser(fx, "block-victim");
+  const roomId = await makeRoom(fx, "block-owner");
+  await joinRoom(fx, roomId, "block-owner");
+  await joinRoom(fx, roomId, "block-victim");
+  const blocked = await fx.request("/api/social/block", {
+    method: "POST", userId: "block-owner",
+    body: { user_id: "block-owner", target_user_id: "block-victim" },
+  });
+  assert.equal(blocked.status, 200, JSON.stringify(blocked.body));
+  assert.equal(fx.sqlite.prepare("SELECT COUNT(*) AS n FROM room_members WHERE room_id=? AND user_id=?").get(roomId, "block-victim").n, 0);
+  assert.equal(fx.sqlite.prepare("SELECT COUNT(*) AS n FROM room_members WHERE room_id=? AND user_id=?").get(roomId, "block-owner").n, 1);
+  const rejoin = await fx.request(`/api/rooms/${roomId}/join`, {
+    method: "POST", userId: "block-victim",
+    body: { user_id: "block-victim", display_name: "block-victim" },
+  });
+  assert.equal(rejoin.status, 403, JSON.stringify(rejoin.body));
+  assert.equal(rejoin.body.error, "blocked_user");
+});
+
+// The member stays in the room when THEY blocked the owner (only the
+// blocker's own rooms eject the blocked user), but they can no longer
+// speak in it — and cannot come back once they leave.
+test("a member who blocked the room owner cannot send room messages or re-join", async () => {
+  const fx = await fixture();
+  await makeUser(fx, "msg-owner");
+  await makeUser(fx, "msg-member");
+  const roomId = await makeRoom(fx, "msg-owner");
+  await joinRoom(fx, roomId, "msg-owner");
+  await joinRoom(fx, roomId, "msg-member");
+  const blocked = await fx.request("/api/social/block", {
+    method: "POST", userId: "msg-member",
+    body: { user_id: "msg-member", target_user_id: "msg-owner" },
+  });
+  assert.equal(blocked.status, 200, JSON.stringify(blocked.body));
+  assert.equal(fx.sqlite.prepare("SELECT COUNT(*) AS n FROM room_members WHERE room_id=? AND user_id=?").get(roomId, "msg-member").n, 1);
+  const sent = await sendRoomMessage(fx, roomId, "msg-member", "hello");
+  assert.equal(sent.status, 403, JSON.stringify(sent.body));
+  assert.equal(sent.body.error, "blocked_user");
+  assert.equal(fx.sqlite.prepare("SELECT COUNT(*) AS n FROM room_messages WHERE room_id=?").get(roomId).n, 0);
+  const left = await fx.request(`/api/rooms/${roomId}/leave`, {
+    method: "POST", userId: "msg-member", body: { user_id: "msg-member" },
+  });
+  assert.equal(left.status, 200, JSON.stringify(left.body));
+  const rejoin = await fx.request(`/api/rooms/${roomId}/join`, {
+    method: "POST", userId: "msg-member",
+    body: { user_id: "msg-member", display_name: "msg-member" },
+  });
+  assert.equal(rejoin.status, 403, JSON.stringify(rejoin.body));
+  assert.equal(rejoin.body.error, "blocked_user");
+});
+
+// Room lists hide blocked users EITHER WAY: B blocked A, so A must not
+// see B and B must not see A — while the uninvolved owner sees both.
+test("room messages, members and gift events hide users blocked either way", async () => {
+  const fx = await fixture();
+  await makeUser(fx, "hide-owner");
+  await makeUser(fx, "hide-a");
+  await makeUser(fx, "hide-b");
+  const roomId = await makeRoom(fx, "hide-owner");
+  await joinRoom(fx, roomId, "hide-owner");
+  await joinRoom(fx, roomId, "hide-a");
+  await joinRoom(fx, roomId, "hide-b");
+  const msgA = await sendRoomMessage(fx, roomId, "hide-a", "hello from A");
+  assert.equal(msgA.status, 201, JSON.stringify(msgA.body));
+  const msgB = await sendRoomMessage(fx, roomId, "hide-b", "hello from B");
+  assert.equal(msgB.status, 201, JSON.stringify(msgB.body));
+  const gifted = await sendGift(fx, roomId, "hide-b", "hide-owner");
+  assert.equal(gifted.status, 200, JSON.stringify(gifted.body));
+
+  const blocked = await fx.request("/api/social/block", {
+    method: "POST", userId: "hide-b",
+    body: { user_id: "hide-b", target_user_id: "hide-a" },
+  });
+  assert.equal(blocked.status, 200, JSON.stringify(blocked.body));
+
+  const messagesA = await fx.request(`/api/rooms/${roomId}/messages`, { userId: "hide-a" });
+  assert.equal(messagesA.status, 200, JSON.stringify(messagesA.body));
+  assert.deepEqual(messagesA.body.messages.map((m) => m.user_id), ["hide-a"]);
+  const messagesB = await fx.request(`/api/rooms/${roomId}/messages`, { userId: "hide-b" });
+  assert.equal(messagesB.status, 200, JSON.stringify(messagesB.body));
+  assert.deepEqual(messagesB.body.messages.map((m) => m.user_id), ["hide-b"]);
+  const messagesOwner = await fx.request(`/api/rooms/${roomId}/messages`, { userId: "hide-owner" });
+  assert.equal(messagesOwner.status, 200, JSON.stringify(messagesOwner.body));
+  assert.deepEqual(messagesOwner.body.messages.map((m) => m.user_id).sort(), ["hide-a", "hide-b"]);
+
+  const membersA = await fx.request(`/api/rooms/${roomId}/members?user_id=hide-a`, { userId: "hide-a" });
+  assert.equal(membersA.status, 200, JSON.stringify(membersA.body));
+  assert.equal(membersA.body.members.some((m) => m.user_id === "hide-b"), false);
+  assert.equal(membersA.body.members.some((m) => m.user_id === "hide-a"), true);
+  const membersB = await fx.request(`/api/rooms/${roomId}/members?user_id=hide-b`, { userId: "hide-b" });
+  assert.equal(membersB.status, 200, JSON.stringify(membersB.body));
+  assert.equal(membersB.body.members.some((m) => m.user_id === "hide-a"), false);
+  assert.equal(membersB.body.members.some((m) => m.user_id === "hide-b"), true);
+
+  const eventsA = await fx.request(`/api/rooms/${roomId}/gift-events`, { userId: "hide-a" });
+  assert.equal(eventsA.status, 200, JSON.stringify(eventsA.body));
+  assert.equal(eventsA.body.events.length, 0, "A must not see B's gift");
+  const eventsOwner = await fx.request(`/api/rooms/${roomId}/gift-events`, { userId: "hide-owner" });
+  assert.equal(eventsOwner.status, 200, JSON.stringify(eventsOwner.body));
+  assert.equal(eventsOwner.body.events.length, 1);
 });

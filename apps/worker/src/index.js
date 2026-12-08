@@ -2622,9 +2622,16 @@ async function loadRoomMessagesState(db, roomId, viewerId) {
       WHERE m.room_id = ? AND m.created_at > ?
       ORDER BY m.created_at DESC, m.id DESC LIMIT 100`
   ).bind(now(), now(), now(), now(), now(), roomId, cutoff).all();
+  // Profile 3-dot Block in rooms (Mr. Wrong, 2026-12-08): a viewer
+  // never sees messages from someone blocked either way — the block
+  // is mutual in the room even when only one side set it.
+  const blockedIds = await blockedUserIdsEitherWay(db, viewerId);
+  const visibleRows = (rows.results ?? []).filter(
+    (row) => !blockedIds.has(String(row.user_id ?? "")),
+  );
   const messagesWithProfiles = await decorateRoomChatProfileMetadata(
     db,
-    (rows.results ?? []).reverse(),
+    visibleRows.reverse(),
   );
   const messages = await decorateMessagesWithVipChatBox(db, messagesWithProfiles);
   // The clear timestamps let the app notice a fresh owner/admin clear
@@ -2797,6 +2804,20 @@ async function usersBlockedEitherWay(db, firstUserId, secondUserId) {
       LIMIT 1`
   ).bind(firstUserId, secondUserId, secondUserId, firstUserId).first();
   return Boolean(row);
+}
+
+// Profile 3-dot Block in rooms (Mr. Wrong, 2026-12-08): every user id
+// blocked either way with the viewer — the viewer blocked them, or they
+// blocked the viewer. Room lists filter on this set so a block is mutual
+// in the room even when only one side set it.
+async function blockedUserIdsEitherWay(db, userId) {
+  await ensureUserBlockTable(db);
+  const rows = await db.prepare(
+    `SELECT blocked_user_id AS id FROM user_blocks WHERE user_id=?
+     UNION
+     SELECT user_id AS id FROM user_blocks WHERE blocked_user_id=?`
+  ).bind(userId, userId).all();
+  return new Set((rows.results ?? []).map((row) => String(row.id ?? "")).filter(Boolean));
 }
 
 async function ensureDirectCallTable(db) {
@@ -5774,6 +5795,26 @@ async function handleApi(request, env, url) {
       db.prepare("DELETE FROM user_follows WHERE follower_id=? AND target_id=?")
         .bind(targetId,userId),
     ]);
+    // Profile 3-dot Block in rooms (Mr. Wrong, 2026-12-08): the
+    // blocked user is out of every room the blocker owns at once, and
+    // everyone in those rooms sees them leave live.
+    const ownedRooms = await db.prepare(
+      "SELECT id FROM rooms WHERE owner_user_id=?"
+    ).bind(userId).all();
+    for (const ownedRoom of ownedRooms.results ?? []) {
+      const ownedRoomId = String(ownedRoom.id ?? "").trim();
+      if (!ownedRoomId) continue;
+      const removed = await db.prepare(
+        "DELETE FROM room_members WHERE room_id=? AND user_id=?"
+      ).bind(ownedRoomId, targetId).run();
+      if (Number(removed.meta?.changes ?? 0) > 0) {
+        await broadcastLive(env, `room:${ownedRoomId}`, {
+          type: "member_left",
+          room_id: ownedRoomId,
+          user_id: targetId,
+        });
+      }
+    }
     return json({ ok:true, blocked:true });
   }
 
@@ -9018,6 +9059,14 @@ async function handleApi(request, env, url) {
     if (roomBan && roomAccess.owner_user_id !== userId) {
       return json({ ok: false, error: "room_blocked" }, { status: 403 });
     }
+    // Profile 3-dot Block in rooms (Mr. Wrong, 2026-12-08): blocked
+    // either way with the room owner means no entry — the owner never
+    // has to share a room with someone they blocked (or who blocked
+    // them). The owner themself is exempt, like every other join gate.
+    if (roomAccess.owner_user_id !== userId &&
+        await usersBlockedEitherWay(db, userId, roomAccess.owner_user_id)) {
+      return json({ ok: false, error: "blocked_user" }, { status: 403 });
+    }
     // VIP-only rooms (Vinay, 2026-11-20): only members at or above the
     // room's entry threshold can enter (1 = VIP1+, 5 = VIP5+); the owner
     // always can.
@@ -9282,6 +9331,9 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
   ).bind(roomId,eventId,eventId,eventId,after,after,afterId).all();
   const catalog = await effectiveGiftCatalog(db);
   const catalogById = new Map(catalog.map((gift) => [String(gift.id), gift]));
+  // Profile 3-dot Block in rooms (Mr. Wrong, 2026-12-08): gift events
+  // involving someone blocked either way never show to the viewer.
+  const blockedIds = await blockedUserIdsEitherWay(db, viewerId);
   const events = (rows.results ?? []).map((row) => {
     const gift = catalogById.get(String(row.gift_id)) ?? {};
     return {
@@ -9310,7 +9362,7 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
       asset_key:String(gift.asset_key ?? gift.asset ?? ""),
       created_at:Number(row.created_at ?? 0),
     };
-  });
+  }).filter((event) => !blockedIds.has(event.sender_user_id) && !blockedIds.has(event.receiver_user_id));
   return { ok: true, events };
 }
   if (parts[0] === "api" && parts[1] === "rooms" && parts.length === 4 && parts[3] === "messages") {
@@ -9340,6 +9392,15 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
         "SELECT 1 AS active FROM room_members WHERE room_id = ? AND user_id = ?"
       ).bind(roomId, userId).first();
       if (!membership) return json({ ok: false, error: "room_membership_required" }, { status: 403 });
+      // Profile 3-dot Block in rooms (Mr. Wrong, 2026-12-08): no
+      // messages in a room whose owner blocked you (or you blocked) —
+      // the block follows the member into the room, not just the door.
+      const roomOwner = await db.prepare(
+        "SELECT owner_user_id FROM rooms WHERE id=?"
+      ).bind(roomId).first();
+      if (roomOwner && await usersBlockedEitherWay(db, userId, String(roomOwner.owner_user_id ?? ""))) {
+        return json({ ok:false,error:"blocked_user" }, { status:403 });
+      }
       await ensureRoomControlTables(db, roomId);
       const chatBan = await db.prepare(
         "SELECT 1 AS banned FROM room_chat_bans WHERE room_id=? AND user_id=?"
@@ -9525,7 +9586,13 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
         await sampleWellProgress(db, roomId, now());
       }
       const loaded = await loadRoomMemberRows(db, roomId, presence.presenceCutoff);
-      return json({ ok: true, members: loaded.members });
+      // Profile 3-dot Block in rooms (Mr. Wrong, 2026-12-08): users
+      // blocked either way never appear in the member list.
+      const blockedIds = await blockedUserIdsEitherWay(db, actorId);
+      const members = loaded.members.filter(
+        (member) => !blockedIds.has(String(member.user_id ?? "")),
+      );
+      return json({ ok: true, members });
     }
     if (request.method === "POST") {
       const body = await bodyJson(request);
