@@ -53,17 +53,24 @@ void main() {
       expect(roomSource, contains('_topBannerQueue'));
       expect(roomSource, contains('_enqueueTopBanner'));
       expect(roomSource, contains('_showNextTopBanner'));
+      // 2s hold animation (Mr. Wrong, 2026-12-08 13:37 IST: "2sec rukegi
+      // 3 nhi") — the 2.7s slide tween + 3.2s fallback timer replace the
+      // old 4s timer.
       expect(
         roomSource,
-        contains('Timer(const Duration(seconds: 4)'),
+        contains('Timer(const Duration(milliseconds: 3200)'),
       );
       // The banner hides when the queue is empty.
       expect(roomSource, contains('_currentTopBanner = null'));
 
       // Slide animation (Oyaar video): the banner slides in from
-      // the right and out to the left.
-      expect(roomSource, contains('AnimatedSwitcher'));
-      expect(roomSource, contains('SlideTransition'));
+      // the right, holds 2s, and slides out to the left (Mr. Wrong,
+      // 2026-12-08 13:37 IST: "2sec rukegi 3 nhi") — a
+      // TweenAnimationBuilder<Offset> + FractionalTranslation driven
+      // by the shared slide tween, not AnimatedSwitcher/SlideTransition.
+      expect(roomSource, contains('TweenAnimationBuilder<Offset>'));
+      expect(roomSource, contains('FractionalTranslation'));
+      expect(roomSource, contains('_TopBannerSlideTween'));
 
       // The banner sits below the header row, gated by the Game
       // Banner toggle (top-of-room banner) and the master switch.
@@ -104,11 +111,18 @@ void main() {
 
       // Cross-room feed: the room polls /api/banners/global with
       // its 3s state poll and enqueues other rooms' items with their
-      // room id; its own room's items are skipped (they already
-      // arrive via the room's own event paths).
+      // room id; its own room's items are skipped for other kinds
+      // (they already arrive via the room's own event paths) — but
+      // Lucky items are NOT skipped (Mr. Wrong, 2026-12-08: the
+      // strip shows in ALL rooms, the win room AND every other room).
       expect(roomSource, contains('_applyGlobalBanners'));
       expect(roomSource, contains('globalBanners()'));
-      expect(roomSource, contains("if (roomId == widget.room.id) continue;"));
+      expect(
+        roomSource,
+        contains(
+          "if (roomId == widget.room.id && kind != 'lucky') continue;",
+        ),
+      );
 
       // Tap-to-enter (Oyaar video): tapping a cross-room banner
       // asks "Enter this room?" (Cancel / Confirm) and only Confirm

@@ -97,6 +97,20 @@ class TopRoomBanner extends StatelessWidget {
     };
   }
 
+  /// Lucky win banner gradient per multiplier (Mr. Wrong, 2026-12-08):
+  /// the banner colour changes with the multiplier — ×100-200 purple,
+  /// ×250-300 purple-gold, ×400-500 gold-orange, ×550-750 red-orange,
+  /// ×1000+ special red-gold.
+  static List<Color> luckyGradientForMultiplier(int multiplier) {
+    return switch (multiplier) {
+      <= 200 => [const Color(0xFF8E24AA), const Color(0xFF7B1FA2)],
+      <= 300 => [const Color(0xFF8E24AA), const Color(0xFFFFB300)],
+      <= 500 => [const Color(0xFFFFB300), const Color(0xFFFF6D00)],
+      <= 750 => [const Color(0xFFD32F2F), const Color(0xFFFF6D00)],
+      _ => [const Color(0xFFB71C1C), const Color(0xFFFFD700)],
+    };
+  }
+
   /// Top label per kind (shown above the text, like Oyaar's gold
   /// "WIN" on the Lucky banner and the crown on the game banner).
   static const Map<TopBannerKind, String> kindLabels = {
@@ -114,18 +128,20 @@ class TopRoomBanner extends StatelessWidget {
         ? rocketGradientForLevel(rocketLevel!)
         : kindGradients[kind] ?? kindGradients[TopBannerKind.event]!;
     final label = kindLabels[kind];
-    // Rich Lucky win layout (video-style, Vinay 2026-12-08): purple-gold
-    // banner with winner DP + name + level, "Win X by sending [gift]",
-    // and a big gold "×N Times" on the right. No "Pro" badge — VybeD has
-    // no Pro tier; the multiplier is the prominent number.
+    // Rich Lucky win layout (video-style, Vinay 2026-12-08): banner
+    // with winner DP + name + level, "Win X by sending [gift]", and a
+    // big gold "×N Times" on the right. The gradient follows the
+    // multiplier tier (Mr. Wrong, 2026-12-08: alag alag colour ki).
+    // No "Pro" badge — VybeD has no Pro tier; the multiplier is the
+    // prominent number.
     if (kind == TopBannerKind.lucky && winCoins != null) {
       final rich = Container(
         key: const Key('top-room-banner-lucky-rich'),
         width: double.infinity,
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [Color(0xFF8E24AA), Color(0xFFFFB300)],
+          gradient: LinearGradient(
+            colors: luckyGradientForMultiplier(multiplier ?? 0),
             begin: Alignment.centerLeft,
             end: Alignment.centerRight,
           ),
