@@ -82,6 +82,29 @@ class RoomScreen extends StatefulWidget {
   State<RoomScreen> createState() => _RoomScreenState();
 }
 
+/// Top banner slide tween (Mr. Wrong, 2026-12-08 13:35-13:37 IST): the
+/// banner slides in from the right, holds for 2s, then slides out to
+/// the left. Total 2.7s (0.35s in + 2.0s hold + 0.35s out) — the same
+/// timing as a TweenSequence of those three phases. A Tween subclass
+/// (not a TweenSequence) so it works with TweenAnimationBuilder, which
+/// takes a Tween<Offset>. Applies to every banner (Lucky, rocket,
+/// game) — they share one slot, one at a time, never stacked.
+class _TopBannerSlideTween extends Tween<Offset> {
+  _TopBannerSlideTween()
+      : super(begin: const Offset(1, 0), end: const Offset(-1, 0));
+
+  @override
+  Offset lerp(double t) {
+    if (t < 35 / 270) {
+      return Offset(1 - t / (35 / 270), 0);
+    }
+    if (t < 235 / 270) {
+      return Offset.zero;
+    }
+    return Offset(-(t - 235 / 270) / (35 / 270), 0);
+  }
+}
+
 class _RoomScreenState extends State<RoomScreen>
     with WidgetsBindingObserver {
   static final Set<String> _acceptedLegalInSession = <String>{};
@@ -310,6 +333,16 @@ class _RoomScreenState extends State<RoomScreen>
   // big ×N, red-gold "+coins" + receive (dismiss). Auto-hides after 5s.
   Map<String, dynamic>? _luckySendStrip;
   Timer? _luckySendStripTimer;
+  // Win orb / gold coin rain / large lucky packages banner (video-style,
+  // Mr. Wrong 2026-12-08): the win orb shows on EVERY Lucky win; the
+  // coin rain and packages banner only on a gated big win (77 combo or
+  // total send value >= 400,000). All auto-hide after 3s.
+  Map<String, dynamic>? _winOrb;
+  Timer? _winOrbTimer;
+  bool _showGoldCoinRain = false;
+  Timer? _goldCoinRainTimer;
+  bool _showLuckyPackagesBanner = false;
+  Timer? _luckyPackagesBannerTimer;
   // Big live send count (video-style, Vinay 2026-12-08): when N gifts
   // are sent, a big number (N) shows in the screen centre and climbs
   // live as more are sent (30 -> "30", 50 -> "50"). Minimum 2.0x gift
@@ -320,6 +353,10 @@ class _RoomScreenState extends State<RoomScreen>
   // rolls separately; the strip shows the press total once, after the
   // press lands (not one strip per pair).
   int _pressLuckyWinCoins = 0;
+  // Press-level Lucky win multiplier: the max multiplier of this press
+  // (each gift×recipient pair rolls separately; the celebration shows
+  // the press's best multiplier). Reset with _pressLuckyWinCoins.
+  int _pressLuckyWinMultiplier = 0;
   Map<String, dynamic>? _pressLuckyWinGift;
   Timer? _topBannerTimer;
   final Set<String> _seenTopBannerKeys = <String>{};
@@ -866,8 +903,10 @@ class _RoomScreenState extends State<RoomScreen>
       final isGameWin = kind == 'game';
       if (text.isEmpty || (roomId.isEmpty && !isGameWin)) continue;
       // Skip this room's own events — they already arrive via the
-      // room's gift events / Rocket launch / VIP entry paths.
-      if (roomId == widget.room.id) continue;
+      // room's gift events / Rocket launch / VIP entry paths. Lucky
+      // wins are the exception (Mr. Wrong, 2026-12-08): a Lucky win
+      // shows in EVERY room, including the room where it happened.
+      if (roomId == widget.room.id && kind != 'lucky') continue;
       final bannerKind = switch (kind) {
         'rocket' => TopBannerKind.rocket,
         'gift' => TopBannerKind.gift,
@@ -875,6 +914,32 @@ class _RoomScreenState extends State<RoomScreen>
         'game' => TopBannerKind.game,
         _ => TopBannerKind.event,
       };
+      // Lucky wins from the global feed (Mr. Wrong, 2026-12-08): the
+      // feed text carries the win; parse it, derive the total send
+      // value (win / multiplier), and show the banner only when the
+      // total is 400,000+. A 77 combo cannot show from the feed (no
+      // count field). Same-room Lucky wins are not tappable.
+      if (kind == 'lucky') {
+        final parsed = _parseGlobalLuckyBannerText(text);
+        if (parsed == null) continue;
+        final winCoins = parsed['win_coins'] as int? ?? 0;
+        final multiplier = parsed['multiplier'] as int? ?? 0;
+        if (winCoins <= 0 || multiplier <= 0) continue;
+        final totalCost = winCoins ~/ multiplier;
+        if (totalCost < 400000) continue;
+        _enqueueTopBanner(
+          text: text,
+          roomId: roomId == widget.room.id ? null : roomId,
+          key: _luckyWinKey(winCoins, multiplier, totalCost),
+          kind: TopBannerKind.lucky,
+          winCoins: winCoins,
+          multiplier: multiplier,
+          giftName: parsed['gift_name']?.toString(),
+          senderName: parsed['sender_name']?.toString(),
+          senderLevelLabel: '',
+        );
+        continue;
+      }
       // Every rocket level has its own banner design (Vinay,
       // 2026-11-22) — the level rides the feed item.
       final rocketLevel = kind == 'rocket'
@@ -888,6 +953,26 @@ class _RoomScreenState extends State<RoomScreen>
         rocketLevel: rocketLevel,
       );
     }
+  }
+
+  /// Parses a global-feed Lucky win text:
+  /// "🎉 {sender} won {win} coins on a Lucky {gift} ({mult}×) for
+  /// {receiver} in {room} (Room ID: {id})!"
+  /// Returns the fields, or null when the text is not a Lucky win.
+  Map<String, dynamic>? _parseGlobalLuckyBannerText(String text) {
+    final match = RegExp(
+      r'🎉 (.+?) won (\d+) coins on a Lucky (.+?) \((\d+)×\) for (.+?) in (.+?) \(Room ID: (.+?)\)!',
+    ).firstMatch(text);
+    if (match == null) return null;
+    return <String, dynamic>{
+      'sender_name': match.group(1),
+      'win_coins': int.tryParse(match.group(2) ?? '') ?? 0,
+      'gift_name': match.group(3),
+      'multiplier': int.tryParse(match.group(4) ?? '') ?? 0,
+      'receiver_name': match.group(5),
+      'room_name': match.group(6),
+      'room_id': match.group(7),
+    };
   }
 
   @override
@@ -4644,6 +4729,7 @@ class _RoomScreenState extends State<RoomScreen>
     // Fresh press: reset the press-level Lucky win total (the strip
     // shows the press total once, after the press lands).
     _pressLuckyWinCoins = 0;
+    _pressLuckyWinMultiplier = 0;
     _pressLuckyWinGift = null;
     final batchTotals = <int>[];
     final results = await Future.wait<bool>([
@@ -4810,7 +4896,19 @@ class _RoomScreenState extends State<RoomScreen>
           comboCount: sentCopies,
           winCoins: _pressLuckyWinCoins,
         );
+        // Own-win celebration (Mr. Wrong, 2026-12-08): orb on every win;
+        // coin rain + packages + top banner only on the gate (77 combo or
+        // total >= 400,000). Must run before the press totals reset.
+        _showOwnLuckyWinCelebration(
+          winCoins: _pressLuckyWinCoins,
+          multiplier: _pressLuckyWinMultiplier,
+          totalCost: chargedTotal,
+          comboCount: comboCount,
+          giftName: (firstGift['name'] ?? 'Gift').toString(),
+          receiverLabel: receiverLabel,
+        );
         _pressLuckyWinCoins = 0;
+        _pressLuckyWinMultiplier = 0;
         _pressLuckyWinGift = null;
       }
     }
@@ -8805,12 +8903,21 @@ class _RoomScreenState extends State<RoomScreen>
   /// server ribbon (gift_ribbon.url) is preferred; without it the local
   /// mapping by sender VIP level is used. It has its own timer so it
   /// also shows after a gift video/GLB dialog closes.
+  // Top banner slide (Mr. Wrong, 2026-12-08 13:35-13:37 IST): the banner
+  // slides in from the right, holds for 2s, then slides out to the
+  // left. Total 2.7s (0.35s in + 2.0s hold + 0.35s out). Applies to
+  // every banner (Lucky, rocket, game) — they share one slot, one at
+  // a time, never stacked. (final, not const: Tween's constructor is
+  // not const, so the subclass cannot be const either.)
+  static final _topBannerSlideTween = _TopBannerSlideTween();
+
   // Top-of-room banner queue (Vinay, 2026-11-22): every banner event
   // — gift, Lucky win, Rocket launch, VIP entry — joins this queue,
-  // and the banner shows one message at a time for 4s each, then
-  // rotates to the next. Deduped by a key so the same event (arriving
-  // via the poll and the live event, or re-polled) shows once. The
-  // queue is capped so a gift storm cannot grow it without bound.
+  // and the banner shows one message at a time (right in, 2s hold,
+  // left out — 2.7s per banner, Mr. Wrong 2026-12-08), then rotates
+  // to the next. Deduped by a key so the same event (arriving via the
+  // poll and the live event, or re-polled) shows once. The queue is
+  // capped so a gift storm cannot grow it without bound.
   void _enqueueTopBanner({
     required String text,
     String? roomId,
@@ -8827,6 +8934,7 @@ class _RoomScreenState extends State<RoomScreen>
     if (!mounted) return;
     if (!_seenTopBannerKeys.add(key)) return;
     _topBannerQueue.add({
+      'banner_key': key,
       'text': text,
       'room_id': roomId,
       'kind': kind,
@@ -8850,7 +8958,10 @@ class _RoomScreenState extends State<RoomScreen>
       return;
     }
     setState(() => _currentTopBanner = _topBannerQueue.removeAt(0));
-    _topBannerTimer = Timer(const Duration(seconds: 4), () {
+    // Fallback rotation (Mr. Wrong, 2026-12-08): the banner animation
+    // itself runs 2.7s (right in, 2s hold, left out); this timer moves
+    // to the next banner 3.2s after the current one started.
+    _topBannerTimer = Timer(const Duration(milliseconds: 3200), () {
       if (!mounted) return;
       _showNextTopBanner();
     });
@@ -8899,6 +9010,18 @@ class _RoomScreenState extends State<RoomScreen>
     if (winCoins <= 0) return;
     final multiplier =
         int.tryParse(event['lucky_multiplier']?.toString() ?? '') ?? 0;
+    // Banner gate (Mr. Wrong, 2026-12-08): the top banner, coin rain
+    // and packages banner only show when the win came from a 77 combo
+    // or a total send value of 400,000+ coins. event['coin_cost'] is
+    // the server total; event['count'] is the combo count. The win orb,
+    // blue strip and snackbar show on EVERY win (not gated).
+    final totalCost =
+        int.tryParse(event['coin_cost']?.toString() ?? '') ?? 0;
+    final comboCount =
+        int.tryParse(event['count']?.toString() ?? '') ?? 1;
+    final passesBannerGate = comboCount == 77 || totalCost >= 400000;
+    // Win orb (video-style, Mr. Wrong 2026-12-08): on every win.
+    _showWinOrb(winCoins: winCoins, multiplier: multiplier);
     // Top-of-room banner (Vinay, 2026-11-22): the Lucky win shows in
     // the same gift banner as the gift itself, not a separate banner.
     // The banner names the room ID and who received the gift (Vinay,
@@ -8916,18 +9039,25 @@ class _RoomScreenState extends State<RoomScreen>
         ? widget.state.backend.fileUrl(senderAvatarKey)
         : null;
     final senderVipLevel = giftRibbonVipLevelFromEvent(event);
-    _enqueueTopBanner(
-      text: luckyText,
-      key: 'lucky:${event['id']?.toString() ?? ''}',
-      kind: TopBannerKind.lucky,
-      avatarUrl: senderAvatarUrl,
-      winCoins: winCoins,
-      multiplier: multiplier,
-      giftName: giftName,
-      senderName: senderName,
-      senderLevelLabel:
-          senderVipLevel > 0 ? 'VIP$senderVipLevel' : '',
-    );
+    if (passesBannerGate) {
+      // Shared win identity (Mr. Wrong, 2026-12-08): the same win key
+      // in the event path, press path and global-feed path, so one win
+      // never makes two banners.
+      _enqueueTopBanner(
+        text: luckyText,
+        key: _luckyWinKey(winCoins, multiplier, totalCost),
+        kind: TopBannerKind.lucky,
+        avatarUrl: senderAvatarUrl,
+        winCoins: winCoins,
+        multiplier: multiplier,
+        giftName: giftName,
+        senderName: senderName,
+        senderLevelLabel:
+            senderVipLevel > 0 ? 'VIP$senderVipLevel' : '',
+      );
+      _triggerGoldCoinRain();
+      _triggerLuckyPackagesBanner();
+    }
     // Blue send strip (video-style, Vinay 2026-12-08): sender + gift +
     // big ×N + "+coins" + receive. Win is already auto-credited by the
     // server ledger (kind='lucky_win'); "receive" only dismisses.
@@ -8983,6 +9113,97 @@ class _RoomScreenState extends State<RoomScreen>
     setState(() => _luckySendStrip = null);
   }
 
+  /// Shared Lucky win identity (Mr. Wrong, 2026-12-08): the same key in
+  /// the event path, press path and global-feed path, so one win never
+  /// makes two banners.
+  String _luckyWinKey(int winCoins, int multiplier, int totalCost) =>
+      'win:$winCoins:$multiplier:$totalCost';
+
+  /// Win orb (video-style, Mr. Wrong 2026-12-08): blue glowing orb on
+  /// EVERY Lucky win. Auto-hides after 3s.
+  void _showWinOrb({required int winCoins, required int multiplier}) {
+    if (!mounted || !effectsEnabled || !giftBannerEnabled) return;
+    if (winCoins <= 0) return;
+    _winOrbTimer?.cancel();
+    setState(() {
+      _winOrb = <String, dynamic>{
+        'win_coins': winCoins,
+        'multiplier': multiplier,
+      };
+    });
+    _winOrbTimer = Timer(const Duration(seconds: 3), () {
+      if (!mounted) return;
+      setState(() => _winOrb = null);
+    });
+  }
+
+  /// Gold coin rain (video-style, Mr. Wrong 2026-12-08): gold coins +
+  /// glow + confetti, only on a gated big win. Auto-hides after 3s.
+  void _triggerGoldCoinRain() {
+    if (!mounted || !effectsEnabled || !giftBannerEnabled) return;
+    _goldCoinRainTimer?.cancel();
+    setState(() => _showGoldCoinRain = true);
+    _goldCoinRainTimer = Timer(const Duration(seconds: 3), () {
+      if (!mounted) return;
+      setState(() => _showGoldCoinRain = false);
+    });
+  }
+
+  /// Large lucky packages banner (video-style, Mr. Wrong 2026-12-08):
+  /// orange banner, only on a gated big win. Auto-hides after 3s.
+  void _triggerLuckyPackagesBanner() {
+    if (!mounted || !effectsEnabled || !giftBannerEnabled) return;
+    _luckyPackagesBannerTimer?.cancel();
+    setState(() => _showLuckyPackagesBanner = true);
+    _luckyPackagesBannerTimer = Timer(const Duration(seconds: 3), () {
+      if (!mounted) return;
+      setState(() => _showLuckyPackagesBanner = false);
+    });
+  }
+
+  /// The sender's own Lucky win celebration (Mr. Wrong, 2026-12-08):
+  /// the press path (send response) shows the win orb on every win;
+  /// coin rain, packages banner and the own-win top banner only when
+  /// the gate passes (77 combo or total send value >= 400,000). The
+  /// blue strip is shown by the caller (any win, not gated).
+  void _showOwnLuckyWinCelebration({
+    required int winCoins,
+    required int multiplier,
+    required int totalCost,
+    required int comboCount,
+    required String giftName,
+    required String receiverLabel,
+  }) {
+    if (!mounted || !effectsEnabled || !giftBannerEnabled) return;
+    if (winCoins <= 0) return;
+    _showWinOrb(winCoins: winCoins, multiplier: multiplier);
+    if (comboCount != 77 && totalCost < 400000) return;
+    _triggerGoldCoinRain();
+    _triggerLuckyPackagesBanner();
+    // Own-win top banner (sender = me). Shared win identity: if this
+    // win was already shown (e.g. via the global feed), skip the
+    // banner — one win makes one banner.
+    if (_seenTopBannerKeys.add(_luckyWinKey(winCoins, multiplier, totalCost))) {
+      final myAvatarUrl =
+          widget.state.avatarKey != null && widget.state.avatarKey!.isNotEmpty
+              ? widget.state.backend.fileUrl(widget.state.avatarKey!)
+              : null;
+      final myVipLevel = widget.state.vipLevel;
+      _enqueueTopBanner(
+        text:
+            '🎉 ${widget.state.displayName} won $winCoins coins on a Lucky $giftName (${multiplier}×) for $receiverLabel in ${widget.room.name} (Room ID: ${widget.room.id})!',
+        key: 'lucky-press:$winCoins:$multiplier:$totalCost',
+        kind: TopBannerKind.lucky,
+        avatarUrl: myAvatarUrl,
+        winCoins: winCoins,
+        multiplier: multiplier,
+        giftName: giftName,
+        senderName: widget.state.displayName,
+        senderLevelLabel: myVipLevel > 0 ? 'VIP$myVipLevel' : '',
+      );
+    }
+  }
+
   /// Big live send count (video-style, Vinay 2026-12-08): after a press
   /// lands, the running sent-gift total shows as a big number in the
   /// screen centre (30 -> "30", 50 -> "50") and climbs live as more
@@ -8995,6 +9216,208 @@ class _RoomScreenState extends State<RoomScreen>
       if (!mounted) return;
       setState(() => _showLiveSendCount = false);
     });
+  }
+
+  /// Win orb widget (video-style, Mr. Wrong 2026-12-08): blue glowing
+  /// orb, 170px, "Win X" + "N Times". Placed above the screen centre
+  /// (Alignment 0, -0.45) so it never collides with the big live count.
+  Widget _buildWinOrb() {
+    final orb = _winOrb;
+    if (orb == null) return const SizedBox.shrink();
+    final winCoins = orb['win_coins'] as int? ?? 0;
+    final multiplier = orb['multiplier'] as int? ?? 0;
+    return Container(
+      key: const Key('room-win-orb'),
+      width: 170,
+      height: 170,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: const RadialGradient(
+          colors: [Color(0xFF4FC3F7), Color(0xFF1565C0), Color(0xFF0D47A1)],
+          stops: [0.0, 0.6, 1.0],
+        ),
+        border: Border.all(color: const Color(0xFFFFD700), width: 2),
+        boxShadow: const <BoxShadow>[
+          BoxShadow(
+            color: Color(0x884FC3F7),
+            blurRadius: 30,
+            spreadRadius: 8,
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(
+            'Win $winCoins',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 20,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '$multiplier Times',
+            style: const TextStyle(
+              color: Color(0xFFFFD700),
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Gold coin rain widget (video-style, Mr. Wrong 2026-12-08): 24 gold
+  /// coins falling across the screen, a centre radial glow, and 12
+  /// confetti pieces, over 3s.
+  Widget _buildGoldCoinRain() {
+    return TweenAnimationBuilder<double>(
+      key: const Key('room-gold-coin-rain'),
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: const Duration(seconds: 3),
+      builder: (context, value, child) {
+        final size = MediaQuery.of(context).size;
+        final pieces = <Widget>[];
+        // 24 gold coins: deterministic layout (index-based) so the rain
+        // never jumps on rebuild. Each coin has its own x, delay, size.
+        for (var i = 0; i < 24; i++) {
+          final xFrac = ((i * 37) % 100) / 100.0;
+          final delay = ((i * 13) % 40) / 100.0;
+          final fall = ((value - delay) / (1 - delay)).clamp(0.0, 1.0);
+          final coinSize = 18.0 + ((i * 7) % 3) * 6.0;
+          pieces.add(
+            Positioned(
+              left: xFrac * (size.width - coinSize),
+              top: -coinSize + fall * (size.height + coinSize * 2),
+              child: Opacity(
+                opacity: fall >= 1.0 ? 0.0 : 1.0,
+                child: Container(
+                  width: coinSize,
+                  height: coinSize,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: const RadialGradient(
+                      colors: [
+                        Color(0xFFFFF176),
+                        Color(0xFFFFD700),
+                        Color(0xFFFF8F00),
+                      ],
+                      stops: [0.0, 0.6, 1.0],
+                    ),
+                    border: Border.all(
+                      color: const Color(0xFFB8860B),
+                      width: 1.5,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+        // 12 confetti pieces: bright colours, falling + spinning.
+        const confettiColors = <Color>[
+          Color(0xFFFF5252),
+          Color(0xFFFFD700),
+          Color(0xFF69F0AE),
+          Color(0xFF40C4FF),
+          Color(0xFFE040FB),
+          Color(0xFFFFAB40),
+        ];
+        for (var i = 0; i < 12; i++) {
+          final xFrac = ((i * 53 + 11) % 100) / 100.0;
+          final delay = ((i * 17) % 50) / 100.0;
+          final fall = ((value - delay) / (1 - delay)).clamp(0.0, 1.0);
+          final spin = value * math.pi * 2 * (i.isEven ? 1 : -1);
+          pieces.add(
+            Positioned(
+              left: xFrac * (size.width - 10),
+              top: -10 + fall * (size.height + 20),
+              child: Opacity(
+                opacity: fall >= 1.0 ? 0.0 : 1.0,
+                child: Transform.rotate(
+                  angle: spin,
+                  child: Container(
+                    width: 10,
+                    height: 6,
+                    color: confettiColors[i % confettiColors.length],
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+        return Stack(
+          children: [
+            // Centre radial glow (light rays / beams feel).
+            Center(
+              child: Container(
+                width: 280,
+                height: 280,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      Colors.white.withOpacity(0.35),
+                      Colors.white.withOpacity(0.0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            ...pieces,
+          ],
+        );
+      },
+    );
+  }
+
+  /// Large lucky packages banner widget (video-style, Mr. Wrong
+  /// 2026-12-08): orange gradient banner, gift icon + "Large lucky
+  /// packages! >>".
+  Widget _buildLuckyPackagesBanner() {
+    return Container(
+      key: const Key('room-lucky-packages-banner'),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFFFF6D00), Color(0xFFFFB300)],
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+        ),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFFFD700), width: 1.5),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.45),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: const Row(
+        children: [
+          Icon(
+            Icons.card_giftcard_rounded,
+            color: Colors.white,
+            size: 20,
+          ),
+          SizedBox(width: 8),
+          Text(
+            'Large lucky packages! >>',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 13,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   /// Lucky send strip widget (video-style, Vinay 2026-12-08): bright
@@ -9160,6 +9583,10 @@ class _RoomScreenState extends State<RoomScreen>
     final giftCount = int.tryParse(gift['count']?.toString() ?? '') ?? 1;
     final giftCost = giftCount > 0 ? giftCostTotal ~/ giftCount : giftCostTotal;
     final fullAnimation = giftCost >= 20000 && svgaKey.isNotEmpty;
+    // Big gift (Mr. Wrong, 2026-12-08): a gift whose TOTAL send value is
+    // above 200,000 coins shows at 2.0x; smaller gifts show at 1.0x.
+    // Any gift type (Normal or Lucky). Judged on the total, not the unit.
+    final isBigGift = giftCostTotal > 200000;
     // Dragon gifts (Vinay, 2026-11-22): BIG in the screen centre,
     // wings flapping for 2 seconds, then flying to the receiver's DP.
     final isDragon = _isDragonGift(gift);
@@ -9227,16 +9654,16 @@ class _RoomScreenState extends State<RoomScreen>
                       ? SizedBox(
                           // Dragon: BIG in the centre (85% of screen
                           // width), looping so the wings keep flapping
-                          // while it flies to the DP. Other gifts:
-                          // (Vinay, 2026-11-22: "20% bada kar de") —
-                          // seat-sized, 20% bigger than before
-                          // (0.62 -> 1.24, 0.744 -> 1.488 — 2.0x, Vinay 2026-12-08), plays once.
+                          // while it flies to the DP. Other gifts: big
+                          // gifts (total > 200,000) show at 2.0x
+                          // (0.62 -> 1.24, 0.744 -> 1.488, Mr. Wrong
+                          // 2026-12-08); smaller gifts at 1.0x.
                           width: isDragon
                               ? MediaQuery.of(context).size.width * .85
-                              : seatDiameter * 1.488,
+                              : seatDiameter * (isBigGift ? 1.488 : 0.744),
                           height: isDragon
                               ? MediaQuery.of(context).size.width * .85
-                              : seatDiameter * 1.488,
+                              : seatDiameter * (isBigGift ? 1.488 : 0.744),
                           child: SVGAEasyPlayer(
                             resUrl: widget.state.backend.fileUrl(svgaKey),
                             loops: isDragon,
@@ -9244,8 +9671,8 @@ class _RoomScreenState extends State<RoomScreen>
                         )
                       : assetKey.isNotEmpty
                           ? SizedBox(
-                              width: seatDiameter * 1.24,
-                              height: seatDiameter * 1.24,
+                              width: seatDiameter * (isBigGift ? 1.24 : 0.62),
+                              height: seatDiameter * (isBigGift ? 1.24 : 0.62),
                               child: GiftMediaPreview(
                                 backend: widget.state.backend,
                                 videoKey: videoKey,
@@ -11600,6 +12027,9 @@ class _RoomScreenState extends State<RoomScreen>
       if (batchMode && luckyWinCoins > 0) {
         _pressLuckyWinCoins += luckyWinCoins;
         _pressLuckyWinGift ??= Map<String, dynamic>.from(displayGift);
+        if (luckyMultiplier > _pressLuckyWinMultiplier) {
+          _pressLuckyWinMultiplier = luckyMultiplier;
+        }
       }
       final committedEventId = result?['event_id']?.toString() ?? '';
       if (committedEventId.isNotEmpty) {
@@ -11873,6 +12303,7 @@ class _RoomScreenState extends State<RoomScreen>
     // Fresh press: reset the press-level Lucky win total (the strip
     // shows the press total once, after the press lands).
     _pressLuckyWinCoins = 0;
+    _pressLuckyWinMultiplier = 0;
     _pressLuckyWinGift = null;
     final batchTotals = <int>[];
     final results = await Future.wait<bool>([
@@ -11937,7 +12368,19 @@ class _RoomScreenState extends State<RoomScreen>
         comboCount: sentCopies,
         winCoins: _pressLuckyWinCoins,
       );
+      // Own-win celebration (Mr. Wrong, 2026-12-08): orb on every win;
+      // coin rain + packages + top banner only on the gate (77 combo or
+      // total >= 400,000). Must run before the press totals reset.
+      _showOwnLuckyWinCelebration(
+        winCoins: _pressLuckyWinCoins,
+        multiplier: _pressLuckyWinMultiplier,
+        totalCost: totalCost,
+        comboCount: _giftComboCount,
+        giftName: (gifts.first['name'] ?? 'Gift').toString(),
+        receiverLabel: receiverLabel,
+      );
       _pressLuckyWinCoins = 0;
+      _pressLuckyWinMultiplier = 0;
       _pressLuckyWinGift = null;
     }
     // One summary snackbar for the whole press (not one per send).
@@ -12975,19 +13418,25 @@ class _RoomScreenState extends State<RoomScreen>
               _currentTopBanner != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 2, 10, 2),
-              // Slide animation (Oyaar video, Vinay 2026-11-22): the
-              // banner slides in from the right and out to the left.
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 350),
-                transitionBuilder: (child, animation) {
-                  final offset = Tween<Offset>(
-                    begin: const Offset(1, 0),
-                    end: Offset.zero,
-                  ).animate(animation);
-                  return SlideTransition(position: offset, child: child);
+              // Slide animation (Oyaar video, Vinay 2026-11-22; Mr. Wrong
+              // 2026-12-08): right in, 2s hold, left out (2.7s total).
+              // The builder restarts per banner (key = the banner's
+              // unique enqueue key).
+              child: TweenAnimationBuilder<Offset>(
+                key: ValueKey(
+                  _currentTopBanner!['banner_key']?.toString() ??
+                      _currentTopBanner!['text']?.toString() ??
+                      '',
+                ),
+                tween: _topBannerSlideTween,
+                duration: const Duration(milliseconds: 2700),
+                builder: (context, offset, child) {
+                  return FractionalTranslation(
+                    translation: offset,
+                    child: child,
+                  );
                 },
                 child: TopRoomBanner(
-                  key: ValueKey(_currentTopBanner!['text']?.toString() ?? ''),
                   text: _currentTopBanner!['text']?.toString() ?? '',
                   kind: _currentTopBanner!['kind'] as TopBannerKind? ??
                       TopBannerKind.event,
@@ -14013,6 +14462,41 @@ class _RoomScreenState extends State<RoomScreen>
                     ),
                   ),
                 ),
+              ),
+            ),
+          // Win orb (video-style, Mr. Wrong 2026-12-08): blue glowing orb
+          // above the screen centre on every Lucky win. IgnorePointer —
+          // it never blocks taps on the room below.
+          if (_winOrb != null && effectsEnabled && giftBannerEnabled)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Align(
+                  alignment: const Alignment(0, -0.45),
+                  child: _buildWinOrb(),
+                ),
+              ),
+            ),
+          // Gold coin rain (video-style, Mr. Wrong 2026-12-08): gold
+          // coins + glow + confetti on a gated big win. IgnorePointer.
+          if (_showGoldCoinRain && effectsEnabled && giftBannerEnabled)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: _buildGoldCoinRain(),
+              ),
+            ),
+          // Large lucky packages banner (video-style, Mr. Wrong
+          // 2026-12-08): orange banner on a gated big win. top: 72 so
+          // it never collides with the shared top banner slot.
+          // IgnorePointer — it never blocks taps on the room below.
+          if (_showLuckyPackagesBanner &&
+              effectsEnabled &&
+              giftBannerEnabled)
+            Positioned(
+              left: 10,
+              right: 10,
+              top: 72,
+              child: IgnorePointer(
+                child: _buildLuckyPackagesBanner(),
               ),
             ),
           if (activeGiftEffect != null && effectsEnabled && giftEffectsEnabled)
