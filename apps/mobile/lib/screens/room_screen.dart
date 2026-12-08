@@ -305,6 +305,22 @@ class _RoomScreenState extends State<RoomScreen>
   // room's id, so tapping it takes the user into that room.
   final List<Map<String, dynamic>> _topBannerQueue = [];
   Map<String, dynamic>? _currentTopBanner;
+  // Lucky send strip (video-style, Vinay 2026-12-08): bright blue strip
+  // shown when a Lucky gift pays a win — sender + "All mics", gift +
+  // big ×N, red-gold "+coins" + receive (dismiss). Auto-hides after 5s.
+  Map<String, dynamic>? _luckySendStrip;
+  Timer? _luckySendStripTimer;
+  // Big live send count (video-style, Vinay 2026-12-08): when N gifts
+  // are sent, a big number (N) shows in the screen centre and climbs
+  // live as more are sent (30 -> "30", 50 -> "50"). Minimum 2.0x gift
+  // size is separate — this number is the sent-gift count.
+  bool _showLiveSendCount = false;
+  Timer? _liveSendCountTimer;
+  // Press-level Lucky win total: each gift×recipient pair of one press
+  // rolls separately; the strip shows the press total once, after the
+  // press lands (not one strip per pair).
+  int _pressLuckyWinCoins = 0;
+  Map<String, dynamic>? _pressLuckyWinGift;
   Timer? _topBannerTimer;
   final Set<String> _seenTopBannerKeys = <String>{};
   // Gift combo (Vinay, 2026-11-21): after a gift-box send, a combo button
@@ -4625,6 +4641,10 @@ class _RoomScreenState extends State<RoomScreen>
         mediaGifts.add(gift);
       }
     }
+    // Fresh press: reset the press-level Lucky win total (the strip
+    // shows the press total once, after the press lands).
+    _pressLuckyWinCoins = 0;
+    _pressLuckyWinGift = null;
     final batchTotals = <int>[];
     final results = await Future.wait<bool>([
       for (final gift in selectedGifts)
@@ -4759,6 +4779,40 @@ class _RoomScreenState extends State<RoomScreen>
         _giftComboTotal = sentCopies;
       });
       _startGiftComboTimer();
+      // Big live send count (video-style): the running total shows as a
+      // big number in the screen centre (30 -> "30", 50 -> "50").
+      _flashLiveSendCount();
+      // Lucky win strip for this press (video-style blue strip).
+      if (_pressLuckyWinCoins > 0) {
+        final singleReceiver = recipientIds.length == 1
+            ? membersBySeat.values.firstWhere(
+                (member) =>
+                    member['user_id']?.toString() == recipientIds.first,
+                orElse: () => <String, dynamic>{},
+              )
+            : null;
+        final receiverLabel = recipientIds.length > 1
+            ? 'All mics'
+            : (singleReceiver?['display_name'] ??
+                    singleReceiver?['name'] ??
+                    singleReceiver?['nickname'] ??
+                    (recipientIds.first == widget.state.userId
+                        ? widget.state.displayName
+                        : recipientIds.first))
+                .toString();
+        _showLuckySendStrip(
+          senderName: widget.state.displayName,
+          senderAvatarUrl: widget.state.avatarKey != null && widget.state.avatarKey!.isNotEmpty
+            ? widget.state.backend.fileUrl(widget.state.avatarKey!)
+            : null,
+          receiverLabel: receiverLabel,
+          gift: _pressLuckyWinGift ?? selectedGifts.first,
+          comboCount: sentCopies,
+          winCoins: _pressLuckyWinCoins,
+        );
+        _pressLuckyWinCoins = 0;
+        _pressLuckyWinGift = null;
+      }
     }
   }
 
@@ -8764,6 +8818,11 @@ class _RoomScreenState extends State<RoomScreen>
     TopBannerKind kind = TopBannerKind.event,
     int? rocketLevel,
     String? avatarUrl,
+    int? winCoins,
+    int? multiplier,
+    String? giftName,
+    String? senderName,
+    String? senderLevelLabel,
   }) {
     if (!mounted) return;
     if (!_seenTopBannerKeys.add(key)) return;
@@ -8773,6 +8832,11 @@ class _RoomScreenState extends State<RoomScreen>
       'kind': kind,
       'rocket_level': rocketLevel,
       'avatar_url': avatarUrl,
+      'win_coins': winCoins,
+      'multiplier': multiplier,
+      'gift_name': giftName,
+      'sender_name': senderName,
+      'sender_level_label': senderLevelLabel,
     });
     if (_topBannerQueue.length > 10) _topBannerQueue.removeAt(0);
     if (_currentTopBanner == null) _showNextTopBanner();
@@ -8842,14 +8906,234 @@ class _RoomScreenState extends State<RoomScreen>
     // kyu nhi likha").
     final luckyText =
         '🎉 $senderName won $winCoins coins on a Lucky $giftName (${multiplier}×) for $receiverName in ${widget.room.name} (Room ID: ${widget.room.id})!';
+    // Rich top banner (video-style, Vinay 2026-12-08): winner DP + name
+    // + VIP level, "Win X by sending [gift]", big gold "×N Times".
+    final senderAvatarKey = _giftReceiverAvatar(
+      event['sender_user_id']?.toString() ?? '',
+    );
+    final senderAvatarUrl = senderAvatarKey != null &&
+            senderAvatarKey.isNotEmpty
+        ? widget.state.backend.fileUrl(senderAvatarKey)
+        : null;
+    final senderVipLevel = giftRibbonVipLevelFromEvent(event);
     _enqueueTopBanner(
       text: luckyText,
       key: 'lucky:${event['id']?.toString() ?? ''}',
       kind: TopBannerKind.lucky,
+      avatarUrl: senderAvatarUrl,
+      winCoins: winCoins,
+      multiplier: multiplier,
+      giftName: giftName,
+      senderName: senderName,
+      senderLevelLabel:
+          senderVipLevel > 0 ? 'VIP$senderVipLevel' : '',
+    );
+    // Blue send strip (video-style, Vinay 2026-12-08): sender + gift +
+    // big ×N + "+coins" + receive. Win is already auto-credited by the
+    // server ledger (kind='lucky_win'); "receive" only dismisses.
+    _showLuckySendStrip(
+      senderName: senderName,
+      senderAvatarUrl: senderAvatarUrl,
+      receiverLabel: receiverName,
+      gift: event,
+      comboCount: int.tryParse(event['count']?.toString() ?? '') ?? 1,
+      winCoins: winCoins,
     );
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(luckyText),
+      ),
+    );
+  }
+
+  /// Lucky send strip (video-style, Vinay 2026-12-08): bright blue strip
+  /// with sender + receiver label ("All mics" for bulk sends), gift
+  /// image + big gold "×N", red-gold "+coins" box + "receive" (dismiss).
+  /// Auto-hides after 5s; a new win replaces the strip and restarts it.
+  void _showLuckySendStrip({
+    required String senderName,
+    String? senderAvatarUrl,
+    required String receiverLabel,
+    required Map<String, dynamic> gift,
+    required int comboCount,
+    required int winCoins,
+  }) {
+    if (!mounted || !effectsEnabled || !giftBannerEnabled) return;
+    if (winCoins <= 0) return;
+    _luckySendStripTimer?.cancel();
+    setState(() {
+      _luckySendStrip = <String, dynamic>{
+        'sender_name': senderName,
+        'sender_avatar_url': senderAvatarUrl,
+        'receiver_label': receiverLabel,
+        'gift': Map<String, dynamic>.from(gift),
+        'combo_count': comboCount,
+        'win_coins': winCoins,
+      };
+    });
+    _luckySendStripTimer = Timer(const Duration(seconds: 5), () {
+      if (!mounted) return;
+      setState(() => _luckySendStrip = null);
+    });
+  }
+
+  void _hideLuckySendStrip() {
+    _luckySendStripTimer?.cancel();
+    if (!mounted) return;
+    setState(() => _luckySendStrip = null);
+  }
+
+  /// Big live send count (video-style, Vinay 2026-12-08): after a press
+  /// lands, the running sent-gift total shows as a big number in the
+  /// screen centre (30 -> "30", 50 -> "50") and climbs live as more
+  /// are sent. Auto-hides after 3s; the next press shows it again.
+  void _flashLiveSendCount() {
+    if (!mounted) return;
+    _liveSendCountTimer?.cancel();
+    setState(() => _showLiveSendCount = true);
+    _liveSendCountTimer = Timer(const Duration(seconds: 3), () {
+      if (!mounted) return;
+      setState(() => _showLiveSendCount = false);
+    });
+  }
+
+  /// Lucky send strip widget (video-style, Vinay 2026-12-08): bright
+  /// blue strip — sender DP + name + receiver label ("All mics"), gift
+  /// image + big gold "×N", red-gold "+coins" box + "receive" button.
+  /// The win is already auto-credited by the server ledger; "receive"
+  /// only dismisses the strip.
+  Widget _buildLuckySendStrip() {
+    final strip = _luckySendStrip;
+    if (strip == null) return const SizedBox.shrink();
+    final gift = strip['gift'] as Map<String, dynamic>? ?? <String, dynamic>{};
+    final senderAvatarUrl = strip['sender_avatar_url']?.toString();
+    final comboCount = strip['combo_count'] as int? ?? 1;
+    final winCoins = strip['win_coins'] as int? ?? 0;
+    return Container(
+      key: const Key('room-lucky-send-strip'),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF1565C0), Color(0xFF00B0FF)],
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+        ),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFFFD700), width: 1.5),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.45),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          if (senderAvatarUrl != null && senderAvatarUrl.isNotEmpty)
+            CircleAvatar(
+              radius: 16,
+              backgroundImage: NetworkImage(senderAvatarUrl),
+            ),
+          if (senderAvatarUrl != null && senderAvatarUrl.isNotEmpty)
+            const SizedBox(width: 6),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  strip['sender_name']?.toString() ?? 'User',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                Text(
+                  strip['receiver_label']?.toString() ?? '',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(
+            width: 40,
+            height: 40,
+            child: GiftMediaPreview(
+              backend: widget.state.backend,
+              assetKey: gift['asset_key']?.toString() ?? '',
+              videoKey: gift['video_key']?.toString() ?? '',
+              glbKey: gift['glb_key']?.toString() ?? '',
+              emoji: gift['emoji']?.toString() ?? '🎁',
+              fit: BoxFit.contain,
+            ),
+          ),
+          const SizedBox(width: 2),
+          Text(
+            '×$comboCount',
+            style: const TextStyle(
+              color: Color(0xFFFFD700),
+              fontSize: 22,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFFD32F2F), Color(0xFFFFB300)],
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                  ),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  '+$winCoins',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              GestureDetector(
+                onTap: _hideLuckySendStrip,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFD700),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Text(
+                    'receive',
+                    style: TextStyle(
+                      color: Color(0xFF4A2C00),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -11310,6 +11594,13 @@ class _RoomScreenState extends State<RoomScreen>
       final displayGift = Map<String, dynamic>.from(gift)
         ..['count'] = sentCount
         ..['name'] = displayGiftName;
+      // Press-level Lucky win total: each gift×recipient pair of one
+      // press rolls separately; the strip shows the press total once,
+      // after the press lands (not one strip per pair).
+      if (batchMode && luckyWinCoins > 0) {
+        _pressLuckyWinCoins += luckyWinCoins;
+        _pressLuckyWinGift ??= Map<String, dynamic>.from(displayGift);
+      }
       final committedEventId = result?['event_id']?.toString() ?? '';
       if (committedEventId.isNotEmpty) {
         _seenGiftEventIds.add(committedEventId);
@@ -11579,6 +11870,10 @@ class _RoomScreenState extends State<RoomScreen>
     // 2026-12-07): no cap on recipients — every (gift x recipient)
     // pair goes out in the same Future.wait, chahe 4 log ho ya 10 ya
     // kitne bhi.
+    // Fresh press: reset the press-level Lucky win total (the strip
+    // shows the press total once, after the press lands).
+    _pressLuckyWinCoins = 0;
+    _pressLuckyWinGift = null;
     final batchTotals = <int>[];
     final results = await Future.wait<bool>([
       for (final gift in gifts)
@@ -11612,6 +11907,39 @@ class _RoomScreenState extends State<RoomScreen>
     // Count climbs live the moment the press lands.
     setState(() => _giftComboTotal += sentCopies);
     _startGiftComboTimer();
+    // Big live send count (video-style): the running total shows as a
+    // big number in the screen centre (30 -> "30", 50 -> "50").
+    _flashLiveSendCount();
+    // Lucky win strip for this press (video-style blue strip).
+    if (_pressLuckyWinCoins > 0) {
+      final singleReceiver = recipientIds.length == 1
+          ? membersBySeat.values.firstWhere(
+              (member) => member['user_id']?.toString() == recipientIds.first,
+              orElse: () => <String, dynamic>{},
+            )
+          : null;
+      final receiverLabel = recipientIds.length > 1
+          ? 'All mics'
+          : (singleReceiver?['display_name'] ??
+                  singleReceiver?['name'] ??
+                  singleReceiver?['nickname'] ??
+                  (recipientIds.first == widget.state.userId
+                      ? widget.state.displayName
+                      : recipientIds.first))
+              .toString();
+      _showLuckySendStrip(
+        senderName: widget.state.displayName,
+        senderAvatarUrl: widget.state.avatarKey != null && widget.state.avatarKey!.isNotEmpty
+            ? widget.state.backend.fileUrl(widget.state.avatarKey!)
+            : null,
+        receiverLabel: receiverLabel,
+        gift: _pressLuckyWinGift ?? gifts.first,
+        comboCount: sentCopies,
+        winCoins: _pressLuckyWinCoins,
+      );
+      _pressLuckyWinCoins = 0;
+      _pressLuckyWinGift = null;
+    }
     // One summary snackbar for the whole press (not one per send).
     final chargedTotal = batchTotals.fold<int>(0, (sum, value) => sum + value);
     final firstGift = gifts.first;
@@ -12665,6 +12993,12 @@ class _RoomScreenState extends State<RoomScreen>
                       TopBannerKind.event,
                   rocketLevel: _currentTopBanner!['rocket_level'] as int?,
                   avatarUrl: _currentTopBanner!['avatar_url']?.toString(),
+                  winCoins: _currentTopBanner!['win_coins'] as int?,
+                  multiplier: _currentTopBanner!['multiplier'] as int?,
+                  giftName: _currentTopBanner!['gift_name']?.toString(),
+                  senderName: _currentTopBanner!['sender_name']?.toString(),
+                  senderLevelLabel:
+                      _currentTopBanner!['sender_level_label']?.toString(),
                   onTap: _currentTopBanner!['room_id']?.toString().isNotEmpty ==
                           true
                       ? () => _onTopBannerTap(
@@ -13637,6 +13971,47 @@ class _RoomScreenState extends State<RoomScreen>
                       activeGiftRibbon?['gift_name']?.toString() ?? 'Gift',
                   ribbonUrl:
                       activeGiftRibbon?['ribbon_url']?.toString(),
+                ),
+              ),
+            ),
+          // Lucky send strip (video-style, Vinay 2026-12-08): bright
+          // blue strip above the gift ribbon — sender + "All mics",
+          // gift + big ×N, red-gold "+coins" + receive (dismiss).
+          if (_luckySendStrip != null && effectsEnabled && giftBannerEnabled)
+            Positioned(
+              left: 10,
+              right: 10,
+              bottom: 290,
+              child: _buildLuckySendStrip(),
+            ),
+          // Big live send count (video-style, Vinay 2026-12-08): the
+          // running sent-gift total as a big number in the screen centre
+          // (30 -> "30", 50 -> "50"). IgnorePointer — it never blocks
+          // taps on the room below.
+          if (_showLiveSendCount && _giftComboTotal > 0)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Center(
+                  child: Text(
+                    '$_giftComboTotal',
+                    style: const TextStyle(
+                      fontSize: 96,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF4FC3F7),
+                      shadows: [
+                        Shadow(
+                          color: Color(0xFFFFD700),
+                          blurRadius: 2,
+                          offset: Offset(2, 2),
+                        ),
+                        Shadow(
+                          color: Colors.black,
+                          blurRadius: 12,
+                          offset: Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),

@@ -35,6 +35,11 @@ class TopRoomBanner extends StatelessWidget {
     this.rocketLevel,
     this.avatarUrl,
     this.onTap,
+    this.winCoins,
+    this.multiplier,
+    this.giftName,
+    this.senderName,
+    this.senderLevelLabel,
   });
 
   /// The banner message, e.g. "Rahul sent Crown to Priya".
@@ -54,6 +59,17 @@ class TopRoomBanner extends StatelessWidget {
 
   /// Tap handler for cross-room banners (null = not tappable).
   final VoidCallback? onTap;
+
+  /// Rich Lucky win fields (video-style banner, Vinay 2026-12-08):
+  /// when [kind] is lucky and [winCoins] is set, the banner renders
+  /// the rich layout — winner DP + name + level, "Win X by sending
+  /// [giftName]", and a big gold "×N Times" on the right — instead of
+  /// the plain text ribbon. Null = plain text banner (unchanged).
+  final int? winCoins;
+  final int? multiplier;
+  final String? giftName;
+  final String? senderName;
+  final String? senderLevelLabel;
 
   /// Gradient colours per kind (Oyaar video, Vinay 2026-11-22).
   static const Map<TopBannerKind, List<Color>> kindGradients = {
@@ -98,6 +114,135 @@ class TopRoomBanner extends StatelessWidget {
         ? rocketGradientForLevel(rocketLevel!)
         : kindGradients[kind] ?? kindGradients[TopBannerKind.event]!;
     final label = kindLabels[kind];
+    // Rich Lucky win layout (video-style, Vinay 2026-12-08): purple-gold
+    // banner with winner DP + name + level, "Win X by sending [gift]",
+    // and a big gold "×N Times" on the right. No "Pro" badge — VybeD has
+    // no Pro tier; the multiplier is the prominent number.
+    if (kind == TopBannerKind.lucky && winCoins != null) {
+      final rich = Container(
+        key: const Key('top-room-banner-lucky-rich'),
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            colors: [Color(0xFF8E24AA), Color(0xFFFFB300)],
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+          ),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xFFFFD700), width: 2),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.45),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: const [
+                Icon(
+                  Icons.emoji_events_rounded,
+                  size: 13,
+                  color: Color(0xFFFFD700),
+                ),
+                SizedBox(width: 4),
+                Text(
+                  'WIN',
+                  style: TextStyle(
+                    color: Color(0xFFFFD700),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 2,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            Row(
+              children: [
+                if (avatarUrl != null && avatarUrl!.isNotEmpty) ...[
+                  CircleAvatar(
+                    radius: 16,
+                    backgroundImage: NetworkImage(avatarUrl!),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                if (senderName != null && senderName!.isNotEmpty)
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        senderName!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      if (senderLevelLabel != null &&
+                          senderLevelLabel!.isNotEmpty)
+                        Text(
+                          senderLevelLabel!,
+                          style: const TextStyle(
+                            color: Color(0xFFFFD700),
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                    ],
+                  ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Win $winCoins by sending ${giftName ?? 'a gift'}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '×${multiplier ?? 0}',
+                      style: const TextStyle(
+                        color: Color(0xFFFFD700),
+                        fontSize: 20,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    const Text(
+                      'Times',
+                      style: TextStyle(
+                        color: Color(0xFFFFD700),
+                        fontSize: 9,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+      if (onTap == null) return rich;
+      return GestureDetector(onTap: onTap, child: rich);
+    }
     // Ribbon-style banner (Vinay, 2026-11-22 12:31 IST: "Thoda
     // rebbon benner hai to isme design bhi add kar ek dum simple
     // mat rakh") — NOT plain: ornate gold border, glossy highlight
