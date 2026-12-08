@@ -10,7 +10,7 @@ void main() {
     expect(room, contains('await widget.state.backend.leaveRoom('));
     expect(room, contains('Future<void> _disconnectRoomRuntime()'));
     expect(room, contains('await current?.setMicPublished(false)'));
-    expect(room, contains('await current.setCameraPublished(false)'));
+    expect(room, contains('await current?.setCameraPublished(false)'));
     expect(room, contains('await current?.leave()'));
     expect(room, contains('await roomForegroundService.stop()'));
 
