@@ -1488,12 +1488,21 @@ class _RoomScreenState extends State<RoomScreen>
       // Charm counter: count every gift once (deduped by event id), even
       // the local user's own sends (the animation is skipped for those,
       // but the charm still counts for the receiver).
+      // Lucky 20% rule (Mr. Wrong, 2026-12-09): a Lucky gift counts only
+      // 20% toward the seat-heart charm counter, like diamonds, ranking
+      // and Rocket. The server sends is_lucky on every gift event.
       final charmReceiverId = event['receiver_user_id']?.toString() ?? '';
       final charmCoinCost =
           int.tryParse(event['coin_cost']?.toString() ?? '') ?? 0;
       final charmCount =
           (int.tryParse(event['count']?.toString() ?? '') ?? 1).clamp(1, 7777);
-      _recordCharm(charmReceiverId, charmCoinCost * charmCount);
+      final charmTotal = charmCoinCost * charmCount;
+      final isLuckyCharmGift =
+          event['is_lucky'] == true || event['is_lucky'] == 1;
+      _recordCharm(
+        charmReceiverId,
+        isLuckyCharmGift ? charmTotal ~/ 5 : charmTotal,
+      );
       // The sender already plays the animation immediately after the
       // successful send response. Do not play the same event twice locally.
       if (event['sender_user_id']?.toString() == widget.state.userId) continue;
@@ -2071,6 +2080,8 @@ class _RoomScreenState extends State<RoomScreen>
   /// Records charm for a gift receiver while the Charm counter is ON.
   /// Charm = the gift's coin cost (1 coin = 1 charm). Only counts gifts
   /// that arrive while the counter is on (live/current-session counter).
+  /// Lucky gifts count only 20% (Mr. Wrong, 2026-12-09) — the caller
+  /// already applies the 20% before calling here.
   void _recordCharm(String receiverId, int coinCost, {bool coinGift = true}) {
     if (!charmCounterEnabled) return;
     if (charmCounterScope == 'coin' && !coinGift) return;

@@ -37,6 +37,27 @@ import {
 
 export const ROCKET_MEDAL_SERIES = "rocket";
 
+/// Lucky 20% rule (Mr. Wrong, 2026-12-09): a Lucky gift counts only 20%
+/// of its coin cost toward Rocket totals/exp and the Top-gifters list.
+/// gift_events.is_lucky is set at send time (see src/index.js); older
+/// rows default to 0 and keep counting at full value. Same try/catch
+/// migration pattern as the gift_events ensures in src/index.js.
+async function ensureGiftEventsLuckyColumn(db) {
+  try {
+    await db.prepare(
+      "ALTER TABLE gift_events ADD COLUMN is_lucky INTEGER NOT NULL DEFAULT 0",
+    ).run();
+  } catch (_) {
+    // Column already exists on databases created after the Lucky 20% launch.
+  }
+}
+
+/// Effective gift value for Rocket totals: 20% of coin_cost for Lucky
+/// gifts, full coin_cost otherwise. coin_cost is an integer, so
+/// coin_cost/5 is exact integer division (100 -> 20).
+const effectiveGiftCoinCost = (alias) =>
+  `CASE WHEN COALESCE(${alias}.is_lucky,0)=1 THEN CAST(${alias}.coin_cost/5 AS INTEGER) ELSE ${alias}.coin_cost END`;
+
 /// Rocket glow colour, matching MedalSeries.rocket in the app.
 export const ROCKET_MEDAL_COLOR = "#69C9FF";
 
@@ -91,8 +112,9 @@ export async function ensureRocketMedalSchema(db) {
 export async function rocketLevelReached(db, roomId) {
   const room = String(roomId ?? "").trim();
   if (!room) return null;
+  await ensureGiftEventsLuckyColumn(db);
   const totalRow = await db.prepare(
-    "SELECT COALESCE(SUM(coin_cost),0) AS lifetime_total FROM gift_events WHERE room_id=?",
+    `SELECT COALESCE(SUM(${effectiveGiftCoinCost("g")}),0) AS lifetime_total FROM gift_events g WHERE g.room_id=?`,
   ).bind(room).first();
   const lifetimeTotal = Number(totalRow?.lifetime_total ?? 0);
   let reached = null;
@@ -111,10 +133,11 @@ export async function topRocketGifters(db, roomId, limit = 3) {
   if (!room) return [];
   const safeLimit = Math.max(0, Math.min(20, Number(limit) || 0));
   if (safeLimit === 0) return [];
+  await ensureGiftEventsLuckyColumn(db);
   const rows = await db.prepare(
     `SELECT g.sender_user_id AS user_id,
             COALESCE(u.display_name,'User') AS display_name,
-            SUM(g.coin_cost) AS sent_coins,
+            SUM(${effectiveGiftCoinCost("g")}) AS sent_coins,
             COUNT(*) AS gift_count
        FROM gift_events g
        LEFT JOIN users u ON u.id=g.sender_user_id

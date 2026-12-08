@@ -4,8 +4,11 @@
 // Expected return ~2.0x the gift cost. Jackpots are random, never fixed
 // to one person. Combo and Lucky Win are SEPARATE: the combo only sets
 // the quantity; the win is one roll per gift event, on that event's
-// total cost. The receiver still gets diamonds as usual, and the win
-// does NOT inflate the Rocket total or ranking (those follow coin_cost).
+// total cost. Lucky 20% rule (Mr. Wrong, 2026-12-09): the receiver gets
+// only 20% of a Lucky gift's total cost as diamonds (100 coins -> 20
+// diamonds), and only 20% counts toward room ranking, Rocket totals/exp
+// and charm. The win itself goes to the sender in full and never
+// inflates any total.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -196,10 +199,11 @@ test("a Lucky gift's win is a table multiplier on the total cost, paid to the se
   const total = Number(sent.body.gift_total_cost);
   assert.ok(MULTIPLIERS.has(multiplier), `multiplier ${multiplier} is not in the table`);
   assert.equal(win, total * multiplier);
-  // Sender paid the total, then won the win back; receiver got the total
-  // in diamonds — the win does not change what the receiver gets.
+  // Sender paid the total, then won the win back; the receiver gets only
+  // 20% of a Lucky gift's total as diamonds (Mr. Wrong, 2026-12-09) —
+  // the win does not change what the receiver gets.
   assert.equal(wallet(fx, "win-sender").coins, 100000 - total + win);
-  assert.equal(wallet(fx, "win-receiver").diamonds, total);
+  assert.equal(wallet(fx, "win-receiver").diamonds, Math.floor(total / 5));
   // The event records the win, and its coin_cost stays the gift total
   // (the win never inflates the Rocket total or ranking).
   const event = fx.sqlite.prepare("SELECT coin_cost, lucky_multiplier, lucky_win_coins FROM gift_events WHERE room_id=?").get(roomId);
@@ -233,7 +237,9 @@ test("a Lucky combo win is on the combo total, not the unit price", async () => 
   assert.equal(total, Number(sent.body.gift_cost) * 7);
   assert.equal(win, total * multiplier);
   assert.equal(wallet(fx, "win-sender").coins, 100000 - total + win);
-  assert.equal(wallet(fx, "win-receiver").diamonds, total);
+  // Lucky combo: the receiver gets 20% of the combo total (7 x 30 = 210
+  // coins -> 42 diamonds), not the full total.
+  assert.equal(wallet(fx, "win-receiver").diamonds, Math.floor(total / 5));
 });
 
 test("the room gift-events feed returns the Lucky win fields", async () => {
@@ -251,4 +257,75 @@ test("the room gift-events feed returns the Lucky win fields", async () => {
   assert.equal(feed.body.events.length, 1);
   assert.equal(feed.body.events[0].lucky_multiplier, Number(sent.body.lucky_multiplier));
   assert.equal(feed.body.events[0].lucky_win_coins, Number(sent.body.lucky_win_coins));
+});
+
+test("Lucky 20% rule (Mr. Wrong, 2026-12-09): receiver gets 20% diamonds, sender still pays 100%", async () => {
+  const fx = await fixture();
+  await makeUser(fx, "rule-sender", { coins: 100000 });
+  await makeUser(fx, "rule-receiver", { coins: 0 });
+  const roomId = await makeRoom(fx, "rule-sender");
+  await joinRoom(fx, roomId, "rule-sender");
+  await joinRoom(fx, roomId, "rule-receiver");
+
+  // 100 coins of Lucky gift: example from the order — receiver gets 20.
+  const sent = await sendGift(fx, roomId, "rule-sender", "rule-receiver", { giftId: "glass-rose" });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  const total = Number(sent.body.gift_total_cost);
+  const win = Number(sent.body.lucky_win_coins);
+  assert.equal(total, 30);
+  // Sender paid the full 100% (30), then won the win back in full.
+  assert.equal(wallet(fx, "rule-sender").coins, 100000 - total + win);
+  // Receiver got only 20% (6 diamonds), never the win.
+  assert.equal(wallet(fx, "rule-receiver").diamonds, 6);
+  const event = fx.sqlite.prepare("SELECT coin_cost, is_lucky FROM gift_events WHERE room_id=?").get(roomId);
+  assert.equal(event.coin_cost, total);
+  assert.equal(event.is_lucky, 1);
+});
+
+test("Lucky 20% rule: room ranking, rocket totals and diamonds history count only 20% for Lucky gifts", async () => {
+  const fx = await fixture();
+  await makeUser(fx, "rank-sender-lucky", { coins: 100000 });
+  await makeUser(fx, "rank-sender-normal", { coins: 100000 });
+  await makeUser(fx, "rank-receiver", { coins: 0 });
+  const roomId = await makeRoom(fx, "rank-sender-lucky");
+  await joinRoom(fx, roomId, "rank-sender-lucky");
+  await joinRoom(fx, roomId, "rank-sender-normal");
+  await joinRoom(fx, roomId, "rank-receiver");
+
+  const lucky = await sendGift(fx, roomId, "rank-sender-lucky", "rank-receiver", { giftId: "glass-rose" });
+  assert.equal(lucky.status, 200, JSON.stringify(lucky.body));
+  assert.equal(Number(lucky.body.gift_total_cost), 30);
+  const normal = await sendGift(fx, roomId, "rank-sender-normal", "rank-receiver", { giftId: "rose" });
+  assert.equal(normal.status, 200, JSON.stringify(normal.body));
+  assert.equal(Number(normal.body.gift_total_cost), 100);
+
+  // Receiver diamonds: 6 (Lucky 20%) + 100 (normal 100%) = 106.
+  assert.equal(wallet(fx, "rank-receiver").diamonds, 106);
+  // Diamonds history shows what was actually received: 6 for Lucky.
+  const diamonds = await fx.request("/api/wallet/diamonds/history?user_id=rank-receiver", { userId: "rank-receiver" });
+  assert.equal(diamonds.status, 200, JSON.stringify(diamonds.body));
+  assert.equal(diamonds.body.current_diamonds, 106);
+  const byGift = new Map(diamonds.body.gifts.map((row) => [row.gift_id, row.diamonds]));
+  assert.equal(byGift.get("glass-rose"), 6);
+  assert.equal(byGift.get("rose"), 100);
+
+  // Room ranking (lifetime + daily, the same totals the Rocket runs
+  // on): Lucky 30 counts as 6, normal 100 counts as 100.
+  const ranking = await fx.request(`/api/rooms/${roomId}/gift-ranking?period=lifetime`, { userId: "rank-sender-lucky" });
+  assert.equal(ranking.status, 200, JSON.stringify(ranking.body));
+  assert.equal(ranking.body.lifetime_total, 106);
+  assert.equal(ranking.body.daily_total, 106);
+  assert.deepEqual(
+    ranking.body.ranking.map((row) => [row.user_id, row.sent_coins]),
+    [["rank-sender-normal", 100], ["rank-sender-lucky", 6]],
+  );
+
+  // The gift-events feed carries is_lucky so the app's seat-heart
+  // charm counter can count 20% for the Lucky gift.
+  const feed = await fx.request(`/api/rooms/${roomId}/gift-events`, { userId: "rank-receiver" });
+  assert.equal(feed.status, 200, JSON.stringify(feed.body));
+  assert.equal(feed.body.events.length, 2);
+  const feedByGift = new Map(feed.body.events.map((row) => [row.gift_id, row.is_lucky]));
+  assert.equal(feedByGift.get("glass-rose"), true);
+  assert.equal(feedByGift.get("rose"), false);
 });

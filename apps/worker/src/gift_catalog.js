@@ -1,6 +1,9 @@
 // Lucky win (Vinay, 2026-11-22): ONE shared chance table for ALL Lucky
 // gifts. When a Lucky gift is sent, the SENDER may win a multiple of the
-// gift cost in in-app coins (the receiver still gets diamonds as usual).
+// gift cost in in-app coins (the win goes to the sender in full, any
+// multiplier). The receiver gets only 20% of a Lucky gift's cost as
+// diamonds (Mr. Wrong, 2026-12-09: 100 coins -> 20 diamonds), and only
+// 20% counts toward room ranking, Rocket totals/exp and charm.
 // 0x = no win (35%, Vinay), 1x = ~50% (Vinay), up to 1000x = 1 in 15,000
 // (Vinay). Expected return ~2.0x the gift cost, so users actually win
 // (Vinay: "User ki winning honi bhi chahiye", "Agar sirf loss hi hoga
