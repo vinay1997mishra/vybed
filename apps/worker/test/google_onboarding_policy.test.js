@@ -6,6 +6,7 @@ const worker = await readFile(new URL("../src/index.js", import.meta.url), "utf8
 const schema = await readFile(new URL("../schema.sql", import.meta.url), "utf8");
 const appState = await readFile(new URL("../../mobile/lib/app/app_state.dart", import.meta.url), "utf8");
 const loginScreen = await readFile(new URL("../../mobile/lib/screens/login_screen.dart", import.meta.url), "utf8");
+const localization = await readFile(new URL("../../mobile/lib/i18n/vybed_localization.dart", import.meta.url), "utf8");
 
 test("Google onboarding state is durable and defaults existing accounts to direct login", () => {
   assert.match(worker, /profile_setup_required INTEGER NOT NULL DEFAULT 0/);
@@ -29,5 +30,8 @@ test("guest login remains unavailable and Google onboarding is not silently auto
   assert.doesNotMatch(appState, /attemptLightweightAuthentication\(\)/);
   assert.doesNotMatch(loginScreen, /Guest Login|Continue as Guest/i);
   assert.match(loginScreen, /login-language-selector/);
-  assert.match(loginScreen, /Continue with Google/);
+  // The Google button label is localized: the login screen references the
+  // `continue_google` key and the English text lives in the localization file.
+  assert.match(loginScreen, /continue_google/);
+  assert.match(localization, /'continue_google': 'Continue with Google'/);
 });

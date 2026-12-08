@@ -18,9 +18,16 @@ void main() {
     expect(login, isNot(contains('signInWithEmail')));
     expect(login, isNot(contains('startEmailOtp')));
     expect(login, isNot(contains('verifyEmailOtp')));
-    expect(login, contains('Continue with Google'));
+    expect(login, contains('continue_google'));
     expect(login, contains('login-language-selector'));
     expect(login, contains('darkVibeXText('));
+
+    final localization =
+        File('lib/i18n/vybed_localization.dart').readAsStringSync();
+    expect(
+      localization,
+      contains("'continue_google': 'Continue with Google'"),
+    );
 
     final appState = File('lib/app/app_state.dart').readAsStringSync();
     expect(appState, isNot(contains('signInWithEmail')));
