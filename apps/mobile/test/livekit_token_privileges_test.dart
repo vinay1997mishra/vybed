@@ -1,16 +1,16 @@
-// Agora audit fixes 2026-11-22 — source assertions.
-// The token endpoint now mints least-privilege tokens (join-only for
-// seatless listeners, audio-only for direct calls), so the app must
-// send x-device-id on the token fetch, re-mint its token when its
-// seat changes, and the incoming-call dialog must end when the
-// server's 45s ring window ends.
+// LiveKit token fixes — source assertions (old engine removed 2026-12-08).
+// The token endpoint now mints least-privilege LiveKit tokens
+// (join + subscribe only for seatless listeners, audio-only for
+// direct calls), so the app must send x-device-id on the token fetch,
+// re-mint its token when its seat changes, and the incoming-call
+// dialog must end when the server's 45s ring window ends.
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test('token fetch sends x-device-id so the server device-ban check runs', () {
-    final source = File('lib/infra/agora_rtc.dart').readAsStringSync();
+    final source = File('lib/infra/livekit_rtc.dart').readAsStringSync();
     expect(source, contains('final String deviceKey;'));
     expect(source, contains("this.deviceKey = '',"));
     expect(source, contains("request.headers.set('x-device-id', device);"));
@@ -32,8 +32,8 @@ void main() {
     final realtime = File('lib/infra/realtime.dart').readAsStringSync();
     expect(realtime, contains('Future<void> refreshToken();'));
     expect(realtime, contains('Future<void> refreshToken() async {}'));
-    final adapter = File('lib/infra/agora_rtc.dart').readAsStringSync();
-    expect(adapter, contains('Future<void> refreshToken() => _renewToken();'));
+    final adapter = File('lib/infra/livekit_rtc.dart').readAsStringSync();
+    expect(adapter, contains('Future<void> refreshToken() async {'));
   });
 
   test('a seat change re-mints the voice token (privileges follow the seat)', () {

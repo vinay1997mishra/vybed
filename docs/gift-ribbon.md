@@ -39,7 +39,7 @@ is part of the banner.
   - `GET /api/rooms/:id/gift-events`: each event carries
     `sender_vip_level` + `gift_ribbon` (+ `sender_name` /
     `receiver_name` / `gift_name`, already present). Other members learn
-    the ribbon from this feed (polling + the Agora live-gift path,
+    the ribbon from this feed (polling + the LiveKit live-gift path,
     which re-verifies the event from this feed).
 - **Dart** — `apps/mobile/lib/vip/vip_visual_assets.dart` (tier data,
   `giftRibbonUrlForVipLevel()` with the basic-tier fallback,
@@ -56,7 +56,7 @@ is part of the banner.
   `_showGiftRibbon()` sets `activeGiftRibbon` (4 s timer) and the build
   renders `GiftRibbonBanner` above the existing gift-effect bar
   (`Key('room-gift-ribbon')`). Wired at all three gift display call
-  sites — the gift-events poll (`_loadRoomGiftEvents`), the live Agora
+  sites — the gift-events poll (`_loadRoomGiftEvents`), the live LiveKit
   gift handler (`_handleLiveGiftEvent`), and the sender side
   (`_sendGiftByDefinition`, from the send response) — each time AFTER
   the gift video/GLB dialog, so the banner also shows for video gifts.

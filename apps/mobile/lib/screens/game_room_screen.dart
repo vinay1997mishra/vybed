@@ -8,7 +8,8 @@ import '../utils/nav_guard.dart';
 import '../utils/public_user_id.dart';
 import '../background/room_permission_bridge.dart';
 import '../infra/backend_api.dart';
-import '../infra/agora_rtc.dart';
+import '../infra/realtime.dart';
+import '../infra/voice_factory.dart';
 import '../infra/local_message_cache.dart';
 import '../ui/tinni_style.dart';
 import '../h5/h5_page.dart';
@@ -233,7 +234,7 @@ class _SharedGameRoomScreenState extends State<SharedGameRoomScreen> {
   Map<String, dynamic>? data;
   List<Map<String, dynamic>> chat = const <Map<String, dynamic>>[];
   Timer? timer;
-  AgoraRtcAdapter? rtc;
+  RtcAdapter? rtc;
   bool tapping = false;
   bool sendingChat = false;
   bool muted = true;
@@ -297,7 +298,7 @@ class _SharedGameRoomScreenState extends State<SharedGameRoomScreen> {
       return;
     }
 
-    final adapter = AgoraRtcAdapter(
+    final adapter = createVoiceAdapter(
       apiBase: Uri.parse(BackendApi.origin),
       channelType: 'game',
       deviceKey: BackendApi.deviceKey ?? '',

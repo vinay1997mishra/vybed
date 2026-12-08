@@ -233,7 +233,7 @@ class MainActivity : FlutterActivity() {
     }
 
     // BLUETOOTH_CONNECT, checked on its own (Android audit 2026-11-22):
-    // on Android 12+ Agora routes Bluetooth headsets only with this
+    // on Android 12+ LiveKit routes Bluetooth headsets only with this
     // permission, and the old hasVoiceRoomPermissions() never looked
     // at it — a user who granted the mic long ago was never
     // re-prompted for Bluetooth, so headset audio silently failed.

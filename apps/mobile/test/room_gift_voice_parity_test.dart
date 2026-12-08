@@ -83,15 +83,18 @@ void main() {
     expect(source, contains('required String videoKey'));
   });
 
-  test('gift events use Agora reliable room-wide data delivery', () {
-    final rtc = File('lib/infra/agora_rtc.dart').readAsStringSync();
+  test('gift events use LiveKit reliable room-wide data delivery', () {
+    final rtc = File('lib/infra/livekit_rtc.dart').readAsStringSync();
     final room = File('lib/screens/room_screen.dart').readAsStringSync();
     expect(rtc, contains('publishGiftEvent('));
-    expect(rtc, contains('ordered: true'));
-    expect(rtc, contains('sendStreamMessage('));
+    expect(rtc, contains("topic: 'gift'"));
+    expect(rtc, contains('publishData('));
+    expect(rtc, contains('reliable: true'));
+    expect(rtc, contains('DataReceivedEvent'));
+    expect(rtc, contains('LiveKitGiftEvent'));
     expect(room, contains('_rtcGiftSubscription'));
     expect(room, contains('_handleLiveGiftEvent('));
-    expect(room, contains('senderIdentity: event.senderAccount'));
+    expect(room, contains('senderIdentity: event.senderIdentity'));
     expect(room, contains('eventId: eventId'));
     expect(room, contains("candidate['sender_user_id']?.toString() == senderIdentity"));
   });
@@ -112,7 +115,7 @@ void main() {
     expect(source, contains("if (event['sender_user_id']?.toString() == widget.state.userId) continue;"));
   });
 
-  test('all voice surfaces use Agora and retain speaker controls', () {
+  test('all voice surfaces use LiveKit and retain speaker controls', () {
     final party = File('lib/screens/room_screen.dart').readAsStringSync();
     final direct = File('lib/screens/direct_call_screen.dart').readAsStringSync();
     final game = File('lib/screens/game_room_screen.dart').readAsStringSync();
@@ -122,19 +125,19 @@ void main() {
     expect(party, contains('setSpeakerphoneOn(next)'));
     expect(direct, contains('setSpeakerphoneOn(next)'));
     expect(game, contains('setSpeakerphoneOn(next)'));
-    expect(party, isNot(contains('LiveKitRtcAdapter')));
-    expect(direct, isNot(contains('LiveKitRtcAdapter')));
-    expect(game, isNot(contains('LiveKitRtcAdapter')));
+    expect(party, isNot(contains('AgoraRtcAdapter')));
+    expect(direct, isNot(contains('AgoraRtcAdapter')));
+    expect(game, isNot(contains('AgoraRtcAdapter')));
+    expect(party, contains('LiveKitRtcAdapter'));
+    final factory = File('lib/infra/voice_factory.dart').readAsStringSync();
+    expect(factory, contains('LiveKitRtcAdapter'));
+    expect(factory, isNot(contains('AgoraRtcAdapter')));
   });
 
-  test('Agora speaking levels use SDK volume indication', () {
-    final source = File('lib/infra/agora_rtc.dart').readAsStringSync();
-    expect(source, contains('enableAudioVolumeIndication('));
-    expect(source, contains('interval: 200'));
-    expect(source, contains('smooth: 3'));
-    expect(source, contains('reportVad: true'));
-    expect(source, contains('onAudioVolumeIndication'));
-    expect(source, contains('(speaker.volume ?? 0) / 255.0'));
+  test('LiveKit speaking levels use active speakers', () {
+    final source = File('lib/infra/livekit_rtc.dart').readAsStringSync();
+    expect(source, contains('room.activeSpeakers'));
+    expect(source, contains('next[identity] = 0.6'));
     expect(source, contains('speakingLevelsListenable'));
   });
 
@@ -227,7 +230,7 @@ void main() {
     expect(send, contains('Lucky win! You won \$luckyWinCoins coins'));
 
     // The win banner helper exists and is wired into both receiver
-    // paths (the 3s poll and the Agora live event), so every member
+    // paths (the 3s poll and the LiveKit live event), so every member
     // sees the win when the gift plays.
     expect(room, contains('void _showLuckyWinAnnouncement('));
     expect(room, contains("event['lucky_win_coins']"));

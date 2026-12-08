@@ -20,6 +20,20 @@ abstract interface class RtcAdapter {
   /// Re-mint the voice token now (e.g. the user's seat changed, and
   /// the server mints different privileges per seat).
   Future<void> refreshToken();
+
+  /// Publish or unpublish the local camera (live-room video stage).
+  Future<void> setCameraPublished(bool enabled);
+
+  /// Broadcast a gift event to the room over the data channel
+  /// (best-effort: the Worker gift feed is the recovery path).
+  Future<void> publishGiftEvent(Map<String, dynamic> event);
+
+  /// Route audio to the loudspeaker (or the earpiece when false).
+  /// Both engines implement it; the local adapter ignores it.
+  Future<void> setSpeakerphoneOn(bool enabled);
+
+  /// Release listeners and native resources.
+  void dispose();
 }
 
 class LocalRtcAdapter implements RtcAdapter {
@@ -71,5 +85,15 @@ class LocalRtcAdapter implements RtcAdapter {
   @override
   Future<void> refreshToken() async {}
 
+  @override
+  Future<void> setSpeakerphoneOn(bool enabled) async {}
+
+  @override
+  Future<void> setCameraPublished(bool enabled) async {}
+
+  @override
+  Future<void> publishGiftEvent(Map<String, dynamic> event) async {}
+
+  @override
   void dispose() => _speakingLevels.dispose();
 }

@@ -3,7 +3,7 @@
 // grant: hasVoiceRoomPermissions() checked RECORD_AUDIO alone and
 // requestVoiceRoomPermissions() early-returned true once the mic was
 // granted, so a user who granted the mic earlier was never re-prompted
-// for Bluetooth on Android 12+ and Agora headset routing silently
+// for Bluetooth on Android 12+ and LiveKit headset routing silently
 // failed. Native Kotlin cannot run in flutter test, so the checks
 // below assert on the MainActivity source itself.
 import 'dart:io';

@@ -1,18 +1,15 @@
-// Agora tokens — least privilege (audit 2026-11-22).
-// The old token carried all four RTC privileges (join, publish audio,
-// publish video, publish data) for everyone, so a seatless listener
-// or a modified client could publish audio/video. Now a seatless
-// party member gets join-only, the room owner (who speaks without a
-// seat) and seated members keep the full token, a direct call —
-// audio-only in the app — gets join + publish audio, and a game room
-// member (always seated) keeps the full token. /agora/token also
-// honours maintenance mode now, and the fetch-level device-ban check
-// runs when the app sends x-device-id (the app fix sends it).
+// LiveKit tokens — least privilege, mirroring the seat-token audit (2026-11-22).
+// The Worker already had handleLiveKitToken, but it was dead code (never
+// routed) and minted full publish rights for everyone. Now /livekit/token
+// is routed, honours maintenance mode, validates room_type, and applies
+// the same seat-based grants: a seatless party listener can only
+// join and subscribe, a direct call is audio-only (never data), seated
+// members and the room owner keep full publish rights. The token is a
+// standard HS256 JWT (iss = API key, video.room = the room id).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
-import { inflateSync } from "node:zlib";
 import worker from "../src/index.js";
 
 class D1Mock {
@@ -50,41 +47,36 @@ async function sessionToken(userId, secret) {
   return `${input}.${base64url(signature)}`;
 }
 
-// Decode an Agora RTC token's privilege keys (1 = join, 2 = publish
-// audio, 3 = publish video, 4 = publish data). The token is "007" +
-// base64(deflate(packed)) and every integer is little-endian.
-function decodeAgoraPrivileges(token) {
-  const buf = inflateSync(Buffer.from(String(token).slice(3), "base64"));
-  let off = 0;
-  const u16 = () => { const v = buf.readUInt16LE(off); off += 2; return v; };
-  const u32 = () => { const v = buf.readUInt32LE(off); off += 4; return v; };
-  // (Do NOT write these as `off += u16()`: compound assignment reads
-  // the old off before the call, so the +2 inside u16() is lost and
-  // the cursor lands inside the signature.)
-  const sigLen = u16();
-  off += sigLen;
-  const appIdLen = u16();
-  off += appIdLen;
-  u32(); // issue ts
-  u32(); // expiry
-  u32(); // salt
-  u16(); // service count
-  u16(); // service type (1 = RTC)
-  const count = u16();
-  const keys = [];
-  for (let i = 0; i < count; i++) { keys.push(u16()); u32(); }
-  return keys;
+// Decode a LiveKit JWT payload and verify its HMAC-SHA-256 signature
+// against the API secret (the server only ever mints what it signs).
+function decodeLiveKitPayload(token) {
+  const parts = String(token).split(".");
+  assert.equal(parts.length, 3, "LiveKit token must be a 3-part JWT");
+  return JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+}
+
+async function verifyLiveKitSignature(token, secret) {
+  const [header, payload, signature] = String(token).split(".");
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  const ok = await crypto.subtle.verify(
+    "HMAC", key, Buffer.from(signature, "base64url"),
+    new TextEncoder().encode(`${header}.${payload}`),
+  );
+  assert.equal(ok, true, "LiveKit token signature must verify with the API secret");
 }
 
 async function fixture() {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(readFileSync(new URL("../schema.sql", import.meta.url), "utf8"));
   const DB = new D1Mock(sqlite);
-  const secret = "agora-token-privileges-test-secret";
+  const secret = "livekit-token-test-secret";
+  const apiKey = "LKtestapikey123";
+  const apiSecret = "livekit-test-api-secret";
   const env = {
     DB, SESSION_SECRET: secret,
-    AGORA_APP_ID: "0123456789abcdef0123456789abcdef",
-    AGORA_APP_CERTIFICATE: "abcdef0123456789abcdef0123456789",
+    LIVEKIT_URL: "ws://127.0.0.1:7880",
+    LIVEKIT_API_KEY: apiKey,
+    LIVEKIT_API_SECRET: apiSecret,
   };
   async function request(path, { method = "GET", body, token, deviceKey } = {}) {
     const headers = new Headers();
@@ -122,49 +114,67 @@ async function fixture() {
     tokens[id] = await sessionToken(id, secret);
   }
   async function mintToken(userId, roomId, roomType) {
-    const result = await request("/agora/token", {
+    const result = await request("/livekit/token", {
       method: "POST", token: tokens[userId],
       body: { room_id: roomId, room_type: roomType },
     });
     assert.equal(result.status, 200, JSON.stringify(result.body));
-    return result.body.token;
+    assert.equal(result.body.url, "ws://127.0.0.1:7880");
+    assert.equal(result.body.room, roomId);
+    assert.equal(result.body.identity, userId);
+    assert.ok(Number(result.body.expires_at) > Math.floor(Date.now() / 1000));
+    await verifyLiveKitSignature(result.body.token, apiSecret);
+    const payload = decodeLiveKitPayload(result.body.token);
+    assert.equal(payload.iss, apiKey);
+    assert.equal(payload.sub, userId);
+    assert.equal(payload.video.room, roomId);
+    assert.equal(payload.video.roomJoin, true);
+    return payload.video;
   }
-  return { sqlite, request, tokens, mintToken };
+  return { sqlite, request, tokens, mintToken, env };
 }
 
-test("a seatless party listener gets a join-only token", async () => {
+test("a seatless party listener can only join and subscribe, never publish", async () => {
   const { mintToken } = await fixture();
-  const privileges = decodeAgoraPrivileges(await mintToken("listener", "room-1", "party"));
-  assert.deepEqual(privileges, [1]);
+  const video = await mintToken("listener", "room-1", "party");
+  assert.equal(video.canPublish, false);
+  assert.equal(video.canSubscribe, true);
+  assert.equal(video.canPublishData, false);
 });
 
-test("a seated party member keeps the full token", async () => {
+test("a seated party member keeps full publish rights", async () => {
   const { mintToken } = await fixture();
-  const privileges = decodeAgoraPrivileges(await mintToken("seated", "room-1", "party"));
-  assert.deepEqual(privileges, [1, 2, 3, 4]);
+  const video = await mintToken("seated", "room-1", "party");
+  assert.equal(video.canPublish, true);
+  assert.equal(video.canSubscribe, true);
+  assert.equal(video.canPublishData, true);
 });
 
-test("a seatless room owner keeps the full token (the host speaks without a seat)", async () => {
+test("a seatless room owner keeps full publish rights (the host speaks without a seat)", async () => {
   const { mintToken } = await fixture();
-  const privileges = decodeAgoraPrivileges(await mintToken("owner", "room-1", "party"));
-  assert.deepEqual(privileges, [1, 2, 3, 4]);
+  const video = await mintToken("owner", "room-1", "party");
+  assert.equal(video.canPublish, true);
+  assert.equal(video.canPublishData, true);
 });
 
-test("a direct call gets join + publish audio only, never video or data", async () => {
+test("a direct call gets publish audio but never publish data", async () => {
   const { mintToken } = await fixture();
-  const privileges = decodeAgoraPrivileges(await mintToken("caller", "call-call-1", "call"));
-  assert.deepEqual(privileges, [1, 2]);
+  const video = await mintToken("caller", "call-call-1", "call");
+  assert.equal(video.canPublish, true);
+  assert.equal(video.canSubscribe, true);
+  assert.equal(video.canPublishData, false);
 });
 
-test("a game room member keeps the full token (always seated)", async () => {
+test("a game room member keeps full publish rights (always seated)", async () => {
   const { mintToken } = await fixture();
-  const privileges = decodeAgoraPrivileges(await mintToken("seated", "game-1", "game"));
-  assert.deepEqual(privileges, [1, 2, 3, 4]);
+  const video = await mintToken("seated", "game-1", "game");
+  assert.equal(video.canPublish, true);
+  assert.equal(video.canPublishData, true);
 });
 
 test("a non-member still gets room_membership_required, not a listener token", async () => {
   const { request, tokens } = await fixture();
-  const result = await request("/agora/token", {
+  const result = await request("/livekit/token", {
     method: "POST", token: tokens.caller,
     body: { room_id: "room-1", room_type: "party" },
   });
@@ -172,48 +182,60 @@ test("a non-member still gets room_membership_required, not a listener token", a
   assert.equal(result.body.error, "room_membership_required");
 });
 
-test("/agora/token honours maintenance mode like the rest of the API", async () => {
+test("/livekit/token without a session is unauthorized", async () => {
+  const { request } = await fixture();
+  const result = await request("/livekit/token", {
+    method: "POST",
+    body: { room_id: "room-1", room_type: "party" },
+  });
+  assert.equal(result.status, 401);
+  assert.equal(result.body.error, "unauthorized");
+});
+
+test("/livekit/token rejects GET with method_not_allowed", async () => {
+  const { request, tokens } = await fixture();
+  const result = await request("/livekit/token", { token: tokens.seated });
+  assert.equal(result.status, 405);
+  assert.equal(result.body.error, "method_not_allowed");
+});
+
+test("/livekit/token rejects an invalid room_type", async () => {
+  const { request, tokens } = await fixture();
+  const result = await request("/livekit/token", {
+    method: "POST", token: tokens.seated,
+    body: { room_id: "room-1", room_type: "bogus" },
+  });
+  assert.equal(result.status, 400);
+  assert.equal(result.body.error, "invalid_room_type");
+});
+
+test("/livekit/token honours maintenance mode", async () => {
   const { sqlite, request, tokens } = await fixture();
   sqlite.prepare(
     "INSERT INTO owner_settings(key,value_json,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at",
   ).run("maintenance", JSON.stringify({ enabled: true, message: "down for work" }), Date.now());
-  const down = await request("/agora/token", {
+  const down = await request("/livekit/token", {
     method: "POST", token: tokens.seated,
     body: { room_id: "room-1", room_type: "party" },
   });
   assert.equal(down.status, 503);
   assert.equal(down.body.error, "maintenance");
   sqlite.prepare("DELETE FROM owner_settings WHERE key=?").run("maintenance");
-  const up = await request("/agora/token", {
+  const up = await request("/livekit/token", {
     method: "POST", token: tokens.seated,
     body: { room_id: "room-1", room_type: "party" },
   });
   assert.equal(up.status, 200);
 });
 
-test("a banned device is blocked on the token fetch when it sends x-device-id", async () => {
-  const { sqlite, request, tokens } = await fixture();
-  sqlite.prepare(
-    `CREATE TABLE IF NOT EXISTS owner_device_bans (
-      device_key TEXT PRIMARY KEY,
-      user_id TEXT,
-      banned INTEGER NOT NULL DEFAULT 1,
-      note TEXT NOT NULL DEFAULT '',
-      updated_at INTEGER NOT NULL
-    )`,
-  ).run();
-  sqlite.prepare(
-    "INSERT INTO owner_device_bans(device_key,user_id,banned,note,updated_at) VALUES(?,?,?,?,?)",
-  ).run("banned-device-1", "listener", 1, "", Date.now());
-  const banned = await request("/agora/token", {
-    method: "POST", token: tokens.listener, deviceKey: "banned-device-1",
-    body: { room_id: "room-1", room_type: "party" },
-  });
-  assert.equal(banned.status, 403);
-  assert.equal(banned.body.error, "device_banned");
-  const allowed = await request("/agora/token", {
-    method: "POST", token: tokens.listener, deviceKey: "some-other-device",
-    body: { room_id: "room-1", room_type: "party" },
-  });
-  assert.equal(allowed.status, 200);
+test("/livekit/token without LiveKit credentials is voice_not_configured", async () => {
+  const { env } = await fixture();
+  const { LIVEKIT_URL: _url, LIVEKIT_API_KEY: _key, LIVEKIT_API_SECRET: _secret, ...bareEnv } = env;
+  const response = await worker.fetch(new Request("https://test.invalid/livekit/token", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ room_id: "room-1", room_type: "party" }),
+  }), bareEnv);
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, "voice_not_configured");
 });

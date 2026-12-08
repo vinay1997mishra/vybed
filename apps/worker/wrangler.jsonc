@@ -47,7 +47,8 @@
     }
   ],
   "vars": {
-    "GOOGLE_WEB_CLIENT_ID": "856668709223-rvauq6rt2he7jhgp5ns0iqohe6ovd5ph.apps.googleusercontent.com"
+    "GOOGLE_WEB_CLIENT_ID": "856668709223-rvauq6rt2he7jhgp5ns0iqohe6ovd5ph.apps.googleusercontent.com",
+    "LIVEKIT_URL": "ws://34.70.112.136:7880"
   },
   "triggers": {
     "crons": ["*/5 * * * *"]
@@ -56,6 +57,6 @@
   // Store these only as Cloudflare Worker secrets/vars, never in Git:
   //   OWNER_ADMIN_TOKEN
   //   SESSION_SECRET
-  //   AGORA_APP_ID
-  //   AGORA_APP_CERTIFICATE
+  //   LIVEKIT_API_KEY
+  //   LIVEKIT_API_SECRET
 }
