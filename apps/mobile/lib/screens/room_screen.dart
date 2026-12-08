@@ -7174,7 +7174,7 @@ class _RoomScreenState extends State<RoomScreen>
     } catch (_) {}
     try {
       if (cameraPublished) {
-        await current.setCameraPublished(false);
+        await current?.setCameraPublished(false);
       }
     } catch (_) {}
 

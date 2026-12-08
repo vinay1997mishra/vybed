@@ -83,10 +83,10 @@ class LiveKitRtcAdapter implements RtcAdapter {
     final local = room?.localParticipant;
     if (local == null) return null;
     for (final publication in local.trackPublications.values) {
-      if (publication.kind != TrackType.video) continue;
+      if (publication.kind != TrackType.VIDEO) continue;
       if (publication.isScreenShare) continue;
       final track = publication.track;
-      if (track is VideoTrack && !publication.muted) return track;
+      if (track is LocalVideoTrack && !publication.muted) return track;
     }
     return null;
   }
@@ -100,10 +100,10 @@ class LiveKitRtcAdapter implements RtcAdapter {
       final identity = participant.identity.trim();
       if (identity.isEmpty) continue;
       for (final publication in participant.trackPublications.values) {
-        if (publication.kind != TrackType.video) continue;
+        if (publication.kind != TrackType.VIDEO) continue;
         if (publication.isScreenShare) continue;
         final track = publication.track;
-        if (track is VideoTrack && !publication.muted) {
+        if (track is RemoteVideoTrack && !publication.muted) {
           result[identity] = track;
         }
       }
@@ -313,7 +313,7 @@ class LiveKitRtcAdapter implements RtcAdapter {
     if (room == null) return;
     for (final participant in room.remoteParticipants.values) {
       for (final publication in participant.trackPublications.values) {
-        if (publication.kind != TrackType.audio) continue;
+        if (publication.kind != TrackType.AUDIO) continue;
         try {
           if (enabled) {
             await publication.subscribe();
