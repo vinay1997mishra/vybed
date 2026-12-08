@@ -391,7 +391,9 @@ class _ConversationScreenState extends State<ConversationScreen> {
           content: Text(
             sendError == 'content_blocked'
                 ? 'Ye message nahi bheja ja sakta — isme mana kiya hua shabd hai.'
-                : 'Message could not be sent',
+                : sendError == 'blocked_user'
+                    ? 'You cannot message this user.'
+                    : 'Message could not be sent',
           ),
         ),
       );

@@ -71,3 +71,43 @@ class RoomKickTracker {
     return false;
   }
 }
+
+/// Kick durations (Mr. Wrong, 2026-12-09): the seat-card Kick popup asks
+/// how long the kicked user stays out of THIS room. [hours] null means
+/// Permanent — blocked until the room Block List unblocks them.
+class RoomKickDuration {
+  final String label;
+  final int? hours;
+  const RoomKickDuration(this.label, this.hours);
+}
+
+const roomKickDurations = <RoomKickDuration>[
+  RoomKickDuration('2hrs', 2),
+  RoomKickDuration('24hrs', 24),
+  RoomKickDuration('7days', 168),
+  RoomKickDuration('Permanent', null),
+];
+
+/// SnackBar text after a kick with a duration.
+String roomKickRemovedMessage(int? hours) {
+  return switch (hours) {
+    null => 'Member blocked from this room',
+    2 => 'Member removed from this room for 2 hours',
+    24 => 'Member removed from this room for 24 hours',
+    168 => 'Member removed from this room for 7 days',
+    _ => 'Member removed from this room for $hours hours',
+  };
+}
+
+/// Block List row expiry: 'Permanent', or how long a timed kick has left.
+String roomBanExpiryLabel(Map<String, dynamic> row) {
+  final expiresAt = int.tryParse(row['expires_at']?.toString() ?? '');
+  if (expiresAt == null) return 'Permanent';
+  final remaining = DateTime.fromMillisecondsSinceEpoch(expiresAt)
+      .difference(DateTime.now());
+  if (remaining.isNegative) return 'Expired';
+  if (remaining.inDays >= 1) return '${remaining.inDays}d left';
+  if (remaining.inHours >= 1) return '${remaining.inHours}h left';
+  if (remaining.inMinutes >= 1) return '${remaining.inMinutes}m left';
+  return 'Expiring soon';
+}

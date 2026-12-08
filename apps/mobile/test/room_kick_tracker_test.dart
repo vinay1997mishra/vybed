@@ -102,4 +102,49 @@ void main() {
       RoomRemovalAction.stay,
     );
   });
+
+  test('kick durations are 2hrs, 24hrs, 7days and Permanent', () {
+    expect(roomKickDurations.map((d) => d.label).toList(), [
+      '2hrs',
+      '24hrs',
+      '7days',
+      'Permanent',
+    ]);
+    expect(roomKickDurations.map((d) => d.hours).toList(), [2, 24, 168, null]);
+  });
+
+  test(
+    'roomKickRemovedMessage names the duration, Permanent means blocked',
+    () {
+      expect(
+        roomKickRemovedMessage(2),
+        'Member removed from this room for 2 hours',
+      );
+      expect(
+        roomKickRemovedMessage(24),
+        'Member removed from this room for 24 hours',
+      );
+      expect(
+        roomKickRemovedMessage(168),
+        'Member removed from this room for 7 days',
+      );
+      expect(roomKickRemovedMessage(null), 'Member blocked from this room');
+    },
+  );
+
+  test(
+    'roomBanExpiryLabel shows Permanent without expiry and time left with it',
+    () {
+      expect(roomBanExpiryLabel({}), 'Permanent');
+      expect(roomBanExpiryLabel({'expires_at': null}), 'Permanent');
+      final twoHours = DateTime.now()
+          .add(const Duration(hours: 2, minutes: 30))
+          .millisecondsSinceEpoch;
+      expect(roomBanExpiryLabel({'expires_at': twoHours}), '2h left');
+      final past = DateTime.now()
+          .subtract(const Duration(hours: 1))
+          .millisecondsSinceEpoch;
+      expect(roomBanExpiryLabel({'expires_at': past}), 'Expired');
+    },
+  );
 }

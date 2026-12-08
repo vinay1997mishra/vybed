@@ -2519,7 +2519,7 @@ class _RoomScreenState extends State<RoomScreen>
                               ),
                               title: Text(name),
                               subtitle: Text(
-                                  row['public_id']?.toString() ?? userId),
+                                  '${row['public_id']?.toString() ?? userId} • ${roomBanExpiryLabel(row)}'),
                               trailing: TextButton(
                                 onPressed: () async {
                                   final ok = await widget.state.backend
@@ -5296,9 +5296,16 @@ class _RoomScreenState extends State<RoomScreen>
                 ListTile(
                   leading: const Icon(Icons.logout_rounded),
                   title: const Text('Kick'),
+                  subtitle: const Text('Choose how long they stay out'),
                   onTap: () async {
                     Navigator.pop(actionContext);
-                    await _removeRoomMember(userId);
+                    final duration = await _showKickDurationPicker();
+                    if (duration == null) return;
+                    await _removeRoomMember(
+                      userId,
+                      ban: true,
+                      banDurationHours: duration.hours,
+                    );
                   },
                 ),
               if (!isRoomHost && !canModerate)
@@ -6217,13 +6224,42 @@ class _RoomScreenState extends State<RoomScreen>
     }
   }
 
-  Future<void> _removeRoomMember(String targetUserId, {bool ban = false}) async {
+  /// Kick durations (Mr. Wrong, 2026-12-09): the seat-card Kick asks how
+  /// long the user stays out of this room — 2hrs / 24hrs / 7days /
+  /// Permanent. Every choice is a room-only ban; Permanent lasts until
+  /// the room Block List unblocks them. Null = the picker was cancelled.
+  Future<RoomKickDuration?> _showKickDurationPicker() async {
+    if (!mounted) return null;
+    return NavGuard.showDialog<RoomKickDuration>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Kick for how long?'),
+        content: const Text(
+          'They will leave this room and cannot re-enter until the time is up. Permanent lasts until you unblock them from the Block list.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          for (final duration in roomKickDurations)
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, duration),
+              child: Text(duration.label),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _removeRoomMember(String targetUserId, {bool ban = false, int? banDurationHours}) async {
     if (!isRoomAdmin || targetUserId == widget.state.userId || targetUserId == widget.room.ownerUserId) return;
     final ok = await widget.state.backend.removeRoomMember(
       roomId: widget.room.id,
       actorUserId: widget.state.userId,
       targetUserId: targetUserId,
       ban: ban,
+      banDurationHours: banDurationHours,
     );
     if (!mounted) return;
     if (!ok) {
@@ -6233,7 +6269,7 @@ class _RoomScreenState extends State<RoomScreen>
       return;
     }
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(ban ? 'Member blocked from this room' : 'Member removed from this room')),
+      SnackBar(content: Text(ban ? roomKickRemovedMessage(banDurationHours) : 'Member removed from this room')),
     );
     await _loadRoomMembers();
   }
@@ -6974,7 +7010,7 @@ class _RoomScreenState extends State<RoomScreen>
                                     : null,
                               ),
                               title: Text(name),
-                              subtitle: Text('ID ${formatPublicUserId(row['public_id'])}'),
+                              subtitle: Text('ID ${formatPublicUserId(row['public_id'])} • ${roomBanExpiryLabel(row)}'),
                               trailing: TextButton(
                                 onPressed: () async {
                                   final ok = await widget.state.backend
