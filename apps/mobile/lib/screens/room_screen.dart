@@ -4939,8 +4939,15 @@ class _RoomScreenState extends State<RoomScreen>
   ) async {
     if (userId.isEmpty) return;
     if (userId == widget.state.userId) {
+      // Self DP in room chat: open the same self profile card as the
+      // seat tap (Mr. Wrong, 2026-12-08) — DP, name, UID, Member Group,
+      // medals, VIP box, Leave the microphone / Send gifts.
+      if (mySeat != null) {
+        await _showMySeatLeavePanel();
+        return;
+      }
       if (!mounted) return;
-      await NavGuard.push<void>(context, 
+      await NavGuard.push<void>(context,
         MaterialPageRoute<void>(
           builder: (_) => PublicProfileScreen(
             state: widget.state,
