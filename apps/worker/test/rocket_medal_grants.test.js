@@ -308,3 +308,25 @@ test("/api/medals lists earned Rocket medals with series and level", async () =>
   assert.equal(other.body.medals.filter((m) => String(m.id ?? "").startsWith("rocket-")).length, 0);
   void sqlite;
 });
+
+test("Lucky 20% rule (Mr. Wrong, 2026-12-09): a Lucky gift counts only 20% toward Rocket exp and Top gifters", async () => {
+  const { sqlite, db, addUser, addRoom, addGift } = fixture();
+  addUser("u1");
+  addUser("u2");
+  addRoom("room-a", "u1");
+  // 12,000,000 coins of Lucky gifts = only 2,400,000 Rocket exp —
+  // Lv.1 (target 12,000,000) is NOT reached.
+  sqlite.prepare(
+    "INSERT INTO gift_events(id,room_id,sender_user_id,receiver_user_id,gift_id,coin_cost,is_lucky,created_at) VALUES(?,?,?,?,?,?,?,?)",
+  ).run("lucky-1", "room-a", "u1", "receiver-user", "glass-rose", 12_000_000, 1, TS);
+  assert.equal(await rocketLevelReached(db, "room-a"), null);
+  // The same 12,000,000 as a normal gift reaches Lv.1.
+  addGift("g1", "room-a", "u2", 12_000_000);
+  assert.equal(await rocketLevelReached(db, "room-a"), 1);
+  // Top gifters: Lucky u1 counts 2,400,000, normal u2 counts 12,000,000.
+  const top = await topRocketGifters(db, "room-a", 2);
+  assert.deepEqual(
+    top.map((row) => [row.user_id, row.sent_coins]),
+    [["u2", 12_000_000], ["u1", 2_400_000]],
+  );
+});

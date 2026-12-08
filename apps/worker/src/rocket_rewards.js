@@ -1,5 +1,26 @@
 import { ensureCosmeticsSchema } from "./cosmetics.js";
 
+// Lucky 20% rule (Mr. Wrong, 2026-12-09): a Lucky gift counts only 20%
+// of its coin cost toward Rocket totals/exp. gift_events.is_lucky is set
+// at send time (see src/index.js); older rows default to 0 and keep
+// counting at full value. Same try/catch migration pattern as the
+// gift_events ensures in src/index.js.
+async function ensureGiftEventsLuckyColumn(db) {
+  try {
+    await db.prepare(
+      "ALTER TABLE gift_events ADD COLUMN is_lucky INTEGER NOT NULL DEFAULT 0",
+    ).run();
+  } catch (_) {
+    // Column already exists on databases created after the Lucky 20% launch.
+  }
+}
+
+/// Effective gift value for Rocket totals: 20% of coin_cost for Lucky
+/// gifts, full coin_cost otherwise. coin_cost is an integer, so
+/// coin_cost/5 is exact integer division (100 -> 20).
+const effectiveGiftCoinCost = (alias) =>
+  `CASE WHEN COALESCE(${alias}.is_lucky,0)=1 THEN CAST(${alias}.coin_cost/5 AS INTEGER) ELSE ${alias}.coin_cost END`;
+
 // Rocket target chest rewards. Reward pools are per room + reached rocket level.
 
 export const ROCKET_REWARD_TIERS = Object.freeze([
@@ -227,6 +248,7 @@ export async function handleRocketRewardRoute({
 
   await ensureRocketRewardSchema(db);
   await ensureCosmeticsSchema(db);
+  await ensureGiftEventsLuckyColumn(db);
   const requestedLevel = isClaim
     ? Number((await request.clone().json().catch(() => ({})))?.rocket_level)
     : Number(url.searchParams.get("level"));
@@ -237,7 +259,7 @@ export async function handleRocketRewardRoute({
   const tier = rocketRewardConfigForLevel(requestedLevel);
   const target = rocketTargetForLevel(requestedLevel);
   const totalRow = await db.prepare(
-    "SELECT COALESCE(SUM(coin_cost),0) AS lifetime_total FROM gift_events WHERE room_id=?",
+    `SELECT COALESCE(SUM(${effectiveGiftCoinCost("g")}),0) AS lifetime_total FROM gift_events g WHERE g.room_id=?`,
   ).bind(roomId).first();
   const lifetimeTotal = Number(totalRow?.lifetime_total ?? 0);
   const poolRow = await db.prepare(
@@ -328,7 +350,7 @@ export async function handleRocketRewardRoute({
     db.prepare(`WITH pool_state AS (
         SELECT
           (SELECT COUNT(*) FROM rocket_reward_claims WHERE room_id=? AND reward_group=?) AS claimed_count,
-          (SELECT COALESCE(SUM(coin_cost),0) FROM gift_events WHERE room_id=?) AS lifetime_total,
+          (SELECT COALESCE(SUM(${effectiveGiftCoinCost("g")}),0) FROM gift_events g WHERE g.room_id=?) AS lifetime_total,
           (SELECT COUNT(*) FROM room_members WHERE room_id=? AND (joined_at < (SELECT joined_at FROM room_members WHERE room_id=? AND user_id=?) OR (joined_at = (SELECT joined_at FROM room_members WHERE room_id=? AND user_id=?) AND user_id < ?))) AS entry_rank
       )
       INSERT OR IGNORE INTO rocket_reward_claims

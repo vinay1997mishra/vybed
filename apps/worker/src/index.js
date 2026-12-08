@@ -468,6 +468,16 @@ function istPeriodWindow(period, nowMs) {
   return { start: startIstMs - IST_OFFSET_MS, end: endIstMs - IST_OFFSET_MS };
 }
 
+// Lucky 20% rule (Mr. Wrong, 2026-12-09): a Lucky gift counts only 20%
+// of its coin cost toward every total that follows gift value — room
+// ranking, Rocket totals/exp, charm and received diamonds. gift_events
+// carries is_lucky (1 = Lucky, set at send time); older rows default to
+// 0 and keep counting at full value. coin_cost is an integer, so
+// coin_cost/5 is exact integer division (100 -> 20), matching the
+// Math.floor(total / 5) the send handler uses for the diamond credit.
+const effectiveGiftCoinCost = (alias) =>
+  `CASE WHEN COALESCE(${alias}.is_lucky,0)=1 THEN CAST(${alias}.coin_cost/5 AS INTEGER) ELSE ${alias}.coin_cost END`;
+
 // Room gift ranking rides the 3s room state poll (Vinay, 2026-11-21):
 // no separate ranking API. The state response always carries the
 // lifetime total + the current month's top gifter (one row, for the
@@ -479,7 +489,7 @@ const roomGiftRankingSelect = `SELECT g.sender_user_id AS user_id,
         CASE WHEN COALESCE(anon.is_anon,0)=1 THEN 'Anonymous' ELSE COALESCE(u.display_name,'User') END AS display_name,
         CASE WHEN COALESCE(anon.is_anon,0)=1 THEN NULL ELSE u.avatar_key END AS avatar_key,
         COALESCE(anon.is_anon,0) AS is_anonymous,
-        SUM(g.coin_cost) AS sent_coins,
+        SUM(${effectiveGiftCoinCost("g")}) AS sent_coins,
         COUNT(*) AS gift_count
    FROM gift_events g
    LEFT JOIN users u ON u.id=g.sender_user_id
@@ -496,15 +506,16 @@ const roomGiftRankingGroup = `GROUP BY g.sender_user_id,u.public_id,u.display_na
 
 async function loadRoomGiftSummaryState(db, roomId, periodParam) {
   const period = ["day", "week", "month", "lifetime"].includes(periodParam) ? periodParam : null;
+  await ensureGiftEventsLuckyColumn(db);
   const totalRow = await db.prepare(
-    "SELECT COALESCE(SUM(coin_cost),0) AS lifetime_total FROM gift_events WHERE room_id=?"
+    `SELECT COALESCE(SUM(${effectiveGiftCoinCost("g")}),0) AS lifetime_total FROM gift_events g WHERE g.room_id=?`
   ).bind(roomId).first();
   // Rocket daily reset (Vinay, 2026-11-23): the rocket level returns to
   // 1st on the new day, so the rocket total is TODAY's IST-day gift
   // sum, not the lifetime total. Same IST day window as the ranking.
   const dayWindow = istPeriodWindow("day", now());
   const dayRow = await db.prepare(
-    "SELECT COALESCE(SUM(coin_cost),0) AS daily_total FROM gift_events WHERE room_id=? AND created_at>=? AND created_at<?"
+    `SELECT COALESCE(SUM(${effectiveGiftCoinCost("g")}),0) AS daily_total FROM gift_events g WHERE g.room_id=? AND g.created_at>=? AND g.created_at<?`
   ).bind(roomId, dayWindow.start, dayWindow.end).first();
   const monthWindow = istPeriodWindow("month", now());
   const monthTop = await db.prepare(
@@ -3175,6 +3186,22 @@ async function ensureGiftEventsLuckyWinColumns(db) {
     ).run();
   } catch (_) {
     // Column already exists on databases created after the Lucky win launch.
+  }
+}
+
+// Lucky 20% rule (Mr. Wrong, 2026-12-09): a Lucky gift counts only 20%
+// of its coin cost toward the receiver's diamonds, room ranking, Rocket
+// totals/exp and charm — so the gift event records whether it was Lucky.
+// Same try/catch migration pattern as ensureGiftEventsLuckyWinColumns;
+// rows written before this launch keep is_lucky=0 and count at full
+// value, only new Lucky sends count at 20%.
+async function ensureGiftEventsLuckyColumn(db) {
+  try {
+    await db.prepare(
+      "ALTER TABLE gift_events ADD COLUMN is_lucky INTEGER NOT NULL DEFAULT 0"
+    ).run();
+  } catch (_) {
+    // Column already exists on databases created after the Lucky 20% launch.
   }
 }
 
@@ -9286,7 +9313,7 @@ async function handleApi(request, env, url) {
         `SELECT g.sender_user_id AS user_id,
                 COALESCE(u.display_name,'User') AS display_name,
                 u.avatar_key,
-                SUM(g.coin_cost) AS sent_coins,
+                SUM(${effectiveGiftCoinCost("g")}) AS sent_coins,
                 COUNT(*) AS gift_count
            FROM gift_events g
            LEFT JOIN users u ON u.id=g.sender_user_id
@@ -9330,9 +9357,10 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
   if (!member) return { ok: false, error: "room_membership_required", status: 403 };
   await ensureGiftEventsCountColumn(db);
   await ensureGiftEventsLuckyWinColumns(db);
+  await ensureGiftEventsLuckyColumn(db);
   await ensureGiftEventsIdempotencyColumn(db);
   const rows = await db.prepare(
-    `SELECT g.id,g.sender_user_id,g.receiver_user_id,g.gift_id,g.coin_cost,g.count,g.lucky_multiplier,g.lucky_win_coins,g.created_at,
+    `SELECT g.id,g.sender_user_id,g.receiver_user_id,g.gift_id,g.coin_cost,g.count,g.lucky_multiplier,g.lucky_win_coins,g.is_lucky,g.created_at,
             s.display_name AS sender_name,r.display_name AS receiver_name,
             COALESCE(s.vip_level,0) AS sender_vip_level
        FROM gift_events g
@@ -9364,6 +9392,10 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
       // — 0/0 means no win. The room announces it from these fields.
       lucky_multiplier:Number(row.lucky_multiplier ?? 0),
       lucky_win_coins:Number(row.lucky_win_coins ?? 0),
+      // Lucky 20% rule (Mr. Wrong, 2026-12-09): the app's seat-heart
+      // charm counter counts only 20% for a Lucky gift, so the event
+      // carries the flag instead of the app guessing from the catalog.
+      is_lucky:Number(row.is_lucky ?? 0) === 1,
       sender_vip_level:Number(row.sender_vip_level ?? 0),
       // Gift ribbon: the banner for the SENDER's VIP level (basic
       // Sleek Gold tier for VIP0/no-VIP), so the room shows the
@@ -10812,12 +10844,13 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
     const authError=await requireSession(request,env,userId);
     if(authError) return authError;
     await ensureDiamondConversionTable(db);
+    await ensureGiftEventsLuckyColumn(db);
     const user=await ensureUser(db,userId);
     const gifts=await db.prepare(
       `SELECT g.id,g.gift_id,
               COALESCE(u.display_name,'User') AS sender_name,
               u.public_id AS sender_public_id,
-              g.sender_user_id,g.coin_cost AS diamonds,g.created_at
+              g.sender_user_id,${effectiveGiftCoinCost("g")} AS diamonds,g.created_at
          FROM gift_events g
          LEFT JOIN users u ON u.id=g.sender_user_id
         WHERE g.receiver_user_id=?
@@ -11814,6 +11847,7 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
     const cutoff = now() - windowMs;
     await ensureRoomCoreSchema(db);
     await ensureOwnerControlSchema(db);
+    await ensureGiftEventsLuckyColumn(db);
     const session = await verifySessionToken(
       bearerToken(request),
       String(env.SESSION_SECRET),
@@ -11835,7 +11869,7 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
                 COALESCE(anon.is_anon,0) AS is_anonymous,
                 r.seat_count,
                 COALESCE((SELECT COUNT(*) FROM room_members m WHERE m.room_id=r.id),0) AS online,
-                COALESCE((SELECT SUM(g.coin_cost) FROM gift_events g WHERE g.room_id=r.id AND g.created_at>=?),0) AS score
+                COALESCE((SELECT SUM(${effectiveGiftCoinCost("g")}) FROM gift_events g WHERE g.room_id=r.id AND g.created_at>=?),0) AS score
            FROM rooms r
            LEFT JOIN users u ON u.id=r.owner_user_id
            LEFT JOIN owner_user_overrides io ON io.user_id=r.owner_user_id
@@ -11869,7 +11903,7 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
                 CASE WHEN COALESCE(anon.is_anon,0)=1 THEN 'Anonymous' ELSE COALESCE(u.display_name,'User') END AS display_name,
                 CASE WHEN COALESCE(anon.is_anon,0)=1 THEN NULL ELSE u.avatar_key END AS avatar_key,
                 COALESCE(anon.is_anon,0) AS is_anonymous,
-                COALESCE(SUM(g.coin_cost),0) AS score,
+                COALESCE(SUM(${effectiveGiftCoinCost("g")}),0) AS score,
                 COUNT(*) AS gift_count
            FROM gift_events g
            JOIN users u ON u.id=g.receiver_user_id
@@ -11921,7 +11955,7 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
                 CASE WHEN COALESCE(anon.is_anon,0)=1 THEN 'Anonymous' ELSE COALESCE(u.display_name,'User') END AS display_name,
                 CASE WHEN COALESCE(anon.is_anon,0)=1 THEN NULL ELSE u.avatar_key END AS avatar_key,
                 COALESCE(anon.is_anon,0) AS is_anonymous,
-                COALESCE(SUM(g.coin_cost),0) AS score,
+                COALESCE(SUM(${effectiveGiftCoinCost("g")}),0) AS score,
                 COUNT(*) AS gift_count
            FROM gift_events g
            JOIN users u ON u.id=g.sender_user_id
@@ -12061,14 +12095,23 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
     // Lucky win (Vinay, 2026-11-22): a Lucky gift may win the SENDER a
     // multiple of the gift cost in in-app coins. ONE roll per gift event,
     // on that event's TOTAL cost (unit cost x combo count) — the combo
-    // only sets the quantity, the win is a separate feature. The receiver
-    // still gets diamonds as usual. The roll happens before the batch so
-    // the win credit rides the same atomic commit as the debit.
+    // only sets the quantity, the win is a separate feature. The win is
+    // paid to the sender in full (any multiplier, e.g. 100x on 100 coins
+    // = 10,000 coins to the sender, never to the receiver). The receiver
+    // gets only 20% of the Lucky gift's total cost as diamonds
+    // (Mr. Wrong, 2026-12-09: 100 coins -> 20 diamonds). The roll
+    // happens before the batch so the win credit rides the same atomic
+    // commit as the debit.
     const isLuckyGift = String(gift.category ?? "") === "lucky";
     const luckyMultiplier = isLuckyGift ? rollLuckyWinMultiplier() : 0;
     const luckyWinCoins = isLuckyGift ? comboTotal * luckyMultiplier : 0;
+    // Lucky 20% rule (Mr. Wrong, 2026-12-09): the receiver gets only
+    // 20% of a Lucky gift's total cost as diamonds — a normal gift still
+    // pays 100%. The sender still pays the full 100% either way.
+    const receiverDiamonds = isLuckyGift ? Math.floor(comboTotal / 5) : comboTotal;
     await ensureGiftEventsCountColumn(db);
     await ensureGiftEventsLuckyWinColumns(db);
+    await ensureGiftEventsLuckyColumn(db);
     await ensureGiftEventsIdempotencyColumn(db);
     // Idempotency (Wallet audit H1, 2026-11-22): the app sends one
     // key per send attempt. A retry with the same key returns the
@@ -12175,14 +12218,14 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
         "SELECT ?,u.id,'gift_sent',?,u.coins,?,? FROM users u WHERE u.id=? AND changes()=1"
       ).bind(id(), -comboTotal, eventId, giftCreatedAt, sender),
       db.prepare(
-        "INSERT INTO gift_events (id,room_id,sender_user_id,receiver_user_id,gift_id,coin_cost,count,lucky_multiplier,lucky_win_coins,idempotency_key,created_at) " +
-        "SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (" +
+        "INSERT INTO gift_events (id,room_id,sender_user_id,receiver_user_id,gift_id,coin_cost,count,lucky_multiplier,lucky_win_coins,is_lucky,idempotency_key,created_at) " +
+        "SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (" +
         "SELECT 1 FROM wallet_ledger WHERE reference_id=? AND kind='gift_sent')"
-      ).bind(eventId, body.room_id ?? null, sender, receiver, giftId, comboTotal, comboCount, luckyMultiplier, luckyWinCoins, giftIdempotencyKey || null, giftCreatedAt, eventId),
+      ).bind(eventId, body.room_id ?? null, sender, receiver, giftId, comboTotal, comboCount, luckyMultiplier, luckyWinCoins, isLuckyGift ? 1 : 0, giftIdempotencyKey || null, giftCreatedAt, eventId),
       db.prepare(
         "UPDATE users SET diamonds = diamonds + ?, updated_at = ? WHERE id = ? AND EXISTS (" +
         "SELECT 1 FROM gift_events WHERE id=?)"
-      ).bind(comboTotal, giftCreatedAt, receiver, eventId),
+      ).bind(receiverDiamonds, giftCreatedAt, receiver, eventId),
       // Lucky win payout (Vinay, 2026-11-22): when the roll paid the
       // sender, credit the win coins in the same atomic batch — gated on
       // the gift event existing, so a failed debit pays nothing — and
@@ -12325,6 +12368,7 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
       sender_vip_level: senderVipLevel,
       lucky_multiplier: luckyMultiplier,
       lucky_win_coins: luckyWinCoins,
+      is_lucky: isLuckyGift,
       sender_coins: Number(senderWallet?.coins ?? 0),
       created_at: giftCreatedAt,
     };
