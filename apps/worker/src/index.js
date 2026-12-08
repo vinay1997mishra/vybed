@@ -13429,6 +13429,64 @@ small{display:block;color:#ffd7b0;margin-top:16px;line-height:1.45}
       });
     }
 
+    // Native backend gateway (Mr. Wrong, 2026-12-08 — Phase A-1, server
+    // safe rakhna hai): the Native app talks to the backend ONLY through
+    // this Worker — /api/native/* here becomes /api/* there (so
+    // /api/native/livekit/token reaches the token endpoint). The backend
+    // origin lives ONLY in the NATIVE_BACKEND_ORIGIN Worker secret —
+    // never in code, comments, logs or PRs. The Worker adds no auth of
+    // its own: Authorization and body pass through as-is, the backend
+    // decides. App ko sirf generic reason dikhta hai: upstream ki koi
+    // bhi galti (status, body, stack, path, naam) kabhi aage nahi jati —
+    // har upstream error yahin generic reason me badal jata hai, aur
+    // response headers me bhi origin ki koi pehchan nahi hoti.
+    if (url.pathname === "/api/native" || url.pathname.startsWith("/api/native/")) {
+      const backendOrigin = String(env.NATIVE_BACKEND_ORIGIN ?? "").trim().replace(/\/+$/, "");
+      if (!backendOrigin) {
+        return json({ ok: false, error: "failed" }, { status: 503 });
+      }
+      const upstreamPath = "/api" + url.pathname.slice("/api/native".length);
+      const forwardHeaders = new Headers();
+      const authorization = request.headers.get("authorization");
+      if (authorization) forwardHeaders.set("authorization", authorization);
+      const contentType = request.headers.get("content-type");
+      if (contentType) forwardHeaders.set("content-type", contentType);
+      const accept = request.headers.get("accept");
+      if (accept) forwardHeaders.set("accept", accept);
+      const init = {
+        method: request.method,
+        headers: forwardHeaders,
+        redirect: "manual",
+      };
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        init.body = await request.arrayBuffer();
+      }
+      let upstream;
+      try {
+        upstream = await fetch(backendOrigin + upstreamPath + url.search, init);
+      } catch (_) {
+        return json({ ok: false, error: "failed" }, { status: 502 });
+      }
+      if (upstream.ok) {
+        // Success body as-is, but NEVER upstream headers — no header may
+        // name the origin (no server name, address, port or version).
+        const body = await upstream.arrayBuffer();
+        const upstreamContentType = String(upstream.headers.get("content-type") ?? "");
+        const contentTypeOut = upstreamContentType.startsWith("application/json")
+          ? "application/json; charset=utf-8"
+          : "application/octet-stream";
+        return new Response(body, {
+          status: upstream.status,
+          headers: { "content-type": contentTypeOut, ...corsHeaders },
+        });
+      }
+      // Upstream error: body kabhi forward mat karo — sirf generic reason.
+      // 4xx status waisa hi (401 = bina session ke — forwarding ka proof),
+      // 5xx hamesha 502 me badal jata hai; body hamesha ek jaisi.
+      const errorStatus = upstream.status >= 500 ? 502 : upstream.status;
+      return json({ ok: false, error: "failed" }, { status: errorStatus });
+    }
+
     try {
       const requestDeviceKey=String(request.headers.get("x-device-id") ?? "").trim();
       if(requestDeviceKey){
