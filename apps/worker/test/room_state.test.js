@@ -381,7 +381,7 @@ test("settings endpoint returns the room settings", async () => {
   assert.equal(body.seat_count, 12);
   assert.equal(Number(body.locked), 0);
   assert.equal(body.lock_password_set, 0);
-  assert.equal(body.theme_id, "dark");
+  assert.equal(body.theme_id, "official");
   assert.equal(body.theme_asset_key, "");
   assert.equal(body.party_mode, "Friends-making Party");
   assert.equal(body.room_mode, "voice");

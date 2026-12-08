@@ -2122,7 +2122,7 @@ async function ensureRoomSettingsTable(db) {
     `CREATE TABLE IF NOT EXISTS room_settings (
       room_id TEXT PRIMARY KEY,
       announcement TEXT NOT NULL DEFAULT '',
-      theme_id TEXT NOT NULL DEFAULT 'dark',
+      theme_id TEXT NOT NULL DEFAULT 'official',
       group_pk_enabled INTEGER NOT NULL DEFAULT 0,
       welcome_image_key TEXT NOT NULL DEFAULT '',
       party_mode TEXT NOT NULL DEFAULT 'Friends-making Party',
@@ -2137,7 +2137,7 @@ async function ensureRoomSettingsTable(db) {
     )`
   ).run();
   try {
-    await db.prepare("ALTER TABLE room_settings ADD COLUMN theme_id TEXT NOT NULL DEFAULT 'dark'").run();
+    await db.prepare("ALTER TABLE room_settings ADD COLUMN theme_id TEXT NOT NULL DEFAULT 'official'").run();
   } catch (_) {}
   try {
     await db.prepare("ALTER TABLE room_settings ADD COLUMN group_pk_enabled INTEGER NOT NULL DEFAULT 0").run();
@@ -2200,7 +2200,7 @@ async function expireRoomCustomThemes(db, roomId, ts = now()) {
   if (ids.length === 0) return;
   for (const themeId of ids) {
     await db.batch([
-      db.prepare("UPDATE room_settings SET theme_id='dark',updated_at=? WHERE room_id=? AND theme_id=?")
+      db.prepare("UPDATE room_settings SET theme_id='official',updated_at=? WHERE room_id=? AND theme_id=?")
         .bind(ts, roomId, themeId),
       db.prepare("DELETE FROM room_custom_themes WHERE id=? AND room_id=?")
         .bind(themeId, roomId),
@@ -2618,7 +2618,7 @@ async function ensureRoomControlTables(db, roomId = null) {
   ).run();
   if (roomId) {
     await db.prepare(
-      "INSERT OR IGNORE INTO room_settings(room_id,announcement,theme_id,group_pk_enabled,welcome_image_key,party_mode,mic_mode,public_screen_enabled,updated_at) VALUES(?,'','dark',0,'','Friends-making Party','free',1,?)"
+      "INSERT OR IGNORE INTO room_settings(room_id,announcement,theme_id,group_pk_enabled,welcome_image_key,party_mode,mic_mode,public_screen_enabled,updated_at) VALUES(?,'','official',0,'','Friends-making Party','free',1,?)"
     ).bind(roomId, now()).run();
   }
 }
@@ -2912,7 +2912,7 @@ async function loadRoomSettingsRow(db, roomId) {
   await ensureVipSchema(db);
   return db.prepare(
     `SELECT r.id, r.owner_user_id, r.name, r.seat_count, r.locked,
-            COALESCE(s.announcement, '') AS announcement, COALESCE(s.theme_id, 'dark') AS theme_id, COALESCE(s.group_pk_enabled, 0) AS group_pk_enabled,
+            COALESCE(s.announcement, '') AS announcement, COALESCE(s.theme_id, 'official') AS theme_id, COALESCE(s.group_pk_enabled, 0) AS group_pk_enabled,
             COALESCE(s.party_mode, 'Friends-making Party') AS party_mode,
             COALESCE(s.room_mode, 'voice') AS room_mode,
             COALESCE(s.seat_theme_id, 'royal-gold') AS seat_theme_id,
@@ -8836,10 +8836,10 @@ async function handleApi(request, env, url) {
           return json({ ok: false, error: "invalid_welcome_image_key" }, { status: 400 });
         }
       }
-      const allowedThemes = new Set(["dark", "midnight", "rose", "forest", "gold"]);
+      const allowedThemes = new Set(["dark", "official", "midnight", "rose", "forest", "gold"]);
       const themeId = actorIsOwner
-        ? String(body.theme_id ?? room.theme_id ?? "dark")
-        : String(room.theme_id ?? "dark");
+        ? String(body.theme_id ?? room.theme_id ?? "official")
+        : String(room.theme_id ?? "official");
       let customTheme = null;
       if (!allowedThemes.has(themeId)) {
         customTheme = await db.prepare(
@@ -8849,6 +8849,7 @@ async function handleApi(request, env, url) {
       }
       if (allowedThemes.has(themeId) &&
           themeId !== "dark" &&
+          themeId !== "official" &&
           themeId !== room.theme_id &&
           !vipStatus.room_background_enabled) {
         return json({ ok: false, error: "vip3_required_for_room_background" }, { status: 403 });
@@ -9144,7 +9145,7 @@ async function handleApi(request, env, url) {
           "INSERT INTO rooms (id, owner_user_id, name, seat_count, locked, vip_only, country_code, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)"
         ).bind(roomId, ownerId, name, seatCount, vipOnlyLevel, ownerCountry, ts, ts),
         db.prepare(
-          "INSERT INTO room_settings (room_id, announcement, theme_id, group_pk_enabled, welcome_image_key, party_mode, room_mode, seat_theme_id, lock_password_hash, updated_at) VALUES (?, '', 'dark', 0, '', ?, ?, 'royal-gold', '', ?) ON CONFLICT(room_id) DO UPDATE SET party_mode = excluded.party_mode, room_mode = excluded.room_mode, updated_at = excluded.updated_at"
+          "INSERT INTO room_settings (room_id, announcement, theme_id, group_pk_enabled, welcome_image_key, party_mode, room_mode, seat_theme_id, lock_password_hash, updated_at) VALUES (?, '', 'official', 0, '', ?, ?, 'royal-gold', '', ?) ON CONFLICT(room_id) DO UPDATE SET party_mode = excluded.party_mode, room_mode = excluded.room_mode, updated_at = excluded.updated_at"
         ).bind(roomId, partyMode, roomMode, ts),
         db.prepare(
           "INSERT OR REPLACE INTO room_members (room_id, user_id, seat_index, mic_muted, joined_at, updated_at) VALUES (?, ?, NULL, 1, ?, ?)"

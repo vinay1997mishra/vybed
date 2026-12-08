@@ -102,8 +102,8 @@ void main() {
     final sendEnd = source.indexOf('Future<void> ', sendStart + 20);
     final sendFlow = source.substring(sendStart, sendEnd);
     expect(sendFlow, contains('_seenGiftEventIds.add(committedEventId)'));
-    expect(sendFlow, contains('await _playGiftVideo(displayGift, receiverId: receiverId, videoKey: videoKey)'));
-    expect(sendFlow, contains('await _playGiftGlb(displayGift, receiverId: receiverId, glbKey: glbKey)'));
+    expect(sendFlow, contains('unawaited(_playGiftVideo(displayGift, receiverId: receiverId, videoKey: videoKey));'));
+    expect(sendFlow, contains('unawaited(_playGiftGlb(displayGift, receiverId: receiverId, glbKey: glbKey));'));
     expect(
       sendFlow,
       contains('_playGiftEffect(\n            displayGift,\n            receiverId: receiverId,\n            senderId: widget.state.userId,\n          );'),

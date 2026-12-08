@@ -4708,14 +4708,14 @@ class _RoomScreenState extends State<RoomScreen>
       if (!blockGiftEffects &&
           svgaKey.isNotEmpty &&
           !_isDragonGift(displayGift)) {
-        await _playGiftSvga(displayGift,
-            receiverId: recipientIds.first, svgaKey: svgaKey);
+        unawaited(_playGiftSvga(displayGift,
+            receiverId: recipientIds.first, svgaKey: svgaKey));
       } else if (!blockGiftEffects && videoKey.isNotEmpty) {
-        await _playGiftVideo(displayGift,
-            receiverId: recipientIds.first, videoKey: videoKey);
+        unawaited(_playGiftVideo(displayGift,
+            receiverId: recipientIds.first, videoKey: videoKey));
       } else if (!blockGiftEffects && glbKey.isNotEmpty) {
-        await _playGiftGlb(displayGift,
-            receiverId: recipientIds.first, glbKey: glbKey);
+        unawaited(_playGiftGlb(displayGift,
+            receiverId: recipientIds.first, glbKey: glbKey));
       } else {
         _playGiftEffect(
           displayGift,
@@ -8946,13 +8946,13 @@ class _RoomScreenState extends State<RoomScreen>
                           // while it flies to the DP. Other gifts:
                           // (Vinay, 2026-11-22: "20% bada kar de") —
                           // seat-sized, 20% bigger than before
-                          // (0.62 -> 0.744), plays once.
+                          // (0.62 -> 1.24, 0.744 -> 1.488 — 2.0x, Vinay 2026-12-08), plays once.
                           width: isDragon
                               ? MediaQuery.of(context).size.width * .85
-                              : seatDiameter * .744,
+                              : seatDiameter * 1.488,
                           height: isDragon
                               ? MediaQuery.of(context).size.width * .85
-                              : seatDiameter * .744,
+                              : seatDiameter * 1.488,
                           child: SVGAEasyPlayer(
                             resUrl: widget.state.backend.fileUrl(svgaKey),
                             loops: isDragon,
@@ -8960,8 +8960,8 @@ class _RoomScreenState extends State<RoomScreen>
                         )
                       : assetKey.isNotEmpty
                           ? SizedBox(
-                              width: seatDiameter * .62,
-                              height: seatDiameter * .62,
+                              width: seatDiameter * 1.24,
+                              height: seatDiameter * 1.24,
                               child: GiftMediaPreview(
                                 backend: widget.state.backend,
                                 videoKey: videoKey,
@@ -11379,11 +11379,11 @@ class _RoomScreenState extends State<RoomScreen>
         if (!blockGiftEffects &&
             svgaKey.isNotEmpty &&
             !_isDragonGift(displayGift)) {
-          await _playGiftSvga(displayGift, receiverId: receiverId, svgaKey: svgaKey);
+          unawaited(_playGiftSvga(displayGift, receiverId: receiverId, svgaKey: svgaKey));
         } else if (!blockGiftEffects && videoKey.isNotEmpty) {
-          await _playGiftVideo(displayGift, receiverId: receiverId, videoKey: videoKey);
+          unawaited(_playGiftVideo(displayGift, receiverId: receiverId, videoKey: videoKey));
         } else if (!blockGiftEffects && glbKey.isNotEmpty) {
-          await _playGiftGlb(displayGift, receiverId: receiverId, glbKey: glbKey);
+          unawaited(_playGiftGlb(displayGift, receiverId: receiverId, glbKey: glbKey));
         } else {
           _playGiftEffect(
             displayGift,
@@ -11662,14 +11662,14 @@ class _RoomScreenState extends State<RoomScreen>
       if (!blockGiftEffects &&
           svgaKey.isNotEmpty &&
           !_isDragonGift(displayGift)) {
-        await _playGiftSvga(displayGift,
-            receiverId: recipientIds.first, svgaKey: svgaKey);
+        unawaited(_playGiftSvga(displayGift,
+            receiverId: recipientIds.first, svgaKey: svgaKey));
       } else if (!blockGiftEffects && videoKey.isNotEmpty) {
-        await _playGiftVideo(displayGift,
-            receiverId: recipientIds.first, videoKey: videoKey);
+        unawaited(_playGiftVideo(displayGift,
+            receiverId: recipientIds.first, videoKey: videoKey));
       } else if (!blockGiftEffects && glbKey.isNotEmpty) {
-        await _playGiftGlb(displayGift,
-            receiverId: recipientIds.first, glbKey: glbKey);
+        unawaited(_playGiftGlb(displayGift,
+            receiverId: recipientIds.first, glbKey: glbKey));
       } else {
         _playGiftEffect(
           displayGift,
