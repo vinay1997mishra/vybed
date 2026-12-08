@@ -2672,7 +2672,16 @@ class _RoomScreenState extends State<RoomScreen>
           settings['lock_password_set']?.toString() == '1';
       final lockCode = settings['lock_code']?.toString().trim() ?? '';
       roomLockCode = lockCode.isEmpty ? null : lockCode;
-      roomThemeId = settings['theme_id']?.toString() ?? roomThemeId;
+      // Server 'dark' never overwrites the local theme (Mr. Wrong, 2026-12-08:
+      // dragon/official theme must stay; stored 'dark' is only the old default
+      // for rooms created before it became the default. An explicit 'dark'
+      // choice still works because applyRoomTheme sets roomThemeId locally.)
+      final serverThemeId = settings['theme_id']?.toString();
+      if (serverThemeId != null &&
+          serverThemeId.isNotEmpty &&
+          serverThemeId != 'dark') {
+        roomThemeId = serverThemeId;
+      }
       final themeAsset = settings['theme_asset_key']?.toString().trim() ?? '';
       roomThemeAssetKey = themeAsset.isEmpty ? null : themeAsset;
       roomSeatThemeId = settings['seat_theme_id']?.toString() ?? roomSeatThemeId;
@@ -2869,6 +2878,7 @@ class _RoomScreenState extends State<RoomScreen>
                         : 'VIP3 unlocks custom room backgrounds',
                   ),
                   items: const [
+                    DropdownMenuItem(value: 'official', child: Text('Dragon')),
                     DropdownMenuItem(value: 'dark', child: Text('Dark')),
                     DropdownMenuItem(value: 'midnight', child: Text('Midnight')),
                     DropdownMenuItem(value: 'rose', child: Text('Rose')),
