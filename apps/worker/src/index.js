@@ -7703,7 +7703,7 @@ async function handleApi(request, env, url) {
       await ensureRoomSettingsTable(db);
       currentRoom = await db.prepare(
         `SELECT r.id AS room_id,
-                r.id AS display_id,
+                COALESCE(owner.public_id, r.id) AS display_id,
                 r.name AS room_name,
                 r.owner_user_id,
                 COALESCE(owner.display_name,'Owner') AS owner_name,
@@ -7727,6 +7727,17 @@ async function handleApi(request, env, url) {
           ORDER BY m.updated_at DESC,m.joined_at DESC
           LIMIT 1`
       ).bind(viewedUserId).first();
+      if (currentRoom) {
+        // Room ID = owner ID (Mr. Wrong, 2026-12-08): the profile's
+        // current room must show the owner's CURRENT public ID, not the
+        // room's id (which is the public ID from creation time). Same
+        // ensure/format as the room list.
+        const currentDisplayId = String(currentRoom.display_id ?? "").trim();
+        if (!/^(?:[1-9]\d{6}|[1-9]\d{7})$/.test(currentDisplayId)) {
+          currentRoom.display_id = await ensureUserPublicId(db, String(currentRoom.owner_user_id ?? ""));
+        }
+        currentRoom.display_id = formatPublicIdForDisplay(currentRoom.display_id);
+      }
     }
     return user
       ? json({ ok: true, user, current_room: currentRoom })
