@@ -9,7 +9,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  agora_rtc_engine: ^6.6.4
+  livekit_client: ^2.15.0
   google_sign_in: ^7.2.0
   country_picker: ^2.0.28
   image_picker: ^1.2.4

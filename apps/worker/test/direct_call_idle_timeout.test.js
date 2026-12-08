@@ -54,11 +54,12 @@ async function fixture() {
   const secret = "direct-call-idle-timeout-test-secret";
   const env = {
     DB, SESSION_SECRET: secret,
-    // Fake-but-valid-shaped Agora credentials so the token endpoint
+    // Fake-but-valid-shaped LiveKit credentials so the token endpoint
     // gets past its 503 voice_not_configured check and reaches the
     // membership check (the token itself is pure HMAC, no network).
-    AGORA_APP_ID: "0123456789abcdef0123456789abcdef",
-    AGORA_APP_CERTIFICATE: "abcdef0123456789abcdef0123456789",
+    LIVEKIT_URL: "ws://127.0.0.1:7880",
+    LIVEKIT_API_KEY: "LKtestapikey123",
+    LIVEKIT_API_SECRET: "livekit-test-api-secret",
   };
   async function request(path, { method = "GET", body, token } = {}) {
     const headers = new Headers();
@@ -144,11 +145,11 @@ test("a live active call stays active and the status poll refreshes updated_at",
   sqlite.close();
 });
 
-test("an idle active call no longer mints Agora tokens for the dead channel", async () => {
+test("an idle active call no longer mints LiveKit tokens for the dead channel", async () => {
   const { sqlite, request, callerToken, receiverToken } = await fixture();
   const callId = await startAndAcceptCall({ request, callerToken, receiverToken });
   // While the call is live, the token endpoint mints a token.
-  const live = await request("/agora/token", {
+  const live = await request("/livekit/token", {
     method: "POST", token: callerToken,
     body: { room_id: `call-${callId}`, room_type: "call" },
   });
@@ -159,7 +160,7 @@ test("an idle active call no longer mints Agora tokens for the dead channel", as
   // token endpoint expires it before its membership check, so no
   // token can be minted for the dead channel any more.
   sqlite.prepare("UPDATE direct_calls SET updated_at=? WHERE id=?").run(Date.now() - 6 * 60 * 1000, callId);
-  const dead = await request("/agora/token", {
+  const dead = await request("/livekit/token", {
     method: "POST", token: callerToken,
     body: { room_id: `call-${callId}`, room_type: "call" },
   });

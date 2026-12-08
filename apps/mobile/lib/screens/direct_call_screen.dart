@@ -4,7 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
 import '../infra/backend_api.dart';
-import '../infra/agora_rtc.dart';
+import '../infra/realtime.dart';
+import '../infra/voice_factory.dart';
 import '../ui/tinni_style.dart';
 
 class DirectCallScreen extends StatefulWidget {
@@ -27,7 +28,7 @@ class DirectCallScreen extends StatefulWidget {
 
 class _DirectCallScreenState extends State<DirectCallScreen> {
   Timer? pollTimer;
-  AgoraRtcAdapter? rtc;
+  RtcAdapter? rtc;
   String callState = 'ringing';
   String statusText = 'Ringing…';
   bool micMuted = false;
@@ -92,7 +93,7 @@ class _DirectCallScreenState extends State<DirectCallScreen> {
       return;
     }
     setState(() => joining = true);
-    final adapter = AgoraRtcAdapter(
+    final adapter = createVoiceAdapter(
       apiBase: Uri.parse(BackendApi.origin),
       channelType: 'call',
       deviceKey: BackendApi.deviceKey ?? '',

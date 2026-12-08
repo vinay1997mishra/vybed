@@ -141,7 +141,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
     // rings while the incoming call waits. Muted calls never reach
     // here — the server refuses them before any ringing call exists.
     unawaited(_ringtonePlayer.start(state.callRingtoneId));
-    // Ring deadline (Agora audit 2026-11-22): the server expires a
+    // Ring deadline (ring audit 2026-11-22): the server expires a
     // ringing call after 45s, but this dialog used to wait forever —
     // barrierDismissible: false, no timer, ringtone looping, and
     // incomingCallOpen blocking every later check. The dialog now
