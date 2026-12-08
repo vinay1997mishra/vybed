@@ -600,3 +600,65 @@ test("room messages, members and gift events hide users blocked either way", asy
   assert.equal(eventsOwner.status, 200, JSON.stringify(eventsOwner.body));
   assert.equal(eventsOwner.body.events.length, 1);
 });
+
+// Kick durations (Mr. Wrong, 2026-12-09): a timed kick blocks re-entry
+// only until it expires; a Permanent kick blocks until the room Block
+// List unblocks them. Both are room-only — nothing else is blocked.
+test("a timed kick blocks re-join until it expires, a permanent kick until unblocked", async () => {
+  const fx = await fixture();
+  await makeUser(fx, "kickdur-owner");
+  await makeUser(fx, "kickdur-victim");
+  const roomId = await makeRoom(fx, "kickdur-owner");
+  await joinRoom(fx, roomId, "kickdur-owner");
+  await joinRoom(fx, roomId, "kickdur-victim");
+
+  // Timed kick: 2 hours out of this room.
+  const timed = await fx.request(`/api/rooms/${roomId}/members`, {
+    method: "POST", userId: "kickdur-owner",
+    body: { user_id: "kickdur-owner", target_user_id: "kickdur-victim", ban: true, ban_duration_hours: 2 },
+  });
+  assert.equal(timed.status, 200, JSON.stringify(timed.body));
+  assert.equal(timed.body.ok, true);
+  const banRow = fx.sqlite.prepare("SELECT expires_at FROM room_bans WHERE room_id=? AND user_id=?").get(roomId, "kickdur-victim");
+  assert.ok(banRow.expires_at > Date.now(), "timed kick must carry a future expiry");
+  assert.ok(banRow.expires_at <= Date.now() + 2 * 3600000, "expiry must be ~2h out");
+  const blockedJoin = await fx.request(`/api/rooms/${roomId}/join`, {
+    method: "POST", userId: "kickdur-victim",
+    body: { user_id: "kickdur-victim", display_name: "kickdur-victim" },
+  });
+  assert.equal(blockedJoin.status, 403, JSON.stringify(blockedJoin.body));
+  assert.equal(blockedJoin.body.error, "room_blocked");
+
+  // The Block List shows the timed kick with its expiry.
+  const list = await fx.request(`/api/rooms/${roomId}/blacklist`, { userId: "kickdur-owner" });
+  assert.equal(list.status, 200, JSON.stringify(list.body));
+  assert.equal(list.body.blacklist.length, 1);
+  assert.equal(list.body.blacklist[0].expires_at, banRow.expires_at);
+
+  // Expiry passes: the user can enter again, and the Block List is empty.
+  fx.sqlite.prepare("UPDATE room_bans SET expires_at=? WHERE room_id=? AND user_id=?").run(Date.now() - 1000, roomId, "kickdur-victim");
+  await joinRoom(fx, roomId, "kickdur-victim");
+  const listAfter = await fx.request(`/api/rooms/${roomId}/blacklist`, { userId: "kickdur-owner" });
+  assert.equal(listAfter.body.blacklist.length, 0);
+
+  // Permanent kick: no expiry, still blocked — until the Block List unblocks.
+  const permanent = await fx.request(`/api/rooms/${roomId}/members`, {
+    method: "POST", userId: "kickdur-owner",
+    body: { user_id: "kickdur-owner", target_user_id: "kickdur-victim", ban: true },
+  });
+  assert.equal(permanent.status, 200, JSON.stringify(permanent.body));
+  const permRow = fx.sqlite.prepare("SELECT expires_at FROM room_bans WHERE room_id=? AND user_id=?").get(roomId, "kickdur-victim");
+  assert.equal(permRow.expires_at, null);
+  const blockedAgain = await fx.request(`/api/rooms/${roomId}/join`, {
+    method: "POST", userId: "kickdur-victim",
+    body: { user_id: "kickdur-victim", display_name: "kickdur-victim" },
+  });
+  assert.equal(blockedAgain.status, 403, JSON.stringify(blockedAgain.body));
+  assert.equal(blockedAgain.body.error, "room_blocked");
+  const unblocked = await fx.request(`/api/rooms/${roomId}/blacklist`, {
+    method: "POST", userId: "kickdur-owner",
+    body: { target_user_id: "kickdur-victim" },
+  });
+  assert.equal(unblocked.status, 200, JSON.stringify(unblocked.body));
+  await joinRoom(fx, roomId, "kickdur-victim");
+});

@@ -910,6 +910,7 @@ class BackendApi {
     required String actorUserId,
     required String targetUserId,
     bool ban = false,
+    int? banDurationHours,
   }) async {
     final value = await _json(
       'POST',
@@ -918,6 +919,7 @@ class BackendApi {
         'user_id': actorUserId,
         'target_user_id': targetUserId,
         'ban': ban,
+        if (banDurationHours != null) 'ban_duration_hours': banDurationHours,
       },
     );
     return value?['ok'] == true;

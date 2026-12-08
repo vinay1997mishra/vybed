@@ -2305,10 +2305,17 @@ async function ensureRoomSafetyTables(db) {
       user_id TEXT NOT NULL,
       banned_by TEXT NOT NULL,
       created_at INTEGER NOT NULL,
+      expires_at INTEGER,
       PRIMARY KEY (room_id, user_id),
       FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE
     )`
   ).run();
+  // Kick durations (Mr. Wrong, 2026-12-09): a timed kick bans the user
+  // from this room only until expires_at (ms); NULL = Permanent, until
+  // the room Block List unblocks them. Old rows have no column yet.
+  try {
+    await db.prepare("ALTER TABLE room_bans ADD COLUMN expires_at INTEGER").run();
+  } catch (_) {}
   await db.prepare(
     `CREATE TABLE IF NOT EXISTS room_reports (
       id TEXT PRIMARY KEY,
@@ -9053,9 +9060,15 @@ async function handleApi(request, env, url) {
       return json({ ok:false,error:"room_country_mismatch" }, { status:403 });
     }
     await ensureRoomSafetyTables(db);
+    // Kick durations (Mr. Wrong, 2026-12-09): an expired timed kick no
+    // longer blocks entry — the row is dropped so the Block List stops
+    // showing it too.
+    await db.prepare(
+      "DELETE FROM room_bans WHERE room_id=? AND user_id=? AND expires_at IS NOT NULL AND expires_at<=?"
+    ).bind(roomId, userId, now()).run();
     const roomBan = await db.prepare(
-      "SELECT 1 AS blocked FROM room_bans WHERE room_id = ? AND user_id = ?"
-    ).bind(roomId, userId).first();
+      "SELECT 1 AS blocked FROM room_bans WHERE room_id = ? AND user_id = ? AND (expires_at IS NULL OR expires_at > ?)"
+    ).bind(roomId, userId, now()).first();
     if (roomBan && roomAccess.owner_user_id !== userId) {
       return json({ ok: false, error: "room_blocked" }, { status: 403 });
     }
@@ -9696,10 +9709,19 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
           }
         }
       }
+      // Kick durations (Mr. Wrong, 2026-12-09): the seat-card Kick
+      // popup sends ban_duration_hours — 2 / 24 / 168 — and the user
+      // stays out of THIS room only until then. No duration with
+      // ban=true means Permanent, until the room Block List unblocks
+      // them.
+      const banHours = Number(body.ban_duration_hours ?? NaN);
+      const banExpiresAt = Number.isFinite(banHours) && banHours > 0
+        ? now() + Math.floor(banHours * 3600000)
+        : null;
       if (shouldBan) {
         await db.prepare(
-          "INSERT INTO room_bans (room_id, user_id, banned_by, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(room_id, user_id) DO UPDATE SET banned_by = excluded.banned_by, created_at = excluded.created_at"
-        ).bind(roomId, targetId, actorId, now()).run();
+          "INSERT INTO room_bans (room_id, user_id, banned_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(room_id, user_id) DO UPDATE SET banned_by = excluded.banned_by, created_at = excluded.created_at, expires_at = excluded.expires_at"
+        ).bind(roomId, targetId, actorId, now(), banExpiresAt).run();
       }
       if (isOwner) {
         await db.prepare("DELETE FROM room_admins WHERE room_id = ? AND user_id = ?").bind(roomId, targetId).run();
@@ -9753,8 +9775,13 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
       return json({ ok:false,error:"room_moderator_required" }, { status:403 });
     }
     if (request.method === "GET") {
+      // Kick durations (Mr. Wrong, 2026-12-09): expired timed kicks
+      // drop out of the Block List on their own.
+      await db.prepare(
+        "DELETE FROM room_bans WHERE room_id=? AND expires_at IS NOT NULL AND expires_at<=?"
+      ).bind(roomId, now()).run();
       const rows = await db.prepare(
-        `SELECT b.user_id,b.banned_by,b.created_at,
+        `SELECT b.user_id,b.banned_by,b.created_at,b.expires_at,
                 COALESCE(u.display_name,'User') AS display_name,
                 CASE WHEN COALESCE(io.invisible_id,0)=1 THEN 'Hidden' ELSE u.public_id END AS public_id,
                 u.avatar_key
