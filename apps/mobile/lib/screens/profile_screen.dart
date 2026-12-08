@@ -1535,7 +1535,7 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Block this user?'),
         content: const Text(
-          'They will be removed from your follow/friend connection and direct interactions will be blocked.',
+          'They will be removed from your follow/friend connection and direct interactions will be blocked. They will also be removed from rooms you own and blocked from entering them.',
         ),
         actions: [
           TextButton(

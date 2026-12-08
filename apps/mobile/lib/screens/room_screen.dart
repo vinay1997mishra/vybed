@@ -177,6 +177,11 @@ class _RoomScreenState extends State<RoomScreen>
   bool _rocketRewardDialogShowing = false;
   final Set<String> knownRoomMembers = <String>{};
   bool memberListInitialized = false;
+  // Profile 3-dot Block in rooms (Mr. Wrong, 2026-12-08): users I
+  // blocked never show in this room — no chat, no arrival effect, no
+  // member tile, no gift animation. The server filters the polls; this
+  // set filters the live broadcasts + local cache between polls.
+  Set<String> _blockedUserIds = <String>{};
   // Smooth room (Mr. Wrong, 2026-12-05): last room-settings payload, so
   // the 6s settings poll can skip its setState when nothing changed.
   String _lastRoomSettingsPayload = '';
@@ -513,6 +518,7 @@ class _RoomScreenState extends State<RoomScreen>
     roomPartyMode = widget.room.partyMode;
     roomMode = widget.room.roomMode;
     unawaited(roomMusic.loadLocalSongs());
+    unawaited(_loadBlockedUserIds());
     unawaited(_loadRoomEffectPreferences());
     unawaited(_connectVoice());
     unawaited(_loadRoomFollow());
@@ -572,6 +578,35 @@ class _RoomScreenState extends State<RoomScreen>
     }
   }
 
+  /// Profile 3-dot Block in rooms (Mr. Wrong, 2026-12-08): the users I
+  /// blocked, so live broadcasts + the local chat cache can hide them
+  /// at once — the server filter only covers fresh polls. Messages
+  /// already on screen from a now-blocked user are purged too.
+  Future<void> _loadBlockedUserIds() async {
+    if (!widget.state.backendConnected) return;
+    final rows =
+        await widget.state.backend.blockedUsers(userId: widget.state.userId);
+    if (!mounted) return;
+    _blockedUserIds = rows
+        .map((row) => row['user_id']?.toString() ?? '')
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    if (_blockedUserIds.isEmpty) return;
+    final purged = chat
+        .where((row) =>
+            !_blockedUserIds.contains(row['user_id']?.toString() ?? ''))
+        .toList();
+    if (purged.length == chat.length) return;
+    setState(() {
+      chat
+        ..clear()
+        ..addAll(purged);
+    });
+    unawaited(
+      LocalMessageCache.save(LocalMessageCache.roomKey(widget.room.id), purged),
+    );
+  }
+
   Future<void> _loadRoomMembers() async {
     if (!widget.state.backendConnected) return;
     final rows = await widget.state.backend.roomMembersOrNull(roomId: widget.room.id);
@@ -599,6 +634,15 @@ class _RoomScreenState extends State<RoomScreen>
   /// both paths render identically. Does NOT touch the kick tracker —
   /// the caller records the fetch outcome.
   Future<void> _applyRoomMembers(List<Map<String, dynamic>> rows) async {
+    // Profile 3-dot Block in rooms (Mr. Wrong, 2026-12-08): a blocked
+    // user never renders as a member tile or seat, even if a stale
+    // poll still carries them.
+    if (_blockedUserIds.isNotEmpty) {
+      rows = rows
+          .where((member) =>
+              !_blockedUserIds.contains(member['user_id']?.toString() ?? ''))
+          .toList();
+    }
     final next = <int, Map<String, dynamic>>{};
     final presentIds = rows.map((member) => member['user_id']?.toString() ?? '').where((id) => id.isNotEmpty).toSet();
     final arrivals = memberListInitialized
@@ -834,12 +878,16 @@ class _RoomScreenState extends State<RoomScreen>
         }
       case 'member_joined':
         // The VIP entry effect plays for everyone the instant the
-        // member joins — no waiting for the next 6s poll.
+        // member joins — no waiting for the next 6s poll. Not for a
+        // user I blocked (Mr. Wrong, 2026-12-08): no arrival effect,
+        // the members reload below already hides them.
         final member = <String, dynamic>{
           'user_id': event['user_id']?.toString() ?? '',
           'display_name': event['display_name']?.toString() ?? '',
         };
-        _showArrivalEffect(member);
+        if (!_blockedUserIds.contains(member['user_id'])) {
+          _showArrivalEffect(member);
+        }
         unawaited(_loadRoomMembers());
       case 'member_left':
         unawaited(_loadRoomMembers());
@@ -1354,6 +1402,15 @@ class _RoomScreenState extends State<RoomScreen>
   /// room messages survive the server keeping only the last 100.
   void _applyRoomMessages(List<Map<String, dynamic>> rows) {
     if (!mounted) return;
+    // Profile 3-dot Block in rooms (Mr. Wrong, 2026-12-08): live
+    // broadcasts + the local cache carry messages the server poll
+    // already filters out — drop blocked senders here too.
+    if (_blockedUserIds.isNotEmpty) {
+      rows = rows
+          .where((row) =>
+              !_blockedUserIds.contains(row['user_id']?.toString() ?? ''))
+          .toList();
+    }
     if (rows.isEmpty &&
         chat.length == 1 &&
         chat.first['text'] == 'Welcome to the room 👋') {
@@ -1413,6 +1470,12 @@ class _RoomScreenState extends State<RoomScreen>
     if (!mounted || events.isEmpty) return;
 
     for (final event in events) {
+      // Profile 3-dot Block in rooms (Mr. Wrong, 2026-12-08): no gift
+      // animation for a gift sent by — or to — a user I blocked.
+      if (_blockedUserIds.contains(event['sender_user_id']?.toString() ?? '') ||
+          _blockedUserIds.contains(event['receiver_user_id']?.toString() ?? '')) {
+        continue;
+      }
       final eventId = event['id']?.toString() ?? '';
       final createdAt = int.tryParse(event['created_at']?.toString() ?? '') ?? 0;
       if (createdAt > _giftEventCursorMs ||
