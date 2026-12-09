@@ -72,6 +72,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     widget.state.addListener(_weeklyStateChanged);
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      debugPrint('[CRASH-PROBE] HomeShell mounted');
       _scheduleWeeklySignIn();
       _scheduleVipDailyReward();
       _scheduleWelcomePack();
@@ -176,6 +177,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       return;
     }
     _weeklyDialogScheduled = true;
+    debugPrint('[CRASH-PROBE] weekly dialog gate passed, scheduling dialog');
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (_anyDialogOpen) {
@@ -195,6 +197,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     if (_anyDialogOpen || !mounted) return;
     _anyDialogOpen = true;
     try {
+      debugPrint('[CRASH-PROBE] showing native weekly dialog (no WebView)');
       // Auto-open must never create a WebView (PlatformView) on its own:
       // on SwiftShader/ANGLE emulator hosts the WebView's SurfaceTexture
       // kills qemu with SIGSEGV (see VYBED-CRASH-INVESTIGATION-2026-12-09).
@@ -884,6 +887,7 @@ class _RoomsHomeState extends State<_RoomsHome> {
   @override
   void initState() {
     super.initState();
+    debugPrint('[CRASH-PROBE] RoomsHome mounted, loading banners');
     _loadBanners();
     _loadTopFamilies();
     _bannerAutoSlideTimer =

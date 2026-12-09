@@ -411,6 +411,7 @@ class AppState extends ChangeNotifier {
     signingIn = true;
     authError = null;
     notifyListeners();
+    debugPrint('[CRASH-PROBE] signInWithGoogle start');
 
     try {
       if (!await _ensureGoogleSignInInitialized()) {
@@ -423,6 +424,7 @@ class AppState extends ChangeNotifier {
       }
 
       final account = await GoogleSignIn.instance.authenticate();
+      debugPrint('[CRASH-PROBE] credential received from Google');
       return await _completeGoogleSignIn(account);
     } on GoogleSignInException catch (error) {
       authError = _googleSignInErrorMessage(error);
@@ -542,7 +544,12 @@ class AppState extends ChangeNotifier {
       return false;
     }
 
+    debugPrint('[CRASH-PROBE] token exchange start');
     final session = await backend.startGoogleSession(idToken: idToken);
+    debugPrint(
+      '[CRASH-PROBE] token exchange end '
+      'error=${session?['error']?.toString() ?? 'none'}',
+    );
     final backendError = session?['error']?.toString().trim() ?? '';
     if (backendError.isNotEmpty) {
       debugPrint('VybeD Google session rejected: $backendError');
@@ -574,6 +581,7 @@ class AppState extends ChangeNotifier {
       if (notify) notifyListeners();
       return false;
     }
+    debugPrint('[CRASH-PROBE] applying session');
     return _applySession(session, provider: 'google', notify: notify);
   }
 
@@ -675,10 +683,15 @@ class AppState extends ChangeNotifier {
             false;
 
     await _persistSession();
+    debugPrint(
+      '[CRASH-PROBE] session applied needsProfileSetup=$needsProfileSetup '
+      '-> ${needsProfileSetup ? 'profile form' : 'HomeShell'}',
+    );
     // Enter the app as soon as authentication/profile checks succeed.
     // Wallet, rooms, VIP and inbox refresh in the background instead of
     // serially delaying the login transition.
     if (notify) notifyListeners();
+    debugPrint('[CRASH-PROBE] starting background _loadRemoteData');
     unawaited(_loadRemoteData().catchError((Object error) {
       debugPrint('VybeD background post-login refresh failed: $error');
     }));
@@ -686,6 +699,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _loadRemoteData() async {
+    debugPrint('[CRASH-PROBE] _loadRemoteData start');
     // These are optional dashboard resources. One failed endpoint must not
     // prevent the remaining functions from refreshing after login/reconnect.
     Future<void> loadOptional(
@@ -693,7 +707,9 @@ class AppState extends ChangeNotifier {
       Future<void> Function() operation,
     ) async {
       try {
+        debugPrint('[CRASH-PROBE] loadRemoteData $resource start');
         await operation();
+        debugPrint('[CRASH-PROBE] loadRemoteData $resource end');
       } catch (error) {
         debugPrint('VybeD $resource refresh failed: $error');
       }
@@ -1008,6 +1024,10 @@ class AppState extends ChangeNotifier {
     }
     final value = await backend.weeklySignInStatus(userId: userId);
     _applyWeeklySignInStatus(value);
+    debugPrint(
+      '[CRASH-PROBE] weekly status ready=$weeklySignInReady '
+      'claimedToday=$weeklySignInClaimedToday day=$weeklySignInDay',
+    );
     if (notify) notifyListeners();
   }
 
