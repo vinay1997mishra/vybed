@@ -1598,8 +1598,11 @@ class AppState extends ChangeNotifier {
         roomMode: row['room_mode']?.toString() ?? 'voice',
         vipOnlyLevel: int.tryParse(row['vip_only']?.toString() ?? '') ?? 0,
       );
-      if (room.id.isEmpty ||
-          (room.online <= 0 && room.ownerUserId != userId)) {
+      // B3 (2026-12-09): zero-online rows are kept, not dropped — the
+      // server lists a room as long as it has any member, and its
+      // online count is just stale between polls. Dropping them here
+      // is what turned Party/Discover into "0 rooms".
+      if (room.id.isEmpty) {
         continue;
       }
       byId[room.id] = room;

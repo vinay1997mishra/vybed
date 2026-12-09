@@ -111,6 +111,10 @@ class _RoomScreenState extends State<RoomScreen>
   static final Set<String> _acceptedLegalInSession = <String>{};
   static const List<int> _rocketStageTargets = rocketStageTargets;
   int? mySeat;
+  // Seat whose profile/panel is being fetched after a tap: the seat
+  // tile shows a spinner until the sheet opens, so the tap never
+  // looks dead while the network answers.
+  int? _seatTapLoadingSeat;
   bool muted = true;
   String voiceStatus = 'Connecting…';
   RtcAdapter? rtc;
@@ -3623,11 +3627,19 @@ class _RoomScreenState extends State<RoomScreen>
   Future<void> _showMySeatLeavePanel() async {
     if (mySeat == null || !mounted) return;
     final myId = widget.state.userId;
+    // Open-first data: a stalled call must never strand the tap with
+    // no feedback — 15s timeout, then the panel opens on the cached
+    // profile (fallbacks below) instead of hanging.
     final values = await Future.wait<Object?>([
       widget.state.backend.userProfile(userId: myId, recordVisit: false),
       widget.state.backend.idLevelStatus(userId: myId),
       widget.state.backend.medals(userId: myId),
-    ]);
+    ])
+        .timeout(
+          const Duration(seconds: 15),
+          onTimeout: () => const <Object?>[null, null, null],
+        )
+        .catchError((_) => const <Object?>[null, null, null]);
     if (!mounted) return;
 
     final profileResponse = values[0] is Map ? values[0] as Map : null;
@@ -3964,6 +3976,12 @@ class _RoomScreenState extends State<RoomScreen>
                               child: InkWell(
                                 onTap: () async {
                                   Navigator.pop(sheetContext);
+                                  // Let the pop finish before opening the
+                                  // Gift Box, or NavGuard drops the open
+                                  // while the closing sheet is still top.
+                                  await Future.delayed(
+                                    const Duration(milliseconds: 350),
+                                  );
                                   await _sendGiftToSeatUser(myId);
                                 },
                                 child: const Padding(
@@ -5072,7 +5090,17 @@ class _RoomScreenState extends State<RoomScreen>
         targetUserId: userId,
       ),
       widget.state.backend.friends(userId: widget.state.userId),
-    ]);
+    ])
+        .timeout(
+          const Duration(seconds: 15),
+          // A stalled call opens the card on the known member data
+          // (fallbacks below) instead of leaving the tap dead.
+          onTimeout: () =>
+              const <Object?>[null, null, null, null, null, null, null],
+        )
+        .catchError(
+          (_) => const <Object?>[null, null, null, null, null, null, null],
+        );
     if (!mounted) return;
 
     final profileResponse = values[0] is Map ? values[0] as Map : null;
@@ -5785,8 +5813,15 @@ class _RoomScreenState extends State<RoomScreen>
                                 Expanded(
                                   child: InkWell(
                                     borderRadius: BorderRadius.circular(24),
-                                    onTap: () {
+                                    onTap: () async {
                                       Navigator.pop(sheetContext);
+                                      // Let the pop finish before opening
+                                      // the Gift Box, or NavGuard drops the
+                                      // open while the closing sheet is
+                                      // still top.
+                                      await Future.delayed(
+                                        const Duration(milliseconds: 350),
+                                      );
                                       unawaited(
                                         _sendGiftToSeatUser(userId),
                                       );
@@ -6121,27 +6156,34 @@ class _RoomScreenState extends State<RoomScreen>
   Future<void> _tapSeat(int seat) async {
     final occupied = membersBySeat[seat];
 
-    if (mySeat == seat) {
-      await _showMySeatLeavePanel();
-      return;
-    }
+    // Immediate feedback within ~300ms: the spinner shows on the
+    // tapped seat while the profile/panel fetches below.
+    if (mounted) setState(() => _seatTapLoadingSeat = seat);
+    try {
+      if (mySeat == seat) {
+        await _showMySeatLeavePanel();
+        return;
+      }
 
-    if (isRoomAdmin && occupied == null) {
-      await _showSeatControls(seat);
-      return;
-    }
+      if (isRoomAdmin && occupied == null) {
+        await _showSeatControls(seat);
+        return;
+      }
 
-    if (occupied != null) {
-      await _showSeatMemberProfile(occupied, seat);
-      return;
-    }
+      if (occupied != null) {
+        await _showSeatMemberProfile(occupied, seat);
+        return;
+      }
 
-    if (isRoomAdmin) {
-      await _showSeatControls(seat);
-      return;
-    }
+      if (isRoomAdmin) {
+        await _showSeatControls(seat);
+        return;
+      }
 
-    await _handleUserSeatTap(seat);
+      await _handleUserSeatTap(seat);
+    } finally {
+      if (mounted) setState(() => _seatTapLoadingSeat = null);
+    }
   }
 
   Future<void> _toggleMic() async {
@@ -13867,6 +13909,21 @@ class _RoomScreenState extends State<RoomScreen>
                                           ],
                                         );
                                       },
+                                    ),
+                                  ),
+                                ),
+                              if (_seatTapLoadingSeat == seat)
+                                const Positioned.fill(
+                                  child: IgnorePointer(
+                                    child: Center(
+                                      child: SizedBox(
+                                        width: 22,
+                                        height: 22,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2.5,
+                                          color: TinniPalette.gold,
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ),

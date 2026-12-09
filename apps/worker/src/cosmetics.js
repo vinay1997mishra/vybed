@@ -79,6 +79,26 @@ export const COSMETIC_CATALOG = [
   { id: "bubble-ice", kind: "bubble", name: "Ice Bubble", price_coins: 0, min_vip_level: 0, duration_days: 30, tier: 6 },
   { id: "bubble-sakura", kind: "bubble", name: "Sakura Bubble", price_coins: 0, min_vip_level: 0, duration_days: 30, tier: 5 },
 
+  // Room themes (B5 fix, 2026-12-09): the Store "Room Theme" category
+  // filters this catalog for kind 'theme' — with zero theme rows it was
+  // empty. Same ids/names/prices as the in-room theme list
+  // (_roomThemeStoreItems in room_screen.dart) so Store and room share
+  // one theme identity. Official is first and free (Mr. Wrong,
+  // 2026-12-06); paid themes last 7 days, like the in-room purchase.
+  { id: "official", kind: "theme", name: "VybeD", price_coins: 0, min_vip_level: 0, duration_days: 0, tier: 1, sort_order: 1, description: "Welcome to the VybeD Family • Where Voices Connect • Meet New Friends — black dragon, red eyes, purple-gold." },
+  { id: "halloween", kind: "theme", name: "Halloween", price_coins: 15000000, min_vip_level: 0, duration_days: 7, tier: 1, sort_order: 2 },
+  { id: "star-girl", kind: "theme", name: "Star Girl", price_coins: 12000000, min_vip_level: 0, duration_days: 7, tier: 1, sort_order: 3 },
+  { id: "knight-errant", kind: "theme", name: "Knight-errant", price_coins: 9000000, min_vip_level: 0, duration_days: 7, tier: 1, sort_order: 4 },
+  { id: "voyage", kind: "theme", name: "Voyage sailing ship", price_coins: 6000000, min_vip_level: 0, duration_days: 7, tier: 1, sort_order: 5 },
+  { id: "throne", kind: "theme", name: "Throne", price_coins: 3000000, min_vip_level: 0, duration_days: 7, tier: 1, sort_order: 6 },
+  { id: "mystic-camel", kind: "theme", name: "Mystic Camel Trail", price_coins: 12000000, min_vip_level: 0, duration_days: 7, tier: 1, sort_order: 7 },
+  { id: "giftbox", kind: "theme", name: "Giftbox Celebration", price_coins: 30000, min_vip_level: 0, duration_days: 7, tier: 1, sort_order: 8 },
+  { id: "heartbeat", kind: "theme", name: "Heartbeat Birthday", price_coins: 30000, min_vip_level: 0, duration_days: 7, tier: 1, sort_order: 9 },
+  { id: "blossom", kind: "theme", name: "Blossom Shore", price_coins: 3000000, min_vip_level: 0, duration_days: 7, tier: 1, sort_order: 10 },
+  { id: "misty", kind: "theme", name: "Misty Tropic Lagoon", price_coins: 3000000, min_vip_level: 0, duration_days: 7, tier: 1, sort_order: 11 },
+  { id: "oriental", kind: "theme", name: "Oriental Vintage Courtyard", price_coins: 6000000, min_vip_level: 0, duration_days: 7, tier: 1, sort_order: 12 },
+  { id: "sapphire", kind: "theme", name: "Sapphire Noble Hall", price_coins: 6000000, min_vip_level: 0, duration_days: 7, tier: 1, sort_order: 13 },
+
 // VybeD VIP 1-18 dedicated entrance nameplates and full profile cards.
 ];
 

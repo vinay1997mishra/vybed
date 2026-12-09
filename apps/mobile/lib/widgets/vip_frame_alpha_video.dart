@@ -156,6 +156,20 @@ class _VipFrameAlphaVideoState extends State<VipFrameAlphaVideo> {
   Widget build(BuildContext context) {
     final controller = _controller;
     if (!_showVideo || controller == null) return _still();
-    return VapPlayer(controller);
+    // A2: the player used to sit in the layout with no size/fit of its
+    // own, so a VAP frame could size itself off-centre and push the DP
+    // up. Give it a deterministic box: fill the frame layer, fit the
+    // video inside it, never overflow it.
+    return SizedBox.expand(
+      child: FittedBox(
+        fit: widget.fit,
+        clipBehavior: Clip.hardEdge,
+        child: SizedBox(
+          width: 100,
+          height: 100,
+          child: VapPlayer(controller),
+        ),
+      ),
+    );
   }
 }

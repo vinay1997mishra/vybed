@@ -601,9 +601,9 @@ class _MessagesScreenState extends State<MessagesScreen> {
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
           children: [
             if (!standalone) ...[
-              const Row(
+              Row(
                 children: [
-                  Expanded(
+                  const Expanded(
                     child: Text(
                       'Messages',
                       style: TextStyle(
@@ -613,10 +613,16 @@ class _MessagesScreenState extends State<MessagesScreen> {
                       ),
                     ),
                   ),
-                  TinniGlowIcon(
-                    icon: Icons.mail_rounded,
-                    size: 19,
-                    boxSize: 36,
+                  Tooltip(
+                    message: 'Activity',
+                    child: GestureDetector(
+                      onTap: loadingFeeds ? null : _openActivity,
+                      child: const TinniGlowIcon(
+                        icon: Icons.mail_rounded,
+                        size: 19,
+                        boxSize: 36,
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -709,6 +715,32 @@ class _SystemFeedScreen extends StatelessWidget {
   final List<Map<String, dynamic>> rows;
   final String emptyText;
 
+  // Server activity kinds arrive as snake_case with no title — map
+  // them to readable labels; anything unknown is title-cased, never
+  // shown raw.
+  static const Map<String, String> _kindLabels = <String, String>{
+    'cosmetic_purchase': 'Cosmetic purchase',
+    'diamond_conversion': 'Diamond conversion',
+    'weekly_signin': 'Weekly sign-in',
+    'welcome_pack': 'Welcome pack',
+  };
+
+  static String _labelForRow(Map<String, dynamic> row, String fallback) {
+    final title = row['title']?.toString().trim();
+    if (title != null && title.isNotEmpty) return title;
+    final kind = row['kind']?.toString().trim() ?? '';
+    if (kind.isEmpty) return fallback;
+    final mapped = _kindLabels[kind];
+    if (mapped != null) return mapped;
+    return kind
+        .split('_')
+        .where((word) => word.isNotEmpty)
+        .map(
+          (word) => word[0].toUpperCase() + word.substring(1),
+        )
+        .join(' ');
+  }
+
   String _date(dynamic raw) {
     final value = int.tryParse(raw?.toString() ?? '');
     if (value == null || value <= 1) return '';
@@ -748,9 +780,7 @@ class _SystemFeedScreen extends StatelessWidget {
                           boxSize: 34,
                         ),
                         title: Text(
-                          row['title']?.toString() ??
-                              row['kind']?.toString() ??
-                              title,
+                          _labelForRow(row, title),
                           style: const TextStyle(
                             color: TinniPalette.cream,
                             fontWeight: FontWeight.w800,

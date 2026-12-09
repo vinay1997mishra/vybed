@@ -1256,9 +1256,10 @@ class _RoomsHomeState extends State<_RoomsHome> {
   }
 
   Widget _buildPartyPage(BuildContext context) {
-    final publicRooms = state.rooms
-        .where((room) => room.online > 0)
-        .toList(growable: false);
+    // B3 (2026-12-09): no online>0 filter — the server lists a room as
+    // long as it has any member, and a room whose members are between
+    // polls briefly reads 0 online. Filtering here hid every room.
+    final publicRooms = state.rooms.toList(growable: false);
     return AnimatedBuilder(
       animation: state,
       // No background wrapper here: the outer Party tab already paints
@@ -1850,7 +1851,15 @@ class _RoomsHomeState extends State<_RoomsHome> {
         () => NavGuard.push(
           context,
           MaterialPageRoute<void>(
-            builder: (_) => const H5WebViewScreen(page: H5Page.vip),
+            // B6 fix: the VIP page resolves the logged-in user from the
+            // userId query param and calls GET /api/vip/{userId}; without
+            // it the page stays on its baked-in VIP 8 showcase.
+            builder: (_) => H5WebViewScreen(
+              page: H5Page.vip,
+              queryParams: <String, String>{
+                if (state.userId.trim().isNotEmpty) 'userId': state.userId,
+              },
+            ),
           ),
         ),
       ),
@@ -2003,8 +2012,10 @@ class _DiscoverHomeState extends State<_DiscoverHome> {
   @override
   Widget build(BuildContext context) {
     final q = query.trim().toLowerCase();
+    // B4 (2026-12-09): no online>0 filter on Discover search — a room
+    // whose members are between polls briefly reads 0 online, and the
+    // filter hid it from search results too.
     final rooms = widget.state.rooms
-        .where((room) => room.online > 0)
         .where(
           (room) =>
               q.isEmpty ||

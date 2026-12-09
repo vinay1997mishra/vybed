@@ -2992,9 +2992,12 @@ async function ensureImageTables(db) {
 // deletes nothing. The 30s window still defines "online": only members
 // with a fresh heartbeat are SHOWN in the member list (Vinay, 2026-11-21
 // 16:20 IST: "Jo user jab tak app me online hai tab tak hi dikhega"),
-// only they count toward the online number in the room lists, and a
-// room with no fresh member stays hidden from public lists — that keeps
-// abandoned rooms from surfacing. A member who goes quiet just stops
+// only they count toward the online number in the room lists. A room
+// stays listed as long as it has ANY member (B3, 2026-12-09: the 30s
+// freshness gate hid every room within 30s of its last poll, so Party
+// showed "0 rooms" while Ranking still counted the same members) —
+// only a room with no members at all stays hidden from public lists,
+// which is what keeps abandoned rooms from surfacing. A member who goes quiet just stops
 // being shown; the moment they poll again their heartbeat refreshes and
 // they reappear, with no re-join and no kick dialog. Empty rooms still
 // get their chat wiped at once (Vinay, 2026-11-20): that only happens
@@ -3109,9 +3112,12 @@ async function listRooms(db, viewerUserId, env = null) {
           OR (
             r.country_code = ?
             AND EXISTS (
+              -- B3 (2026-12-09): visibility needs ANY member, like the
+              -- room Ranking does — the 30s freshness check here hid
+              -- every room 30s after its last poll. Freshness still
+              -- defines the online count above, not visibility.
               SELECT 1 FROM room_members visible_member
                WHERE visible_member.room_id = r.id
-                 AND visible_member.updated_at >= ?
             )
           )
         )
@@ -3122,7 +3128,6 @@ async function listRooms(db, viewerUserId, env = null) {
     presenceCutoff,
     viewerUserId,
     viewerCountry,
-    presenceCutoff,
     viewerUserId,
   ).all();
   const rows = result.results ?? [];
@@ -8839,17 +8844,22 @@ async function handleApi(request, env, url) {
          LEFT JOIN room_images ri ON ri.room_id = r.id
          LEFT JOIN room_settings rs ON rs.room_id = r.id
         WHERE COALESCE(rc.banned,0)=0
-          AND (r.name LIKE ? OR r.id = ?)
+          -- B4 (2026-12-09): match the owner's name and public ID too,
+          -- not just the room name/ID — "dark" finds rooms whose owner
+          -- is called Dark, and a pasted public ID finds its room.
+          AND (r.name LIKE ? OR r.id = ? OR u.display_name LIKE ? OR u.public_id LIKE ?)
         ORDER BY online DESC
         LIMIT 20`
-    ).bind(now(), presenceCutoff, like, q).all();
+    ).bind(now(), presenceCutoff, like, q, like, like).all();
     const usersResult = await db.prepare(
       `SELECT id, public_id, display_name, avatar_key, vip_level, country_code, country_name, flag_emoji
          FROM users
-        WHERE display_name LIKE ? OR public_id = ?
+        -- B4 (2026-12-09): public ID matches by LIKE too, so a partial
+        -- pasted ID still finds the user (was exact match only).
+        WHERE display_name LIKE ? OR public_id LIKE ?
         ORDER BY vip_level DESC, display_name ASC
         LIMIT 20`
-    ).bind(like, q).all();
+    ).bind(like, like).all();
     return json({
       ok: true,
       rooms: roomsResult.results ?? [],
@@ -12704,7 +12714,32 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
         !FRUIT_PARTY_BET_AMOUNTS.includes(amount) ||
         amount < gameConfig.min_bet || amount > gameConfig.max_bet ||
         !/^[a-zA-Z0-9_-]{16,96}$/.test(requestId)) {
-      return json({ ok:false,error:"invalid_bet" }, { status:400 });
+      // B2 (2026-12-09): the app showed a bare "bet failed" with no
+      // reason — say exactly which check failed, with the live limits
+      // and the current round state, so the game screen can show why
+      // (min bet / disabled / bad amount / bad request id) instead of
+      // a dead tap. The full state is best-effort: the fruit-party
+      // tables may not exist yet on a fresh DB.
+      const invalidReason = !FRUIT_PARTY_BY_KEY.has(fruitKey)
+        ? "unknown_fruit"
+        : !FRUIT_PARTY_BET_AMOUNTS.includes(amount)
+          ? "amount_not_allowed"
+          : amount < gameConfig.min_bet
+            ? "below_min_bet"
+            : amount > gameConfig.max_bet
+              ? "above_max_bet"
+              : "bad_request_id";
+      let invalidState = null;
+      try { invalidState = await fruitPartyBetState(db, userId); } catch (_) {}
+      return json({
+        ok:false,
+        error:"invalid_bet",
+        reason: invalidReason,
+        min_bet: gameConfig.min_bet,
+        max_bet: gameConfig.max_bet,
+        enabled: gameConfig.enabled,
+        state: invalidState,
+      }, { status:400 });
     }
     await ensureUser(db, userId);
     await ensureUserAllowed(db, userId);

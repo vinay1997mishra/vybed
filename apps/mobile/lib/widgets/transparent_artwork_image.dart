@@ -159,6 +159,13 @@ class _TransparentArtworkImageState extends State<TransparentArtworkImage> {
       },
       onError: (Object error, StackTrace? stackTrace) {
         if (!mounted || _resolvedUrl != url || _generation != generation) return;
+        // Was silent: a failed artwork load fell back to the painted
+        // ring with no trace (A1). Log the reason (never the URL — it
+        // can carry the Worker asset secret for custom uploads).
+        debugPrint(
+          'TransparentArtworkImage: artwork failed to load '
+          '($error); showing painted fallback.',
+        );
         setState(() {
           _checking = false;
           _alphaValid = false;
@@ -209,6 +216,19 @@ class _TransparentArtworkImageState extends State<TransparentArtworkImage> {
         final centreClear =
             !widget.requireTransparentCenter || alphaAt(16, 16) < 16;
         alphaValid = outsideClear && centreClear;
+        if (!alphaValid) {
+          // Was silent: any opaque corner / opaque centre pixel made
+          // the artwork fall back to the thin painted ring with no
+          // trace (A1). Log which check failed so a bad upload can be
+          // found instead of guessed at. (No URL here — it can carry
+          // the Worker asset secret for custom uploads.)
+          debugPrint(
+            'TransparentArtworkImage: alpha check failed '
+            '(cornersClear=$outsideClear, centreClear=$centreClear, '
+            'requireTransparentCenter=${widget.requireTransparentCenter}); '
+            'showing painted fallback.',
+          );
+        }
       }
     } catch (_) {
       alphaValid = false;
