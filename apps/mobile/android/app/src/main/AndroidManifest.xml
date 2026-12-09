@@ -65,5 +65,13 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- Release Skia (2026-12-09, Mr. Wrong approval): Impeller OFF.
+             The emulator's SwiftShader host crashes on HomeShell's first
+             Impeller frames (ColorBuffer/texture defect, probe2). Skia is
+             the older, stable renderer; release stays Skia until told
+             otherwise. -->
+        <meta-data
+            android:name="io.flutter.embedding.android.EnableImpeller"
+            android:value="false" />
     </application>
 </manifest>
