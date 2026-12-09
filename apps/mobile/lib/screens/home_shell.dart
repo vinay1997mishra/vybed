@@ -8,7 +8,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app/app_state.dart';
-import '../infra/backend_api.dart';
 import '../i18n/vybed_localization.dart';
 import '../utils/nav_guard.dart';
 import '../utils/public_user_id.dart';
@@ -196,45 +195,21 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     if (_anyDialogOpen || !mounted) return;
     _anyDialogOpen = true;
     try {
-      // Weekly Rewards H5 (Mr. Wrong, 2026-12-06: "Ye bhi h5 se hi connect
-      // kar"): the rewards open as an H5 page with a signed URL, talking
-      // directly to the Worker — like the Golden Treasure page. If the
-      // signed URL cannot be minted, fall back to the old Flutter dialog
-      // (weekly_sign_in_dialog.dart is kept until the H5 page is confirmed
-      // on his phone).
-      final String? token = BackendApi.sessionToken;
-      String? signed;
-      if (token != null && token.trim().isNotEmpty) {
-        signed =
-            await const BackendApi().signH5Page(key: 'weekly-signin.html');
-        signed ??=
-            await const BackendApi().signH5Page(key: 'weekly-signin.html');
-      }
-      if (!mounted) return;
-      if (signed == null || signed.isEmpty) {
-        await showWeeklySignInDialog(context, state: widget.state);
-        return;
-      }
-      final String t = DateTime.now().millisecondsSinceEpoch.toString();
-      final String url =
-          '$signed?userId=${Uri.encodeComponent(widget.state.userId)}'
-          '&token=${Uri.encodeComponent(token!)}&t=$t';
-      await NavGuard.push<void>(context, 
-        MaterialPageRoute<void>(
-          builder: (_) => Scaffold(
-            appBar: AppBar(title: const Text('Weekly Rewards')),
-            body: GenericWebView(url: url),
-          ),
-        ),
-      );
-      // The H5 page claims directly on the Worker — refresh the app's
-      // weekly state + wallet when it closes so the claimed coins show.
-      if (mounted) {
-        await widget.state.refreshWeeklySignIn();
-        await widget.state.refreshWallet();
-      }
+      // Auto-open must never create a WebView (PlatformView) on its own:
+      // on SwiftShader/ANGLE emulator hosts the WebView's SurfaceTexture
+      // kills qemu with SIGSEGV (see VYBED-CRASH-INVESTIGATION-2026-12-09).
+      // Show the native Flutter dialog instead. The H5 weekly page stays
+      // deployed; it must only ever open from a user tap, never auto-open.
+      await showWeeklySignInDialog(context, state: widget.state);
     } finally {
       _anyDialogOpen = false;
+    }
+
+    // The native dialog claims through AppState — refresh wallet/weekly
+    // state when it closes so claimed coins show immediately.
+    if (mounted) {
+      await widget.state.refreshWeeklySignIn();
+      await widget.state.refreshWallet();
     }
   }
 
