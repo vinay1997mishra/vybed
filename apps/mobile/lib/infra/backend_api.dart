@@ -150,6 +150,13 @@ class BackendApi {
           .join()
           .timeout(effectiveTimeout);
       if (text.trim().isEmpty) {
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          // 2026-12-09 (#21): an empty error body used to fail silently
+          // (no log line at all), so a runtime-killed request looked
+          // exactly like "no data" in every screen.
+          debugPrint(
+              'BackendApi $method $path -> ${response.statusCode} <empty body>');
+        }
         return response.statusCode >= 200 && response.statusCode < 300
             ? <String, dynamic>{'ok': true}
             : null;
@@ -159,6 +166,12 @@ class BackendApi {
         final decoded = jsonDecode(text);
         value = decoded is Map<String, dynamic> ? decoded : null;
       } on FormatException {
+        // 2026-12-09 (#21): a non-JSON error body (e.g. a runtime-level
+        // Cloudflare error page when the Worker is killed) used to fail
+        // silently. Log the status + a snippet so the cause is visible.
+        final snippet = text.length > 120 ? text.substring(0, 120) : text;
+        debugPrint(
+            'BackendApi $method $path -> ${response.statusCode} <non-json body> $snippet');
         return null;
       }
       if (value == null) return null;

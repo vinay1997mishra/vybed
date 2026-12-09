@@ -25,7 +25,27 @@ import {
 const ts = () => Date.now();
 const uid = (prefix = "") => prefix + crypto.randomUUID();
 
-export async function ensureTinniSocialSchema(db) {
+const tinniSocialSchemaPromises = new WeakMap();
+
+export function ensureTinniSocialSchema(db) {
+  // Cache per D1 binding, rather than globally, so tests and alternate
+  // environments using different databases still initialize their own schema.
+  // (2026-12-09, #21: the uncached version ran ~50 DDL statements on EVERY
+  // activity/social call — 67 D1 subrequests for one /api/messages/activity
+  // call — which trips the Workers Free CPU/subrequest budget and the call
+  // fails with a non-JSON runtime error the app cannot surface.)
+  let promise = tinniSocialSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeTinniSocialSchema(db).catch((error) => {
+      tinniSocialSchemaPromises.delete(db);
+      throw error;
+    });
+    tinniSocialSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+
+async function initializeTinniSocialSchema(db) {
   const statements = [
     `CREATE TABLE IF NOT EXISTS owner_user_overrides (
       user_id TEXT PRIMARY KEY,
@@ -301,7 +321,10 @@ export async function ensureTinniSocialSchema(db) {
       created_at INTEGER NOT NULL
     )`,
   ];
-  for (const sql of statements) await db.prepare(sql).run();
+  // One batched D1 call for the whole DDL list (2026-12-09, #21): the
+  // sequential loop issued ~50 D1 subrequests on every call, which trips
+  // the Workers Free CPU/subrequest budget on the activity endpoint.
+  await db.batch(statements.map((sql) => db.prepare(sql)));
   // VS removed (Vinay, 2026-11-20) — drop its tables on existing
   // databases; fresh databases never create them (no CREATE above).
   await db.prepare("DROP TABLE IF EXISTS vs_relationships").run();
