@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Debug builds only: Impeller OFF (Skia) for emulator testing.
+         The emulator's SwiftShader host crashes on HomeShell's first
+         Impeller frames (ColorBuffer/texture defect, probe2 2026-12-09).
+         Release builds are untouched: this file is merged only into
+         debug builds, and the release manifest has no such entry. -->
+    <application android:usesCleartextTraffic="true">
+        <meta-data
+            android:name="io.flutter.embedding.android.EnableImpeller"
+            android:value="false" />
+    </application>
+</manifest>

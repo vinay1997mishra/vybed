@@ -13,6 +13,11 @@ on:
         required: false
         default: "https://darkvibex-api.mishrajii7991.workers.dev"
         type: string
+      no_impeller:
+        description: "Build with --no-enable-impeller (Skia) for emulator testing; APK is uploaded as a CI artifact only and never published to vybed-latest"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -98,6 +103,9 @@ jobs:
           cp pubspec.yaml /tmp/dvx-pubspec.yaml
           cp android/app/build.gradle.kts /tmp/dvx-build.gradle.kts
           cp android/app/src/main/AndroidManifest.xml /tmp/dvx-manifest.xml
+          # Debug manifest (Skia test): flutter create regenerates it, so
+          # save/restore it like the main manifest or the change is lost.
+          cp android/app/src/debug/AndroidManifest.xml /tmp/dvx-debug-manifest.xml
           cp android/app/src/main/kotlin/com/vybed/app/MainActivity.kt /tmp/dvx-main-activity.kt
           cp android/app/src/main/kotlin/com/vybed/app/VybeDRoomForegroundService.kt /tmp/dvx-room-service.kt
           cp android/app/src/main/kotlin/com/vybed/app/VybeDMessagingService.kt /tmp/dvx-messaging-service.kt
@@ -113,6 +121,7 @@ jobs:
           cp /tmp/dvx-pubspec.yaml pubspec.yaml
           cp /tmp/dvx-build.gradle.kts android/app/build.gradle.kts
           cp /tmp/dvx-manifest.xml android/app/src/main/AndroidManifest.xml
+          cp /tmp/dvx-debug-manifest.xml android/app/src/debug/AndroidManifest.xml
           mkdir -p android/app/src/main/kotlin/com/vybed/app
           cp /tmp/dvx-main-activity.kt android/app/src/main/kotlin/com/vybed/app/MainActivity.kt
           cp /tmp/dvx-room-service.kt android/app/src/main/kotlin/com/vybed/app/VybeDRoomForegroundService.kt
@@ -273,6 +282,13 @@ jobs:
           flutter pub get
           BUILD_ARGS=(--release --build-number "$GITHUB_RUN_NUMBER" --dart-define=DARKVIBEX_API_ORIGIN="$DVX_API_ORIGIN" --dart-define=DARKVIBEX_PUSH_CONFIGURED="$DVX_PUSH_CONFIGURED")
 
+          # Emulator-only Skia test (workflow_dispatch input no_impeller):
+          # build the release APK with Impeller disabled. The publish step
+          # is skipped for such runs, so vybed-latest is never overwritten.
+          if [ "${{ inputs.no_impeller }}" = "true" ]; then
+            BUILD_ARGS+=(--no-enable-impeller)
+          fi
+
           # Universal APK: one file for direct download on all supported ABIs.
           flutter build apk "${BUILD_ARGS[@]}"
 
@@ -281,6 +297,14 @@ jobs:
 
           # Play Store bundle: Google Play generates device-specific APK splits.
           flutter build appbundle "${BUILD_ARGS[@]}"
+
+      - name: Build Skia debug APK for emulator test
+        # Way 2 (debug manifest EnableImpeller=false): only a debug build
+        # picks it up. On dispatch runs the keystore is present, so the
+        # plain "Build debug APK" step above is skipped — build it here.
+        if: inputs.no_impeller == true
+        working-directory: apps/mobile
+        run: flutter build apk --debug --build-number "$GITHUB_RUN_NUMBER" --dart-define=DARKVIBEX_API_ORIGIN="$DVX_API_ORIGIN" --dart-define=DARKVIBEX_PUSH_CONFIGURED="$DVX_PUSH_CONFIGURED"
 
       - name: Report APK and AAB sizes
         if: env.ANDROID_KEYSTORE_PATH != ''
@@ -354,7 +378,9 @@ jobs:
           retention-days: 14
 
       - name: Publish APK to rolling GitHub Release
-        if: github.event_name != 'pull_request'
+        # Push only: a workflow_dispatch run (e.g. no_impeller Skia test)
+        # must never overwrite vybed-latest.
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -430,7 +456,7 @@ jobs:
           fi
 
       - name: Mark APK build success
-        if: success() && github.event_name != 'pull_request'
+        if: success() && github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -442,7 +468,7 @@ jobs:
             -f target_url="https://github.com/${GITHUB_REPOSITORY}/releases/tag/vybed-latest"
 
       - name: Mark APK build failure
-        if: failure() && github.event_name != 'pull_request'
+        if: failure() && github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
