@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../core/hidden_url.dart';
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class BackendApi {
@@ -64,6 +65,15 @@ class BackendApi {
   /// catalog fetch fails, return the last list the server gave us, so the
   /// Gift Box never flips to the stale local list or goes empty.
   static List<Map<String, dynamic>> _lastGoodCatalog = [];
+
+  /// Last server error string for the gift-catalog fetch (2026-12-09):
+  /// a failed fetch used to vanish silently and the gift box just
+  /// showed "No gifts available". Screens read this to show the real
+  /// error + Retry instead of an empty state.
+  static String? lastCatalogError;
+
+  /// Same, for the activity feed (2026-12-09).
+  static String? lastActivityError;
 
 
   // The backend address is stored in fragments (see hidden_url.dart)
@@ -152,7 +162,14 @@ class BackendApi {
         return null;
       }
       if (value == null) return null;
-      if (response.statusCode < 200 || response.statusCode >= 300) { return returnErrorBody ? value : null; }
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        // 2026-12-09: the server's error string used to be thrown away
+        // here, so a 401/403/400 read exactly like "no data" in every
+        // screen (empty gift box, empty activity, empty themes).
+        debugPrint(
+            'BackendApi $method $path -> ${response.statusCode} ${value['error'] ?? ''}');
+        return returnErrorBody ? value : null;
+      }
       return value;
     } on SocketException {
       onConnectivityChanged?.call(false);
@@ -1551,11 +1568,18 @@ class BackendApi {
     );
     final rows = value?['gifts'];
     if (rows is! List) {
-      // Fetch failed: the in-memory last-good server list, when this
-      // session already fetched once (its disk save may have failed);
+      // Fetch failed: record the server's error string so the gift box
+      // can show it + Retry instead of a bare "No gifts available",
+      // then the in-memory last-good server list, when this session
+      // already fetched once (its disk save may have failed);
       // otherwise empty — never the deleted hardcoded list.
+      lastCatalogError =
+          (value?['error']?.toString().trim() ?? '').isNotEmpty
+              ? value!['error'].toString()
+              : 'Could not load gifts. Tap refresh to retry.';
       return _lastGoodCatalog;
     }
+    lastCatalogError = null;
     final serverGifts = rows
         .whereType<Map>()
         .map((row) => Map<String, dynamic>.from(row))
@@ -1566,8 +1590,12 @@ class BackendApi {
     // Keep the last-good list in memory and leave the disk copy alone,
     // so the gift box still shows the saved catalog.
     if (serverGifts.isEmpty) {
+      if (_lastGoodCatalog.isEmpty) {
+        lastCatalogError = 'Could not load gifts. Tap refresh to retry.';
+      }
       return _lastGoodCatalog;
     }
+    lastCatalogError = null;
     _lastGoodCatalog = serverGifts;
     await _saveDiskCatalog(
       userId,
@@ -2354,9 +2382,20 @@ class BackendApi {
     final value = await _json(
       'GET',
       '/api/messages/activity?user_id=${Uri.encodeQueryComponent(userId)}',
+      returnErrorBody: true,
     );
     final rows = value?['activity'];
-    if (rows is! List) return const <Map<String, dynamic>>[];
+    if (rows is! List) {
+      // 2026-12-09: a failed fetch used to return [] with the server
+      // error thrown away, so the Activity tab showed "No activity
+      // yet" even when the welcome pack + wins existed on the server.
+      lastActivityError =
+          (value?['error']?.toString().trim() ?? '').isNotEmpty
+              ? value!['error'].toString()
+              : 'Could not load activity. Tap refresh to retry.';
+      return const <Map<String, dynamic>>[];
+    }
+    lastActivityError = null;
     return rows
         .whereType<Map>()
         .map((row) => Map<String, dynamic>.from(row))

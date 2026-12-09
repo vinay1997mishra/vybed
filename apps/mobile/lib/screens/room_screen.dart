@@ -3648,6 +3648,9 @@ class _RoomScreenState extends State<RoomScreen>
         ? Map<String, dynamic>.from(rawUser)
         : <String, dynamic>{
             'id': myId,
+            // 2026-12-09: the fallback used to omit public_id, so the
+            // card showed "UID:—" whenever the profile fetch stalled.
+            'public_id': widget.state.publicId,
             'display_name': widget.state.displayName,
             'avatar_key': widget.state.avatarKey,
           };
@@ -4028,17 +4031,20 @@ class _RoomScreenState extends State<RoomScreen>
     // priced catalog, before showing Gift Box. A stale/default
     // AppState balance must never be presented as the wallet.
     List<Map<String, dynamic>> catalog = <Map<String, dynamic>>[];
-    if (widget.state.backendConnected) {
-      try {
-        await widget.state.refreshWallet(notify: false);
-        catalog = await widget.state.backend.giftCatalog(
-          userId: widget.state.userId,
-        );
-      } catch (_) {
-        // A network drop must not kill the Gift Box — it opens with an
-        // empty catalog and the last known balance.
-        catalog = <Map<String, dynamic>>[];
-      }
+    // 2026-12-09: NO backendConnected gate — the flag flips false on
+    // any single background-poll timeout and then the Gift Box never
+    // even tried the fetch (reopen did not help either). Attempt the
+    // fetch; on failure the box opens with an empty catalog and the
+    // last known balance.
+    try {
+      await widget.state.refreshWallet(notify: false);
+      catalog = await widget.state.backend.giftCatalog(
+        userId: widget.state.userId,
+      );
+    } catch (_) {
+      // A network drop must not kill the Gift Box — it opens with an
+      // empty catalog and the last known balance.
+      catalog = <Map<String, dynamic>>[];
     }
     if (!mounted) return;
     List<Map<String, dynamic>> fetchedMembers;
@@ -4434,17 +4440,57 @@ class _RoomScreenState extends State<RoomScreen>
                   Expanded(
                     child: visibleGifts.isEmpty
                         ? Center(
-                            child: Text(
-                              catalog.isEmpty
-                                  ? 'No gifts available'
-                                  : 'No ' +
-                                      selectedGiftCategory.toLowerCase() +
-                                      ' gifts available',
-                              style: const TextStyle(
-                                color: Color(0xFFC7CBDA),
-                                fontSize: 13,
-                              ),
-                            ),
+                            child: catalog.isEmpty &&
+                                    BackendApi.lastCatalogError != null
+                                // 2026-12-09: a failed catalog fetch used
+                                // to read exactly like "no gifts" — show
+                                // the real error + Retry so the box can
+                                // recover without leaving the room.
+                                ? Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        BackendApi.lastCatalogError!,
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          color: Color(0xFFC7CBDA),
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 12),
+                                      FilledButton(
+                                        onPressed: () async {
+                                          final fresh =
+                                              await widget.state.backend
+                                                  .giftCatalog(
+                                            userId: widget.state.userId,
+                                          );
+                                          catalog = fresh;
+                                          giftOptions
+                                            ..clear()
+                                            ..addAll(fresh.map(
+                                              (gift) =>
+                                                  Map<String, dynamic>.from(
+                                                      gift),
+                                            ));
+                                          setSheetState(() {});
+                                        },
+                                        child: const Text('Retry'),
+                                      ),
+                                    ],
+                                  )
+                                : Text(
+                                    catalog.isEmpty
+                                        ? 'No gifts available'
+                                        : 'No ' +
+                                            selectedGiftCategory
+                                                .toLowerCase() +
+                                            ' gifts available',
+                                    style: const TextStyle(
+                                      color: Color(0xFFC7CBDA),
+                                      fontSize: 13,
+                                    ),
+                                  ),
                           )
                         : GridView.builder(
                             key: const Key('room-gift-selection-grid'),
@@ -15562,7 +15608,11 @@ class _RoomThemeStoreSheetState extends State<_RoomThemeStoreSheet> {
       }
       final result = await _s.widget.state.backend.purchaseCosmetic(
         userId: _s.widget.state.userId,
-        itemId: 'room-theme-${theme.id}',
+        // 2026-12-09: the catalog id IS the theme id ('official',
+        // 'halloween', ...). The old 'room-theme-' prefix matched no
+        // catalog row, so every paid theme purchase failed with 404
+        // cosmetic_not_found.
+        itemId: theme.id,
       );
       if (result?['ok'] != true) {
         if (!mounted) return;
@@ -15700,14 +15750,30 @@ class _RoomThemeStoreSheetState extends State<_RoomThemeStoreSheet> {
           ),
           const SizedBox(height: 14),
           if (_tab == 0) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: InkWell(
+            // 2026-12-09: the Theme tab used to be a Row (customize +
+            // default) followed by a shrinkWrap GridView — on the
+            // emulator AND in the re-test it rendered nothing at all
+            // below the pills (no exception in logcat), while the Cover
+            // frame tab (one lone GridView) rendered fine. The Theme
+            // tab now uses the same lone-GridView shape: customize +
+            // default are the first two grid cells, themes follow.
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: _roomThemeStoreItems.length + 2,
+              gridDelegate:
+                  const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                childAspectRatio: .78,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+              ),
+              itemBuilder: (_, index) {
+                if (index == 0) {
+                  return InkWell(
                     onTap: _customizeBackground,
                     borderRadius: BorderRadius.circular(14),
                     child: Container(
-                      height: 150,
                       decoration: BoxDecoration(
                         color: TinniPalette.panel2,
                         borderRadius: BorderRadius.circular(14),
@@ -15724,11 +15790,10 @@ class _RoomThemeStoreSheetState extends State<_RoomThemeStoreSheet> {
                         ],
                       ),
                     ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _themeCard(
+                  );
+                }
+                if (index == 1) {
+                  return _themeCard(
                     name: 'default theme',
                     priceLabel: null,
                     colors: const [Color(0xFF2A1A05), Color(0xFFFFD76A)],
@@ -15737,24 +15802,9 @@ class _RoomThemeStoreSheetState extends State<_RoomThemeStoreSheet> {
                       final ok = await _s.applyRoomTheme('dark');
                       if (ok && mounted) Navigator.pop(context);
                     },
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: _roomThemeStoreItems.length,
-              gridDelegate:
-                  const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                childAspectRatio: .78,
-                mainAxisSpacing: 10,
-                crossAxisSpacing: 10,
-              ),
-              itemBuilder: (_, index) {
-                final theme = _roomThemeStoreItems[index];
+                  );
+                }
+                final theme = _roomThemeStoreItems[index - 2];
                 return _themeCard(
                   name: theme.name,
                   priceLabel:
