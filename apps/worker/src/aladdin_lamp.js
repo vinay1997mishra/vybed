@@ -31,7 +31,23 @@ let schemaReady = false;
 const dayKey = (ts = Date.now()) => Math.floor(Number(ts) / DAY_MS);
 const dayStart = (ts = Date.now()) => dayKey(ts) * DAY_MS;
 
-export async function ensureLampSchema(db) {
+const lampSchemaPromises = new WeakMap();
+export function ensureLampSchema(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = lampSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeLampSchema(db).catch((error) => {
+      lampSchemaPromises.delete(db);
+      throw error;
+    });
+    lampSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeLampSchema(db) {
   if (schemaReady) return;
   await db.batch([
     db.prepare("CREATE TABLE IF NOT EXISTS lamp_task_progress (room_id TEXT NOT NULL, day_key INTEGER NOT NULL, task_id TEXT NOT NULL, progress INTEGER NOT NULL DEFAULT 0, claimed_at INTEGER, updated_at INTEGER NOT NULL, PRIMARY KEY (room_id, day_key, task_id))"),

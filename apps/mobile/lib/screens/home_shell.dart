@@ -1664,7 +1664,13 @@ class _RoomsHomeState extends State<_RoomsHome> {
     final recent = recentRoomIds
         .map((id) {
           for (final room in state.rooms) {
-            if (room.id == id && room.online > 0) return room;
+            // (Audit fix, 2026-12-09: Recents stayed empty after room
+            // visits because the old `room.online > 0` filter hid a
+            // room the moment its online count hit 0 — which is exactly
+            // what happens right after you leave it. A recent room is
+            // recent because you visited it, not because someone is
+            // online in it now.)
+            if (room.id == id) return room;
           }
           return null;
         })
@@ -3216,13 +3222,27 @@ class _CreateRoomSheetState extends State<_CreateRoomSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Create room',
-              style: TextStyle(
-                color: TinniPalette.gold,
-                fontSize: 23,
-                fontWeight: FontWeight.w900,
-              ),
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Create room',
+                    style: TextStyle(
+                      color: TinniPalette.gold,
+                      fontSize: 23,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+                // (Audit fix, 2026-12-09: the sheet had no on-screen
+                // close — only Android Back dismissed it.)
+                IconButton(
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close_rounded),
+                  color: TinniPalette.cream,
+                  tooltip: 'Close',
+                ),
+              ],
             ),
             const SizedBox(height: 14),
             Center(

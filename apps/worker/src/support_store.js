@@ -1,4 +1,20 @@
-export async function ensureSupportSchema(db) {
+const supportSchemaPromises = new WeakMap();
+export function ensureSupportSchema(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = supportSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeSupportSchema(db).catch((error) => {
+      supportSchemaPromises.delete(db);
+      throw error;
+    });
+    supportSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeSupportSchema(db) {
   await db.batch([
     db.prepare(`CREATE TABLE IF NOT EXISTS vip_support_tickets (
       id TEXT PRIMARY KEY,

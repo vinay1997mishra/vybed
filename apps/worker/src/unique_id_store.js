@@ -9,7 +9,23 @@ export const BASE_UNIQUE_ID_CATALOG = [
   { public_id: "131313", price_coins: 0, duration_days: 0 },
 ];
 
-export async function ensureUniqueIdStoreSchema(db) {
+const uniqueIdStoreSchemaPromises = new WeakMap();
+export function ensureUniqueIdStoreSchema(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = uniqueIdStoreSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeUniqueIdStoreSchema(db).catch((error) => {
+      uniqueIdStoreSchemaPromises.delete(db);
+      throw error;
+    });
+    uniqueIdStoreSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeUniqueIdStoreSchema(db) {
   await ensureVipSchema(db);
   await db.prepare(`CREATE TABLE IF NOT EXISTS unique_id_catalog (
     public_id TEXT PRIMARY KEY,

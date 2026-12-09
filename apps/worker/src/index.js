@@ -768,7 +768,23 @@ const h5LinkCache = new Map(); // id -> { r2Key, userId, exp }
 // signable, so it can never be served to a browser.
 const H5_PAGE_KEY_PATTERN = /^(?:vip\/vip|store\/store|ludo|girls-party|greedy-girl|wishing-well|ranking|room-gift-ranking|cp|family-detail|top-families|family-monthly-ranking|family-members|family-rooms|gift-upload|engine\/room)\.html$/;
 
-async function ensureH5SignedLinksTable(db) {
+const h5SignedLinksTableSchemaPromises = new WeakMap();
+function ensureH5SignedLinksTable(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = h5SignedLinksTableSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeH5SignedLinksTable(db).catch((error) => {
+      h5SignedLinksTableSchemaPromises.delete(db);
+      throw error;
+    });
+    h5SignedLinksTableSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeH5SignedLinksTable(db) {
   await db.prepare(
     `CREATE TABLE IF NOT EXISTS h5_signed_links (
       id TEXT PRIMARY KEY,
@@ -1850,7 +1866,35 @@ async function ensureUser(
 }
 
 // Keep core room tables self-healing because Worker deployments do not auto-apply schema.sql to D1.
+const roomCoreSchemaPromises = new WeakMap();
 async function ensureRoomCoreSchema(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = roomCoreSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeRoomCoreSchema(db).catch((error) => {
+      roomCoreSchemaPromises.delete(db);
+      throw error;
+    });
+    roomCoreSchemaPromises.set(db, promise);
+  }
+  await promise;
+  // Data fixup (runs on EVERY call, not just the cached first one): a
+  // room created with an empty country_code after the first call still
+  // needs it backfilled from its owner.
+  await db.prepare(
+    `UPDATE rooms
+        SET country_code = COALESCE(
+          NULLIF((SELECT country_code FROM users WHERE users.id = rooms.owner_user_id), ''),
+          country_code,
+          ''
+        )
+      WHERE COALESCE(country_code, '') = ''`
+  ).run();
+}
+async function initializeRoomCoreSchema(db) {
   await ensureUsersSchema(db);
   await db.prepare(
     `CREATE TABLE IF NOT EXISTS rooms (
@@ -1883,15 +1927,8 @@ async function ensureRoomCoreSchema(db) {
     if (roomColumns.has(name)) continue;
     await db.prepare(`ALTER TABLE rooms ADD COLUMN ${name} ${definition}`).run();
   }
-  await db.prepare(
-    `UPDATE rooms
-        SET country_code = COALESCE(
-          NULLIF((SELECT country_code FROM users WHERE users.id = rooms.owner_user_id), ''),
-          country_code,
-          ''
-        )
-      WHERE COALESCE(country_code, '') = ''`
-  ).run();
+  // NOTE: the country_code backfill UPDATE lives in ensureRoomCoreSchema
+  // (run on every call), not here — initialize is cached per isolate.
 
   await db.prepare(
     `CREATE TABLE IF NOT EXISTS room_members (
@@ -1921,7 +1958,23 @@ async function ensureRoomCoreSchema(db) {
   }
 }
 
-async function ensureRoomSettingsTable(db) {
+const roomSettingsTableSchemaPromises = new WeakMap();
+function ensureRoomSettingsTable(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = roomSettingsTableSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeRoomSettingsTable(db).catch((error) => {
+      roomSettingsTableSchemaPromises.delete(db);
+      throw error;
+    });
+    roomSettingsTableSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeRoomSettingsTable(db) {
   await ensureRoomCoreSchema(db);
   await db.prepare(
     `CREATE TABLE IF NOT EXISTS room_settings (
@@ -1977,7 +2030,23 @@ async function ensureRoomSettingsTable(db) {
 }
 
 
-async function ensureRoomCustomThemeTable(db) {
+const roomCustomThemeTableSchemaPromises = new WeakMap();
+function ensureRoomCustomThemeTable(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = roomCustomThemeTableSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeRoomCustomThemeTable(db).catch((error) => {
+      roomCustomThemeTableSchemaPromises.delete(db);
+      throw error;
+    });
+    roomCustomThemeTableSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeRoomCustomThemeTable(db) {
   await ensureRoomCoreSchema(db);
   await db.prepare(`CREATE TABLE IF NOT EXISTS room_custom_themes (
     id TEXT PRIMARY KEY,
@@ -2048,7 +2117,23 @@ async function expireRoomLuckyPouches(db, roomId, ts = now()) {
   ).bind(roomId).run();
 }
 
-async function ensureRoomLuckyPouchTables(db) {
+const roomLuckyPouchTablesSchemaPromises = new WeakMap();
+function ensureRoomLuckyPouchTables(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = roomLuckyPouchTablesSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeRoomLuckyPouchTables(db).catch((error) => {
+      roomLuckyPouchTablesSchemaPromises.delete(db);
+      throw error;
+    });
+    roomLuckyPouchTablesSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeRoomLuckyPouchTables(db) {
   await db.prepare(`CREATE TABLE IF NOT EXISTS room_lucky_pouches (
     id TEXT PRIMARY KEY,
     room_id TEXT NOT NULL,
@@ -2078,7 +2163,23 @@ async function ensureRoomLuckyPouchTables(db) {
   )`).run();
 }
 
-async function ensureProfileMediaTable(db) {
+const profileMediaTableSchemaPromises = new WeakMap();
+function ensureProfileMediaTable(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = profileMediaTableSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeProfileMediaTable(db).catch((error) => {
+      profileMediaTableSchemaPromises.delete(db);
+      throw error;
+    });
+    profileMediaTableSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeProfileMediaTable(db) {
   await ensureUsersSchema(db);
   await db.prepare(`CREATE TABLE IF NOT EXISTS profile_media (
     user_id TEXT NOT NULL,
@@ -2096,7 +2197,23 @@ async function ensureProfileMediaTable(db) {
 // every room member's app polls this and shows the song. The actual
 // AUDIO still plays on each phone from its own local library (the
 // live audio stream itself waits for the Oracle/LiveKit server).
-async function ensureRoomBgmTable(db) {
+const roomBgmTableSchemaPromises = new WeakMap();
+function ensureRoomBgmTable(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = roomBgmTableSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeRoomBgmTable(db).catch((error) => {
+      roomBgmTableSchemaPromises.delete(db);
+      throw error;
+    });
+    roomBgmTableSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeRoomBgmTable(db) {
   await db.prepare(`CREATE TABLE IF NOT EXISTS room_bgm (
     room_id TEXT PRIMARY KEY,
     song_title TEXT NOT NULL DEFAULT '',
@@ -2109,7 +2226,23 @@ async function ensureRoomBgmTable(db) {
   )`).run();
 }
 
-async function ensureRoomLuckyNumberTable(db) {
+const roomLuckyNumberTableSchemaPromises = new WeakMap();
+function ensureRoomLuckyNumberTable(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = roomLuckyNumberTableSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeRoomLuckyNumberTable(db).catch((error) => {
+      roomLuckyNumberTableSchemaPromises.delete(db);
+      throw error;
+    });
+    roomLuckyNumberTableSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeRoomLuckyNumberTable(db) {
   await db.prepare(`CREATE TABLE IF NOT EXISTS room_lucky_numbers (
     id TEXT PRIMARY KEY,
     room_id TEXT NOT NULL,
@@ -2132,7 +2265,23 @@ async function ensureRoomLuckyNumberTable(db) {
 // winner gets pot minus 10% tax (5% room owner + 5% company); neither
 // draws = each gets entry back minus 10% (company keeps it); a player
 // who doesn't draw loses their entry (no return).
-async function ensureLuckyGameTables(db) {
+const luckyGameTablesSchemaPromises = new WeakMap();
+function ensureLuckyGameTables(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = luckyGameTablesSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeLuckyGameTables(db).catch((error) => {
+      luckyGameTablesSchemaPromises.delete(db);
+      throw error;
+    });
+    luckyGameTablesSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeLuckyGameTables(db) {
   await db.prepare(`CREATE TABLE IF NOT EXISTS room_lucky_games (
     id TEXT PRIMARY KEY,
     room_id TEXT NOT NULL,
@@ -2266,7 +2415,23 @@ async function luckyGameState(db, game) {
   };
 }
 
-async function ensureInboxEnvelopeTables(db) {
+const inboxEnvelopeTablesSchemaPromises = new WeakMap();
+function ensureInboxEnvelopeTables(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = inboxEnvelopeTablesSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeInboxEnvelopeTables(db).catch((error) => {
+      inboxEnvelopeTablesSchemaPromises.delete(db);
+      throw error;
+    });
+    inboxEnvelopeTablesSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeInboxEnvelopeTables(db) {
   await db.batch([
     db.prepare(`CREATE TABLE IF NOT EXISTS inbox_red_envelopes (
       id TEXT PRIMARY KEY,
@@ -2307,7 +2472,23 @@ async function expireInboxEnvelopes(db, ts = now()) {
   }
 }
 
-async function ensureRoomAdminTable(db) {
+const roomAdminTableSchemaPromises = new WeakMap();
+function ensureRoomAdminTable(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = roomAdminTableSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeRoomAdminTable(db).catch((error) => {
+      roomAdminTableSchemaPromises.delete(db);
+      throw error;
+    });
+    roomAdminTableSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeRoomAdminTable(db) {
   await db.prepare(`CREATE TABLE IF NOT EXISTS room_admins (
     room_id TEXT NOT NULL,
     user_id TEXT NOT NULL,
@@ -2318,7 +2499,23 @@ async function ensureRoomAdminTable(db) {
   )`).run();
 }
 
-async function ensureRoomSafetyTables(db) {
+const roomSafetyTablesSchemaPromises = new WeakMap();
+function ensureRoomSafetyTables(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = roomSafetyTablesSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeRoomSafetyTables(db).catch((error) => {
+      roomSafetyTablesSchemaPromises.delete(db);
+      throw error;
+    });
+    roomSafetyTablesSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeRoomSafetyTables(db) {
   await db.prepare(
     `CREATE TABLE IF NOT EXISTS room_bans (
       room_id TEXT NOT NULL,
@@ -2366,7 +2563,23 @@ async function ensureRoomSafetyTables(db) {
 // missing row now means a real kick, a leave, or a ban — the marker
 // names the kick case. The marker is cleared on re-join, so it never
 // outlives the next entry.
-async function ensureRoomKickEventsTable(db) {
+const roomKickEventsTableSchemaPromises = new WeakMap();
+function ensureRoomKickEventsTable(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = roomKickEventsTableSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeRoomKickEventsTable(db).catch((error) => {
+      roomKickEventsTableSchemaPromises.delete(db);
+      throw error;
+    });
+    roomKickEventsTableSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeRoomKickEventsTable(db) {
   await db.prepare(
     `CREATE TABLE IF NOT EXISTS room_kick_events (
       room_id TEXT NOT NULL,
@@ -2378,7 +2591,31 @@ async function ensureRoomKickEventsTable(db) {
   ).run();
 }
 
+const roomControlTablesSchemaPromises = new WeakMap();
 async function ensureRoomControlTables(db, roomId = null) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = roomControlTablesSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeRoomControlTables(db).catch((error) => {
+      roomControlTablesSchemaPromises.delete(db);
+      throw error;
+    });
+    roomControlTablesSchemaPromises.set(db, promise);
+  }
+  await promise;
+  // Room-specific default row (runs on EVERY call, not just the cached
+  // first one): the cache key is the db binding only, so a second room
+  // would never get its settings row if this lived in initialize.
+  if (roomId) {
+    await db.prepare(
+      "INSERT OR IGNORE INTO room_settings(room_id,announcement,theme_id,group_pk_enabled,welcome_image_key,party_mode,mic_mode,public_screen_enabled,updated_at) VALUES(?,'','official',0,'','Friends-making Party','free',1,?)"
+    ).bind(roomId, now()).run();
+  }
+}
+async function initializeRoomControlTables(db) {
   await ensureRoomSettingsTable(db);
   try {
     await db.prepare("ALTER TABLE room_settings ADD COLUMN mic_mode TEXT NOT NULL DEFAULT 'free'").run();
@@ -2428,11 +2665,9 @@ async function ensureRoomControlTables(db, roomId = null) {
       FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE
     )`
   ).run();
-  if (roomId) {
-    await db.prepare(
-      "INSERT OR IGNORE INTO room_settings(room_id,announcement,theme_id,group_pk_enabled,welcome_image_key,party_mode,mic_mode,public_screen_enabled,updated_at) VALUES(?,'','official',0,'','Friends-making Party','free',1,?)"
-    ).bind(roomId, now()).run();
-  }
+  // NOTE: the room-specific INSERT OR IGNORE into room_settings lives in
+  // ensureRoomControlTables (run on every call), not here — initialize
+  // is cached per db binding only, so it cannot depend on roomId.
 }
 
 async function roomModeratorState(db, roomId, userId) {
@@ -2771,7 +3006,23 @@ async function loadRoomSettingsState(db, roomId, viewerId) {
   settings.feature = { messages: messagesFeature };
   return { ok: true, settings };
 }
-async function ensureLegalConsentTable(db) {
+const legalConsentTableSchemaPromises = new WeakMap();
+function ensureLegalConsentTable(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = legalConsentTableSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeLegalConsentTable(db).catch((error) => {
+      legalConsentTableSchemaPromises.delete(db);
+      throw error;
+    });
+    legalConsentTableSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeLegalConsentTable(db) {
   await db.prepare(
     `CREATE TABLE IF NOT EXISTS legal_consents (
       user_id TEXT NOT NULL,
@@ -2783,7 +3034,23 @@ async function ensureLegalConsentTable(db) {
   ).run();
 }
 
-async function ensureDiamondConversionTable(db) {
+const diamondConversionTableSchemaPromises = new WeakMap();
+function ensureDiamondConversionTable(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = diamondConversionTableSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeDiamondConversionTable(db).catch((error) => {
+      diamondConversionTableSchemaPromises.delete(db);
+      throw error;
+    });
+    diamondConversionTableSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeDiamondConversionTable(db) {
   await db.prepare(`CREATE TABLE IF NOT EXISTS diamond_conversions (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,
@@ -2795,7 +3062,23 @@ async function ensureDiamondConversionTable(db) {
   )`).run();
 }
 
-async function ensureAuthIdentityTable(db) {
+const authIdentityTableSchemaPromises = new WeakMap();
+function ensureAuthIdentityTable(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = authIdentityTableSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeAuthIdentityTable(db).catch((error) => {
+      authIdentityTableSchemaPromises.delete(db);
+      throw error;
+    });
+    authIdentityTableSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeAuthIdentityTable(db) {
   await db.prepare(`CREATE TABLE IF NOT EXISTS user_auth_identities (
     provider TEXT NOT NULL,
     subject TEXT NOT NULL,
@@ -2809,7 +3092,23 @@ async function ensureAuthIdentityTable(db) {
   )`).run();
 }
 
-async function ensureUserBlockTable(db) {
+const userBlockTableSchemaPromises = new WeakMap();
+function ensureUserBlockTable(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = userBlockTableSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeUserBlockTable(db).catch((error) => {
+      userBlockTableSchemaPromises.delete(db);
+      throw error;
+    });
+    userBlockTableSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeUserBlockTable(db) {
   await db.prepare(`CREATE TABLE IF NOT EXISTS user_blocks (
     user_id TEXT NOT NULL,
     blocked_user_id TEXT NOT NULL,
@@ -2847,7 +3146,23 @@ async function blockedUserIdsEitherWay(db, userId) {
   return new Set((rows.results ?? []).map((row) => String(row.id ?? "")).filter(Boolean));
 }
 
-async function ensureDirectCallTable(db) {
+const directCallTableSchemaPromises = new WeakMap();
+function ensureDirectCallTable(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = directCallTableSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeDirectCallTable(db).catch((error) => {
+      directCallTableSchemaPromises.delete(db);
+      throw error;
+    });
+    directCallTableSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeDirectCallTable(db) {
   await db.prepare(`CREATE TABLE IF NOT EXISTS direct_calls (
     id TEXT PRIMARY KEY,
     caller_user_id TEXT NOT NULL,
@@ -2965,7 +3280,23 @@ async function directCallRow(db, callId) {
   ).bind(callId).first();
 }
 
-async function ensureImageTables(db) {
+const imageTablesSchemaPromises = new WeakMap();
+function ensureImageTables(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = imageTablesSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeImageTables(db).catch((error) => {
+      imageTablesSchemaPromises.delete(db);
+      throw error;
+    });
+    imageTablesSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeImageTables(db) {
   await db.prepare(
     `CREATE TABLE IF NOT EXISTS room_images (
       room_id TEXT PRIMARY KEY,
@@ -3032,7 +3363,23 @@ async function refreshRoomPresence(db, ts = now(), env = null) {
 // EXCEPT the owner. Two timestamps, so the order of the clears never
 // matters: a later admin clear can never resurrect messages an owner
 // clear already hid from the owner.
-async function ensureRoomChatClearTable(db) {
+const roomChatClearTableSchemaPromises = new WeakMap();
+function ensureRoomChatClearTable(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = roomChatClearTableSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeRoomChatClearTable(db).catch((error) => {
+      roomChatClearTableSchemaPromises.delete(db);
+      throw error;
+    });
+    roomChatClearTableSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeRoomChatClearTable(db) {
   await db.prepare(
     `CREATE TABLE IF NOT EXISTS room_chat_clears (
       room_id TEXT PRIMARY KEY,
@@ -3151,7 +3498,23 @@ async function listRooms(db, viewerUserId, env = null) {
   return rows;
 }
 
-async function ensureCustomGiftSchema(db) {
+const customGiftSchemaPromises = new WeakMap();
+function ensureCustomGiftSchema(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = customGiftSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeCustomGiftSchema(db).catch((error) => {
+      customGiftSchemaPromises.delete(db);
+      throw error;
+    });
+    customGiftSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeCustomGiftSchema(db) {
   await db.batch([
     db.prepare(`CREATE TABLE IF NOT EXISTS custom_gifts (
       id TEXT PRIMARY KEY,
@@ -3172,7 +3535,23 @@ async function ensureCustomGiftSchema(db) {
 // Gift combo (Vinay, 2026-11-21): gift_events carries the copy count of a
 // combo send (1 for a plain send). Databases created before the combo
 // launch get the column via ALTER; the CREATE TABLE above already has it.
-async function ensureGiftEventsCountColumn(db) {
+const giftEventsCountColumnSchemaPromises = new WeakMap();
+function ensureGiftEventsCountColumn(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = giftEventsCountColumnSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeGiftEventsCountColumn(db).catch((error) => {
+      giftEventsCountColumnSchemaPromises.delete(db);
+      throw error;
+    });
+    giftEventsCountColumnSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeGiftEventsCountColumn(db) {
   try {
     await db.prepare(
       "ALTER TABLE gift_events ADD COLUMN count INTEGER NOT NULL DEFAULT 1"
@@ -3186,7 +3565,23 @@ async function ensureGiftEventsCountColumn(db) {
 // (multiplier + coins) is recorded on the gift event, so the room can
 // announce it and the app can show it. Same try/catch migration pattern
 // as ensureGiftEventsCountColumn.
-async function ensureGiftEventsLuckyWinColumns(db) {
+const giftEventsLuckyWinColumnsSchemaPromises = new WeakMap();
+function ensureGiftEventsLuckyWinColumns(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = giftEventsLuckyWinColumnsSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeGiftEventsLuckyWinColumns(db).catch((error) => {
+      giftEventsLuckyWinColumnsSchemaPromises.delete(db);
+      throw error;
+    });
+    giftEventsLuckyWinColumnsSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeGiftEventsLuckyWinColumns(db) {
   try {
     await db.prepare(
       "ALTER TABLE gift_events ADD COLUMN lucky_multiplier INTEGER NOT NULL DEFAULT 0"
@@ -3209,7 +3604,23 @@ async function ensureGiftEventsLuckyWinColumns(db) {
 // Same try/catch migration pattern as ensureGiftEventsLuckyWinColumns;
 // rows written before this launch keep is_lucky=0 and count at full
 // value, only new Lucky sends count at 20%.
-async function ensureGiftEventsLuckyColumn(db) {
+const giftEventsLuckyColumnSchemaPromises = new WeakMap();
+function ensureGiftEventsLuckyColumn(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = giftEventsLuckyColumnSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeGiftEventsLuckyColumn(db).catch((error) => {
+      giftEventsLuckyColumnSchemaPromises.delete(db);
+      throw error;
+    });
+    giftEventsLuckyColumnSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeGiftEventsLuckyColumn(db) {
   try {
     await db.prepare(
       "ALTER TABLE gift_events ADD COLUMN is_lucky INTEGER NOT NULL DEFAULT 0"
@@ -3224,7 +3635,23 @@ async function ensureGiftEventsLuckyColumn(db) {
 // sends one idempotency key per send attempt; the key is stored on
 // the gift event with a UNIQUE partial index, so a retry returns the
 // original event instead of a second gift.
-async function ensureGiftEventsIdempotencyColumn(db) {
+const giftEventsIdempotencyColumnSchemaPromises = new WeakMap();
+function ensureGiftEventsIdempotencyColumn(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = giftEventsIdempotencyColumnSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeGiftEventsIdempotencyColumn(db).catch((error) => {
+      giftEventsIdempotencyColumnSchemaPromises.delete(db);
+      throw error;
+    });
+    giftEventsIdempotencyColumnSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeGiftEventsIdempotencyColumn(db) {
   try {
     await db.prepare(
       "ALTER TABLE gift_events ADD COLUMN idempotency_key TEXT"
@@ -3256,7 +3683,23 @@ function weeklySignInEpochDay(ts = now()) {
   return Math.floor(Number(ts) / WEEKLY_SIGN_IN_DAY_MS);
 }
 
-async function ensureWeeklySignInSchema(db) {
+const weeklySignInSchemaPromises = new WeakMap();
+function ensureWeeklySignInSchema(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = weeklySignInSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeWeeklySignInSchema(db).catch((error) => {
+      weeklySignInSchemaPromises.delete(db);
+      throw error;
+    });
+    weeklySignInSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeWeeklySignInSchema(db) {
   await db.batch([
     db.prepare(`CREATE TABLE IF NOT EXISTS weekly_signin_state (
       user_id TEXT PRIMARY KEY,
@@ -3559,7 +4002,23 @@ async function derivePasswordHash(passwordValue,saltValue,iterations=100000) {
   return base64UrlBytes(new Uint8Array(bits));
 }
 
-async function ensureEmailAuthSchema(db) {
+const emailAuthSchemaPromises = new WeakMap();
+function ensureEmailAuthSchema(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = emailAuthSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeEmailAuthSchema(db).catch((error) => {
+      emailAuthSchemaPromises.delete(db);
+      throw error;
+    });
+    emailAuthSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeEmailAuthSchema(db) {
   await ensureUsersSchema(db);
   await db.batch([
     db.prepare(`CREATE TABLE IF NOT EXISTS email_credentials (
@@ -3841,7 +4300,23 @@ function ludoMovableIndexes(state) {
   return result;
 }
 
-async function ensureLudoSchema(db) {
+const ludoSchemaPromises = new WeakMap();
+function ensureLudoSchema(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = ludoSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeLudoSchema(db).catch((error) => {
+      ludoSchemaPromises.delete(db);
+      throw error;
+    });
+    ludoSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeLudoSchema(db) {
   await db.batch([
     db.prepare(`CREATE TABLE IF NOT EXISTS ludo_room_sessions (
       room_id TEXT PRIMARY KEY,
@@ -4224,7 +4699,23 @@ const FRUIT_PARTY_BY_KEY = new Map(
   FRUIT_PARTY_FRUITS.map((fruit) => [fruit.key, fruit]),
 );
 
-async function ensureWalletLedgerSchema(db) {
+const walletLedgerSchemaPromises = new WeakMap();
+function ensureWalletLedgerSchema(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = walletLedgerSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeWalletLedgerSchema(db).catch((error) => {
+      walletLedgerSchemaPromises.delete(db);
+      throw error;
+    });
+    walletLedgerSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeWalletLedgerSchema(db) {
   await db.prepare(`CREATE TABLE IF NOT EXISTS wallet_ledger (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,
@@ -4290,7 +4781,23 @@ function fruitPartyCycleEnd(roundId) {
   return fruitPartyRoundStart(roundId) + FRUIT_PARTY_CYCLE_MS;
 }
 
-async function ensureFruitPartySchema(db) {
+const fruitPartySchemaPromises = new WeakMap();
+function ensureFruitPartySchema(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = fruitPartySchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeFruitPartySchema(db).catch((error) => {
+      fruitPartySchemaPromises.delete(db);
+      throw error;
+    });
+    fruitPartySchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeFruitPartySchema(db) {
   await ensureWalletLedgerSchema(db);
   await db.batch([
     db.prepare(`CREATE TABLE IF NOT EXISTS fruit_party_bets (
@@ -4705,7 +5212,23 @@ function greedyGirlCycleEnd(roundId) {
   return greedyGirlRoundStart(roundId) + GREEDY_GIRL_CYCLE_MS;
 }
 
-async function ensureGreedyGirlSchema(db) {
+const greedyGirlSchemaPromises = new WeakMap();
+function ensureGreedyGirlSchema(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = greedyGirlSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeGreedyGirlSchema(db).catch((error) => {
+      greedyGirlSchemaPromises.delete(db);
+      throw error;
+    });
+    greedyGirlSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeGreedyGirlSchema(db) {
   if (greedyGirlSchemaReady) return;
   await ensureWalletLedgerSchema(db);
   await db.batch([
@@ -5105,7 +5628,23 @@ async function fcmAccess(env) {
   };
 }
 
-async function ensurePushTables(db) {
+const pushTablesSchemaPromises = new WeakMap();
+function ensurePushTables(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = pushTablesSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializePushTables(db).catch((error) => {
+      pushTablesSchemaPromises.delete(db);
+      throw error;
+    });
+    pushTablesSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializePushTables(db) {
   await db.batch([
     db.prepare(`CREATE TABLE IF NOT EXISTS push_devices (
       token TEXT PRIMARY KEY,
@@ -5236,7 +5775,23 @@ async function sendDirectMessagePush(
 const CALL_RINGTONES = ["classic", "chime", "melody", "gentle"];
 const DEFAULT_CALL_RINGTONE = "classic";
 
-async function ensureCallMuteTables(db) {
+const callMuteTablesSchemaPromises = new WeakMap();
+function ensureCallMuteTables(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = callMuteTablesSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeCallMuteTables(db).catch((error) => {
+      callMuteTablesSchemaPromises.delete(db);
+      throw error;
+    });
+    callMuteTablesSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeCallMuteTables(db) {
   await db.batch([
     db.prepare(`CREATE TABLE IF NOT EXISTS user_call_mute (
       user_id TEXT PRIMARY KEY,
@@ -5287,7 +5842,23 @@ async function isCallMutedFor(db, receiverId, callerId) {
 // messages still arrive and still show in the inbox with their unread
 // count. Stored server-side (D1) so it survives reinstall, mirroring
 // the call-mute tables above.
-async function ensureMessageMuteTables(db) {
+const messageMuteTablesSchemaPromises = new WeakMap();
+function ensureMessageMuteTables(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = messageMuteTablesSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeMessageMuteTables(db).catch((error) => {
+      messageMuteTablesSchemaPromises.delete(db);
+      throw error;
+    });
+    messageMuteTablesSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeMessageMuteTables(db) {
   await db.batch([
     db.prepare(`CREATE TABLE IF NOT EXISTS user_message_muted_users (
       user_id TEXT NOT NULL,
@@ -5327,7 +5898,23 @@ async function isMessageMutedFor(db, receiverId, senderId) {
 // messages sent AFTER deleted_at if the deleter opens it directly
 // (e.g. from the other person's profile) — only the messages that
 // existed at delete time stay hidden forever.
-async function ensureDeletedConversationTables(db) {
+const deletedConversationTablesSchemaPromises = new WeakMap();
+function ensureDeletedConversationTables(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = deletedConversationTablesSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeDeletedConversationTables(db).catch((error) => {
+      deletedConversationTablesSchemaPromises.delete(db);
+      throw error;
+    });
+    deletedConversationTablesSchemaPromises.set(db, promise);
+  }
+  return promise;
+}
+async function initializeDeletedConversationTables(db) {
   await db.batch([
     db.prepare(`CREATE TABLE IF NOT EXISTS user_deleted_conversations (
       user_id TEXT NOT NULL,

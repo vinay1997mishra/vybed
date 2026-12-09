@@ -199,6 +199,12 @@ class _RoomScreenState extends State<RoomScreen>
   // so the room's local cache is wiped once on entry and only messages
   // sent after entry (from the server) show.
   bool _roomMessagesCacheClearedOnEntry = false;
+  // Rules banner (audit fix, 2026-12-09): the "Be respectful" card used
+  // to sit at the top of the chat list forever, overlapping the theme
+  // text. It now auto-dismisses 10s after entering the room, and the
+  // X dismisses it sooner.
+  bool _rulesBannerVisible = true;
+  Timer? _rulesBannerTimer;
   // Self-kick detection (Vinay, 2026-11-20): the worker 403s the member
   // list when my own membership row is gone (kicked), so consecutive
   // failed fetches mean I was removed — mic off, leave the channel,
@@ -549,6 +555,11 @@ class _RoomScreenState extends State<RoomScreen>
     roomPollTimer = Timer.periodic(const Duration(seconds: 6), (_) {
       if (appIsActive()) _loadRoomSeparate();
       if (appIsActive()) unawaited(_refreshRoomBgm());
+    });
+
+    // Rules banner auto-dismiss (audit fix, 2026-12-09).
+    _rulesBannerTimer = Timer(const Duration(seconds: 10), () {
+      if (mounted) setState(() => _rulesBannerVisible = false);
     });
 
     // Family daily tasks (Mr. Wrong, 2026-11-24): staying in a family
@@ -3504,6 +3515,7 @@ class _RoomScreenState extends State<RoomScreen>
       rocketOverlay.dispose();
     }
     roomPollTimer?.cancel();
+    _rulesBannerTimer?.cancel();
     _familyTaskTimer?.cancel();
     // Live socket: leaving the room drops this screen's handlers; the
     // socket closes only when no screen listens any more.
@@ -6120,6 +6132,10 @@ class _RoomScreenState extends State<RoomScreen>
       if (result?['ok'] != true) {
         if (mounted) {
           final error = result?['error']?.toString() ?? '';
+          // (Audit fix, 2026-12-09: a 409 seat_occupied used to read
+          // as the vague "Seat is not available", and a null result
+          // (server unreachable) read exactly the same way — the user
+          // could not tell an occupied seat from a failed request.)
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
@@ -6127,7 +6143,11 @@ class _RoomScreenState extends State<RoomScreen>
                     ? 'This seat needs the owner’s approval — send a seat request from the seat menu.'
                     : error == 'seat_locked'
                         ? 'This seat is locked.'
-                        : 'Seat is not available',
+                        : error == 'seat_occupied'
+                            ? 'This seat is already occupied.'
+                            : result == null
+                                ? 'Could not take this seat. Check your connection and try again.'
+                                : 'Seat is not available',
               ),
             ),
           );
@@ -14097,16 +14117,35 @@ class _RoomScreenState extends State<RoomScreen>
                           return Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Card(
-                                key: const Key('official-announcement'),
-                                color: const Color(0xFF2A1F12),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(10),
-                                  child: const Text(
-                                    'Be respectful. No harassment, explicit or unlawful content, scams, or sharing private information. Room chat and voice are visible to participants.',
+                              if (_rulesBannerVisible)
+                                Card(
+                                  key: const Key('official-announcement'),
+                                  color: const Color(0xFF2A1F12),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(10),
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        const Expanded(
+                                          child: Text(
+                                            'Be respectful. No harassment, explicit or unlawful content, scams, or sharing private information. Room chat and voice are visible to participants.',
+                                          ),
+                                        ),
+                                        InkWell(
+                                          onTap: () => setState(
+                                            () => _rulesBannerVisible = false,
+                                          ),
+                                          child: const Icon(
+                                            Icons.close_rounded,
+                                            size: 18,
+                                            color: Colors.white70,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
-                              ),
                               if (roomNoticesEnabled && (roomAnnouncement != null || roomWelcomeImageKey?.isNotEmpty == true))
                                 Card(
                                   key: const Key('room-owner-greeting'),
