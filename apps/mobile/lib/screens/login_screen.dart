@@ -259,7 +259,12 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _googleLogin() async {
     if (state.signingIn || _savingProfile) return;
+    debugPrint('[CRASH-PROBE] Google button tapped, starting sign-in');
     final ok = await state.signInWithGoogle();
+    debugPrint(
+      '[CRASH-PROBE] signInWithGoogle returned '
+      'ok=$ok needsProfileSetup=${state.needsProfileSetup}',
+    );
     if (ok && state.needsProfileSetup && mounted) {
       _hydrateProfileFields();
       setState(() {});
