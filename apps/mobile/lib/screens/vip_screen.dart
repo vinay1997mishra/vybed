@@ -915,9 +915,12 @@ class _IdentificationCard extends StatelessWidget {
             // preview, so the frame artwork (which paints larger than
             // its layout box) can never reach or overlap the title,
             // and all three cards line up even when one title wraps
-            // to two lines ("Customized Avatar Frame").
+            // to two lines ("Customized Avatar Frame"). 2026-12-09:
+            // 32px was too short — the two lines measure ~44px, so
+            // the second line overflowed down into the frame and the
+            // cat hid "tar Fr". 48px fits both lines.
             SizedBox(
-              height: 32,
+              height: 48,
               child: Center(
                 child: Text(
                   title,
@@ -1049,6 +1052,11 @@ class _FramePreview extends StatelessWidget {
       level: level,
       assetUrl: vipFrameStillUrlForVipLevel(level),
       videoUrl: vipFrameVapUrlForVipLevel(level),
+      // 2026-12-09: the painted frame is wider than the avatar, so
+      // without this the artwork overflowed ~26px over the
+      // "Customized Avatar Frame" title above it. Reserving the visual
+      // size keeps the frame inside its own card.
+      reserveVisualSize: true,
       child: avatar,
     );
   }

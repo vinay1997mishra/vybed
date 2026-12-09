@@ -3058,12 +3058,18 @@ export async function activityFeed(db, userId) {
   } catch (_) {}
   items.sort((a,b) => Number(b.created_at) - Number(a.created_at));
   const visibleItems = items.slice(0,100);
-  const receipts = await db.prepare(
-    "SELECT item_id FROM activity_read_receipts WHERE user_id=?"
-  ).bind(userId).all();
-  const readItemIds = new Set(
-    (receipts.results ?? []).map((row) => String(row.item_id ?? ""))
-  );
+  // 2026-12-09: this read-receipts SELECT used to be the only
+  // unguarded query in the feed — a receipts-table problem blanked
+  // the whole Activity list. On failure every item is just unread.
+  let readItemIds = new Set();
+  try {
+    const receipts = await db.prepare(
+      "SELECT item_id FROM activity_read_receipts WHERE user_id=?"
+    ).bind(userId).all();
+    readItemIds = new Set(
+      (receipts.results ?? []).map((row) => String(row.item_id ?? ""))
+    );
+  } catch (_) {}
   return visibleItems.map((item) => ({
     ...item,
     is_read: readItemIds.has(String(item.id)),

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
+import '../infra/backend_api.dart';
 import '../infra/gift_media_cache.dart';
 import '../ui/tinni_style.dart';
 import '../utils/nav_guard.dart';
@@ -39,6 +40,7 @@ class _GiftsScreenState extends State<GiftsScreen> {
   int categoryIndex = 0;
   bool loading = true;
   bool sending = false;
+  String? loadError;
   List<Map<String, dynamic>> gifts = const <Map<String, dynamic>>[];
 
   AppState get state => widget.state;
@@ -60,18 +62,21 @@ class _GiftsScreenState extends State<GiftsScreen> {
     // giftCatalog is the disk-cached source (2026-12-07): the saved
     // catalog returns instantly; a background meta check refreshes it
     // only when the server catalog actually changed.
+    // 2026-12-09: NO backendConnected gate here any more — the flag
+    // flips false on any single background-poll timeout and then the
+    // gift box never even tried the fetch (reopen did not help either).
+    // Attempt the fetch and show the real result / error instead.
     List<Map<String, dynamic>> rows = const <Map<String, dynamic>>[];
-    if (state.backendConnected) {
-      try {
-        rows = await state.backend.giftCatalog(userId: state.userId);
-      } catch (_) {
-        rows = const <Map<String, dynamic>>[];
-      }
+    try {
+      rows = await state.backend.giftCatalog(userId: state.userId);
+    } catch (_) {
+      rows = const <Map<String, dynamic>>[];
     }
     if (!mounted) return;
     setState(() {
       gifts = rows;
       loading = false;
+      loadError = rows.isEmpty ? BackendApi.lastCatalogError : null;
     });
     // Gift-box open (2026-12-07): prefetch the missing tile PNGs in the
     // background so every gift touched here is saved permanently and the
@@ -343,12 +348,35 @@ class _GiftsScreenState extends State<GiftsScreen> {
                   ? const Center(child: CircularProgressIndicator())
                   : rows.isEmpty
                       ? Center(
-                          child: Text(
-                            'No ' +
-                                categories[categoryIndex] +
-                                ' gifts available.',
-                            style:
-                                const TextStyle(color: TinniPalette.muted),
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  loadError ??
+                                      'No ' +
+                                          categories[categoryIndex] +
+                                          ' gifts available.',
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                      color: TinniPalette.muted),
+                                ),
+                                // 2026-12-09: a failed fetch used to
+                                // look exactly like "no gifts". Offer
+                                // a retry instead of a dead empty state.
+                                if (loadError != null) ...[
+                                  const SizedBox(height: 12),
+                                  FilledButton(
+                                    onPressed: () {
+                                      setState(() => loading = true);
+                                      _load();
+                                    },
+                                    child: const Text('Retry'),
+                                  ),
+                                ],
+                              ],
+                            ),
                           ),
                         )
                       : GridView.builder(

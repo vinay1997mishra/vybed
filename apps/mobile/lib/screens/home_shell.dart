@@ -81,6 +81,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       _scheduleWelcomePack();
       unawaited(_scheduleInviteCodePrompt());
       unawaited(_checkCpInvite());
+      // 2026-12-09: cold-start Party showed "0 rooms" until Discover
+      // was visited — refresh the room list when the shell mounts so
+      // the list is live from the start.
+      unawaited(widget.state.refreshRooms());
       debugPrint('[CRASH-PROBE2] HomeShell post-frame callback done');
     });
     // CP invite pop-up (Vinay, 2026-11-20): shows the moment an invite

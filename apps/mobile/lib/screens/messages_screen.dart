@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
 import '../call/call_ringtone.dart';
+import '../infra/backend_api.dart';
 import '../ui/tinni_style.dart';
 import 'conversation_screen.dart';
 import 'direct_call_screen.dart';
@@ -292,6 +293,10 @@ class _MessagesScreenState extends State<MessagesScreen> {
           icon: Icons.notifications_active_rounded,
           rows: activity,
           emptyText: 'No activity yet',
+          // 2026-12-09: a failed fetch used to show "No activity yet"
+          // even when the welcome pack + wins existed on the server.
+          // Show the real error + Retry instead.
+          errorText: activity.isEmpty ? BackendApi.lastActivityError : null,
         ),
       ),
     );
@@ -708,12 +713,16 @@ class _SystemFeedScreen extends StatelessWidget {
     required this.icon,
     required this.rows,
     required this.emptyText,
+    this.errorText,
   });
 
   final String title;
   final IconData icon;
   final List<Map<String, dynamic>> rows;
   final String emptyText;
+
+  /// Server error from the last failed fetch (null = genuinely empty).
+  final String? errorText;
 
   // Server activity kinds arrive as snake_case with no title — map
   // them to readable labels; anything unknown is title-cased, never
@@ -760,9 +769,29 @@ class _SystemFeedScreen extends StatelessWidget {
         body: TinniBackground(
           child: rows.isEmpty
               ? Center(
-                  child: Text(
-                    emptyText,
-                    style: const TextStyle(color: TinniPalette.muted),
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          errorText ?? emptyText,
+                          textAlign: TextAlign.center,
+                          style:
+                              const TextStyle(color: TinniPalette.muted),
+                        ),
+                        // Retry pops back — the parent reloads the
+                        // feeds on return, so reopening shows the
+                        // fresh result.
+                        if (errorText != null) ...[
+                          const SizedBox(height: 12),
+                          FilledButton(
+                            onPressed: () => Navigator.pop(context),
+                            child: const Text('Retry'),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
                 )
               : ListView.separated(

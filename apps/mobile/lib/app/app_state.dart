@@ -729,11 +729,19 @@ class AppState extends ChangeNotifier {
     });
     await loadOptional('inbox', () => refreshInbox(notify: false));
     await loadOptional('call settings', () => refreshCallSettings(notify: false));
+    // 2026-12-09: _replaceRoomsFromRemote mutates `rooms` without
+    // notifying, so the Party tab built before this finished kept
+    // showing "0 rooms" until something else rebuilt it. Notify once
+    // here so the cold-start room list appears.
+    notifyListeners();
     debugPrint('[CRASH-PROBE2] _loadRemoteData end (all resources done)');
   }
 
   Future<void> refreshRooms({bool notify = true}) async {
-    if (!backendConnected) return;
+    // 2026-12-09: NO backendConnected gate — the flag flips false on
+    // any single background-poll timeout and then no foreground
+    // refresh ever runs again. A failed fetch preserves the last list
+    // (see below), so attempting is always safe.
     final remoteRooms = await backend.listRooms();
     // Preserve the last successful list when the API fails or sends an
     // invalid payload. Only a valid rooms array (including a true empty
@@ -745,7 +753,8 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> refreshInbox({bool notify = true}) async {
-    if (!backendConnected) return;
+    // 2026-12-09: NO backendConnected gate (same stuck-flag reason) —
+    // inbox() returns [] on failure, so attempting is always safe.
     final remoteInbox = await backend.inbox(userId: userId);
     final latestFirst = remoteInbox
         .map(DirectMessage.fromRow)
@@ -1022,7 +1031,11 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> refreshWeeklySignIn({bool notify = true}) async {
-    if (!backendConnected || !isAuthenticated) {
+    // 2026-12-09: NO backendConnected gate — the flag flips false on
+    // any single background-poll timeout and then the weekly dialog
+    // never becomes ready (it never appeared in the whole re-test).
+    // A failed status fetch sets ready=false safely (see below).
+    if (!isAuthenticated) {
       weeklySignInReady = false;
       if (notify) notifyListeners();
       return;
@@ -1037,8 +1050,9 @@ class AppState extends ChangeNotifier {
   }
 
   Future<bool> claimWeeklySignIn() async {
-    if (!backendConnected ||
-        !isAuthenticated ||
+    // 2026-12-09: NO backendConnected gate (same stuck-flag reason) —
+    // the claim call itself reports failure, so attempting is safe.
+    if (!isAuthenticated ||
         weeklySignInLoading ||
         weeklySignInClaimedToday) {
       return false;
@@ -1080,7 +1094,9 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> refreshCosmetics({bool notify = true}) async {
-    if (!backendConnected) return;
+    // 2026-12-09: NO backendConnected gate (same stuck-flag reason as
+    // refreshRooms above) — a failed fetch leaves owned/catalogs
+    // untouched, so attempting is always safe.
     final value = await backend.cosmetics(userId: userId);
     final rows = value?['owned'];
     final catalogRows = value?['items'];
