@@ -13,6 +13,8 @@ import '../utils/public_user_id.dart';
 import '../widgets/cosmetic_store_previews.dart';
 import 'family_detail_screen.dart';
 import 'family_wallet_screen.dart';
+import 'global_search_screen.dart';
+import 'invite_share_screen.dart';
 
 class TrendsScreen extends StatefulWidget {
   const TrendsScreen({super.key, required this.state});
@@ -477,18 +479,49 @@ class _TaskScreenState extends State<TaskScreen> {
   bool loading = true;
   String? claiming;
   List<Map<String, dynamic>> tasks = const [];
+  // Last good list: a slow/failed reload never blanks the screen —
+  // the cached list stays until a fresh one arrives.
+  static List<Map<String, dynamic>> _lastGoodTasks = const [];
 
   @override
   void initState() {
     super.initState();
+    if (_lastGoodTasks.isNotEmpty) {
+      tasks = _lastGoodTasks;
+      loading = false;
+    }
     _load();
   }
 
   Future<void> _load() async {
-    final values = await widget.state.backend.mineTasks(userId: widget.state.userId);
+    final stopwatch = Stopwatch()..start();
+    List<Map<String, dynamic>> values;
+    try {
+      values = await widget.state.backend.mineTasks(
+        userId: widget.state.userId,
+      );
+    } catch (error) {
+      debugPrint(
+        '[TaskScreen] mineTasks failed after '
+        '${stopwatch.elapsedMilliseconds}ms: $error',
+      );
+      if (!mounted) return;
+      // Keep the cached list; only stop the spinner.
+      setState(() => loading = false);
+      return;
+    }
+    debugPrint(
+      '[TaskScreen] mineTasks took ${stopwatch.elapsedMilliseconds}ms, '
+      '${values.length} tasks',
+    );
+    if (values.isNotEmpty) _lastGoodTasks = values;
     if (!mounted) return;
     setState(() {
-      tasks = values;
+      // An empty server answer keeps the cached list instead of
+      // blanking the page.
+      tasks = values.isEmpty && _lastGoodTasks.isNotEmpty
+          ? _lastGoodTasks
+          : values;
       loading = false;
     });
   }
@@ -539,7 +572,36 @@ class _TaskScreenState extends State<TaskScreen> {
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.all(12),
                     children: [
-                      for (final task in tasks)
+                      if (tasks.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 72),
+                          child: Column(
+                            children: [
+                              TinniGlowIcon(
+                                icon: Icons.task_alt_rounded,
+                                size: 34,
+                                boxSize: 66,
+                              ),
+                              SizedBox(height: 12),
+                              Text(
+                                'No tasks yet',
+                                style: TextStyle(
+                                  color: TinniPalette.gold,
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                              SizedBox(height: 4),
+                              Text(
+                                'New tasks will appear here. Pull down to refresh.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: TinniPalette.muted),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        for (final task in tasks)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
                           child: TinniPanel(
@@ -2097,10 +2159,55 @@ class _CpScreenState extends State<CpScreen> {
                       ),
                       const SizedBox(height: 12),
                       if (friends.isEmpty)
-                        const TinniPanel(
-                          child: Text(
-                            'No mutual friends available yet.',
-                            style: TextStyle(color: TinniPalette.muted),
+                        TinniPanel(
+                          child: Column(
+                            children: [
+                              const Text(
+                                'No mutual friends available yet.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: TinniPalette.muted),
+                              ),
+                              const SizedBox(height: 12),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: FilledButton.icon(
+                                      onPressed: () => NavGuard.push<void>(
+                                        context,
+                                        MaterialPageRoute<void>(
+                                          builder: (_) => InviteShareScreen(
+                                            state: widget.state,
+                                          ),
+                                        ),
+                                      ),
+                                      icon: const Icon(
+                                        Icons.person_add_rounded,
+                                        size: 18,
+                                      ),
+                                      label: const Text('Invite friends'),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      onPressed: () => NavGuard.push<void>(
+                                        context,
+                                        MaterialPageRoute<void>(
+                                          builder: (_) => GlobalSearchScreen(
+                                            state: widget.state,
+                                          ),
+                                        ),
+                                      ),
+                                      icon: const Icon(
+                                        Icons.search_rounded,
+                                        size: 18,
+                                      ),
+                                      label: const Text('Find friends'),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                           ),
                         )
                       else
@@ -2756,7 +2863,47 @@ class _CpRankingScreenState extends State<CpRankingScreen> {
         ],
       );
 
-  Widget _rankingList() => ListView.builder(
+  Widget _emptyState(String text) => ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(12, 72, 12, 24),
+        children: [
+          Column(
+            children: [
+              const TinniGlowIcon(
+                icon: Icons.favorite_rounded,
+                size: 34,
+                boxSize: 66,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                text,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: TinniPalette.gold,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'No CP pairs to show right now. Pull down to refresh.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: TinniPalette.muted),
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: _load,
+                icon: const Icon(Icons.refresh_rounded),
+                label: const Text('Retry'),
+              ),
+            ],
+          ),
+        ],
+      );
+
+  Widget _rankingList() {
+    if (rows.isEmpty) return _emptyState('No CP rankings yet');
+    return ListView.builder(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
         itemCount: rows.length,
@@ -2786,8 +2933,11 @@ class _CpRankingScreenState extends State<CpRankingScreen> {
           );
         },
       );
+  }
 
-  Widget _square() => ListView.builder(
+  Widget _square() {
+    if (rows.isEmpty) return _emptyState('No CP pairs yet');
+    return ListView.builder(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
         itemCount: rows.length,
@@ -2850,6 +3000,7 @@ class _CpRankingScreenState extends State<CpRankingScreen> {
           );
         },
       );
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(

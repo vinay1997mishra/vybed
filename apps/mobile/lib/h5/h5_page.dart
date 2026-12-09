@@ -620,11 +620,15 @@ class H5WebViewScreen extends StatefulWidget {
     required this.page,
     this.onLoadError,
     this.state,
+    this.queryParams,
   });
 
   final H5Page page;
   final VoidCallback? onLoadError;
   final AppState? state;
+
+  /// Extra query params for the page (passed through to [H5WebView]).
+  final Map<String, String>? queryParams;
 
   @override
   State<H5WebViewScreen> createState() => _H5WebViewScreenState();
@@ -641,6 +645,7 @@ class _H5WebViewScreenState extends State<H5WebViewScreen> {
         page: widget.page,
         onLoadError: widget.onLoadError,
         state: widget.state,
+        queryParams: widget.queryParams,
       ),
     );
   }

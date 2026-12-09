@@ -39,7 +39,14 @@ class _InviteShareScreenState extends State<InviteShareScreen> {
 
   Future<void> _load() async {
     if (mounted) setState(() => loading = true);
-    final value = await state.backend.inviteSummary(userId: state.userId);
+    Map<String, dynamic>? value;
+    try {
+      value = await state.backend.inviteSummary(userId: state.userId);
+    } catch (_) {
+      // A failed load leaves data null so the error/retry state below
+      // shows instead of all-zero values.
+      value = null;
+    }
     if (!mounted) return;
     setState(() {
       data = value;
@@ -58,8 +65,10 @@ class _InviteShareScreenState extends State<InviteShareScreen> {
     return '${value < 0 ? '-' : ''}${out.toString()}';
   }
 
+  // The server returns referral_commission_rate_percent = 5; a missing
+  // field (old server, or a failed load) must never render as 0%.
   String _formatPercent(Object? raw) {
-    final value = double.tryParse(raw?.toString() ?? '') ?? 0;
+    final value = double.tryParse(raw?.toString() ?? '') ?? 5;
     if (value == value.roundToDouble()) return value.toStringAsFixed(0);
     return value.toStringAsFixed(1);
   }
@@ -395,7 +404,44 @@ class _InviteShareScreenState extends State<InviteShareScreen> {
       ),
       body: loading
           ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
+          : data == null
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.cloud_off_rounded,
+                          color: TinniPalette.gold,
+                          size: 44,
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Invite info could not be loaded.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: TinniPalette.cream,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Check your connection and try again.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: TinniPalette.muted),
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: _load,
+                          icon: const Icon(Icons.refresh_rounded),
+                          label: const Text('Retry'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : RefreshIndicator(
               onRefresh: _load,
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(12, 12, 12, 28),
@@ -521,7 +567,14 @@ class _InviteShareScreenState extends State<InviteShareScreen> {
                         _divider(),
                         _recordRow(
                           'Commission rate',
-                          '${_formatPercent(data?['referral_commission_rate_percent'])}% of every recharge, 3 months from joining',
+                          '${_formatPercent(data?['referral_commission_rate_percent'] ?? 5)}%',
+                        ),
+                        const Text(
+                          'of every recharge, 3 months from joining',
+                          style: TextStyle(
+                            color: TinniPalette.muted,
+                            fontSize: 11,
+                          ),
                         ),
                         const SizedBox(height: 12),
                         _goldButton(
@@ -930,11 +983,16 @@ class _InviteShareScreenState extends State<InviteShareScreen> {
                 ),
               ),
             ),
-            Text(
-              value,
-              style: const TextStyle(
-                color: TinniPalette.gold,
-                fontWeight: FontWeight.w900,
+            Flexible(
+              child: Text(
+                value,
+                textAlign: TextAlign.right,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: TinniPalette.gold,
+                  fontWeight: FontWeight.w900,
+                ),
               ),
             ),
           ],

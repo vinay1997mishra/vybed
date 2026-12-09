@@ -12,6 +12,7 @@ test("cosmetics shop has valid Tinni-style categories, VIP gates, and finite pri
     "profile_background",
     "entry",
     "bubble",
+    "theme",
   ]);
 
   for (const item of COSMETIC_CATALOG) {
@@ -24,13 +25,35 @@ test("cosmetics shop has valid Tinni-style categories, VIP gates, and finite pri
         item.min_vip_level >= 0 &&
         item.min_vip_level <= 18,
     );
-    assert.ok(item.duration_days === 0 || item.duration_days === 30);
+    assert.ok(
+      item.duration_days === 0 ||
+        item.duration_days === 30 ||
+        // Room themes are sold for 7 days, like the in-room purchase.
+        (item.kind === "theme" && item.duration_days === 7),
+    );
   }
+
+  // B5 (2026-12-09): 13 room themes — official first, free, permanent;
+  // the rest priced exactly like the in-room theme list, 7-day duration.
+  const themes = COSMETIC_CATALOG.filter((item) => item.kind === "theme");
+  assert.equal(themes.length, 13);
+  assert.equal(themes[0].id, "official");
+  assert.equal(themes[0].price_coins, 0);
+  assert.equal(themes[0].duration_days, 0);
+  assert.ok(
+    themes
+      .slice(1)
+      .every(
+        (item) => item.price_coins > 0 && item.duration_days === 7,
+      ),
+  );
 
   assert.equal(COSMETIC_CATALOG.filter((item) => item.kind === "frame").length, 25);
   assert.ok(
-    COSMETIC_CATALOG.every((item) => item.price_coins === 0),
-    "all current cosmetics should stay free until the owner sets prices",
+    COSMETIC_CATALOG.every(
+      (item) => item.price_coins === 0 || item.kind === "theme",
+    ),
+    "all current cosmetics should stay free until the owner sets prices (room themes are priced like the in-room list)",
   );
   const permanentFreeFrames = COSMETIC_CATALOG.filter(
     (item) =>

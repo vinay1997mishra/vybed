@@ -71,10 +71,24 @@ const Set<String> _premiumButterflyFrameIds = <String>{
 /// fully visible even when legacy artwork contains a semi-transparent matte.
 /// Because the image layer is scaled by [frameScale] after clipping, this
 /// radius maps to one half of the avatar diameter in the final composition.
+///
+/// The cut-out is centred on the artwork's measured DP hole
+/// ([centerX]/[centerY] as fractions of the layer — see
+/// [frameHoleGeometryFor]), NOT on the image centre: several served PNGs
+/// have their hole below centre (VIP13: 0.587), and a centred cut would
+/// leave the avatar sitting high inside the frame (A2).
 class _TransparentFrameArtworkClipper extends CustomClipper<Path> {
-  const _TransparentFrameArtworkClipper({required this.frameScale});
+  const _TransparentFrameArtworkClipper({
+    required this.frameScale,
+    this.centerX = 0.5,
+    this.centerY = 0.5,
+  });
 
   final double frameScale;
+
+  /// Measured hole centre as a fraction of the layer width/height.
+  final double centerX;
+  final double centerY;
 
   @override
   Path getClip(Size size) {
@@ -82,7 +96,7 @@ class _TransparentFrameArtworkClipper extends CustomClipper<Path> {
     path.addRect(Offset.zero & size);
     path.addOval(
       Rect.fromCircle(
-        center: size.center(Offset.zero),
+        center: Offset(size.width * centerX, size.height * centerY),
         radius: size.shortestSide / (2 * frameScale),
       ),
     );
@@ -91,10 +105,20 @@ class _TransparentFrameArtworkClipper extends CustomClipper<Path> {
 
   @override
   bool shouldReclip(covariant _TransparentFrameArtworkClipper oldClipper) =>
-      oldClipper.frameScale != frameScale;
+      oldClipper.frameScale != frameScale ||
+      oldClipper.centerX != centerX ||
+      oldClipper.centerY != centerY;
 }
 
 /// Ornate, animated frame used on room seats and profile avatars.
+///
+/// SIZING (A1/A3): the painted frame is 1.86x (artwork) or 1.42x (ring)
+/// the avatar, so a plain [size] box overflows ~30 px on every side.
+/// By default the frame keeps the old behaviour (a [size] layout box,
+/// artwork overflowing with Clip.none — seats and chat avatars rely on
+/// that tight box). Pass [reserveVisualSize] when the caller has room
+/// for the whole frame — e.g. the Mine header card — and the outer box
+/// becomes size * frameScale so nothing overflows its neighbours.
 class VipAnimatedFrame extends StatefulWidget {
   const VipAnimatedFrame({
     super.key,
@@ -107,13 +131,18 @@ class VipAnimatedFrame extends StatefulWidget {
     this.assetHeaders,
     this.videoUrl,
     this.animationMs,
-  }) : _autoSize = false;
+    this.reserveVisualSize = false,
+  })  : _autoSize = false,
+        knownSize = null;
 
   /// Auto-sizing frame: reads the seat/avatar size it is placed on AT
   /// RUNTIME and scales itself to it — no fixed size, no per-seat size
   /// passed by the caller. The same frame code works on a big host seat,
   /// a small guest seat, a room-list avatar, a profile DP and a chat
   /// avatar. Ring, gems, animal head and VIP plate scale proportionally.
+  /// Pass [knownSize] when the caller already knows the avatar size
+  /// (e.g. a fixed CircleAvatar radius) — the frame then skips the
+  /// measure-and-rebuild dance entirely (A4).
   const VipAnimatedFrame.auto({
     super.key,
     required this.child,
@@ -124,11 +153,22 @@ class VipAnimatedFrame extends StatefulWidget {
     this.assetHeaders,
     this.videoUrl,
     this.animationMs,
+    this.knownSize,
+    this.reserveVisualSize = false,
   })  : size = null,
         _autoSize = true;
 
   /// Fixed path only; null for [VipAnimatedFrame.auto].
   final double? size;
+
+  /// Known avatar diameter for [VipAnimatedFrame.auto]. When set, the
+  /// auto frame uses it directly instead of measuring the child.
+  final double? knownSize;
+
+  /// Reserve a visual-size outer box (size * frameScale) instead of a
+  /// [size] box, so the painted frame never overflows its neighbours.
+  /// Default false: seats/chat keep their tight box.
+  final bool reserveVisualSize;
 
   /// Animation cycle length in milliseconds from the server catalog
   /// (frame `animation_ms`). Null = use the built-in duration per style.
@@ -176,6 +216,8 @@ class _VipAnimatedFrameAuto extends StatefulWidget {
     this.assetHeaders,
     this.videoUrl,
     this.animationMs,
+    this.knownSize,
+    this.reserveVisualSize = false,
   });
 
   final Widget child;
@@ -191,6 +233,12 @@ class _VipAnimatedFrameAuto extends StatefulWidget {
 
   /// Animation cycle length in milliseconds from the server catalog.
   final int? animationMs;
+
+  /// Caller-known avatar diameter: skips child measurement entirely.
+  final double? knownSize;
+
+  /// Reserve a visual-size outer box (see [VipAnimatedFrame]).
+  final bool reserveVisualSize;
 
   @override
   State<_VipAnimatedFrameAuto> createState() => _VipAnimatedFrameAutoState();
@@ -212,19 +260,31 @@ class _VipAnimatedFrameAutoState extends State<_VipAnimatedFrameAuto> {
   @override
   void didUpdateWidget(covariant _VipAnimatedFrameAuto oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.child != widget.child) _measuredSize = null;
+    if (oldWidget.child != widget.child) {
+      // A4: NEVER clear _measuredSize here. The Mine page rebuilds on
+      // every AppState notify (wallet/room/connectivity polls), so
+      // clearing dropped the frame to a bare DP until the post-frame
+      // measure ran again — visible flicker/misalignment on every poll.
+      // Re-measure after the frame instead; _measureChild only updates
+      // state when the size actually changed, so a rebuild alone costs
+      // nothing.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _measureChild();
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        double? size;
-        if (constraints.maxWidth.isFinite &&
+        double? size = widget.knownSize;
+        if (size == null &&
+            constraints.maxWidth.isFinite &&
             constraints.maxHeight.isFinite) {
           size = math.min(constraints.maxWidth, constraints.maxHeight);
         } else {
-          size = _measuredSize;
+          size ??= _measuredSize;
         }
         if (size == null || size <= 0) {
           // Not measured yet: lay the avatar out alone (loose
@@ -244,6 +304,7 @@ class _VipAnimatedFrameAutoState extends State<_VipAnimatedFrameAuto> {
           assetHeaders: widget.assetHeaders,
           videoUrl: widget.videoUrl,
           animationMs: widget.animationMs,
+          reserveVisualSize: widget.reserveVisualSize,
           child: widget.child,
         );
       },
@@ -323,6 +384,8 @@ class _VipAnimatedFrameState extends State<VipAnimatedFrame>
         assetHeaders: widget.assetHeaders,
         videoUrl: widget.videoUrl,
         animationMs: widget.animationMs,
+        knownSize: widget.knownSize,
+        reserveVisualSize: widget.reserveVisualSize,
         child: widget.child,
       );
     }
@@ -334,21 +397,39 @@ class _VipAnimatedFrameState extends State<VipAnimatedFrame>
       // built-in frames. Keep a true circular cut-out for older assets, and
       // animate light/sparkle ornaments independently from the photo.
       const customFrameScale = 1.86;
+      // A1/A2: the artwork's DP hole is NOT always centred (measured per
+      // PNG — VIP13 sits at y 0.587). The cut-out follows the hole, and
+      // the DP itself is shifted onto the hole centre so the avatar no
+      // longer looks pushed up inside the frame.
+      final hole = frameHoleGeometryFor(
+        styleId: visualStyleId,
+        level: widget.level,
+        assetUrl: customAssetUrl,
+      );
+      final holeOffset = Offset(
+        (hole.centerX - 0.5) * size * customFrameScale,
+        (hole.centerY - 0.5) * size * customFrameScale,
+      );
       return SizedBox.square(
-        dimension: size,
+        dimension: widget.reserveVisualSize ? size * customFrameScale : size,
         child: Stack(
           alignment: Alignment.center,
           clipBehavior: Clip.none,
           children: <Widget>[
-            SizedBox.square(dimension: size, child: widget.child),
+            Transform.translate(
+              offset: holeOffset,
+              child: SizedBox.square(dimension: size, child: widget.child),
+            ),
             IgnorePointer(
               child: Transform.scale(
                 scale: customFrameScale,
                 child: SizedBox.square(
                   dimension: size,
                   child: ClipPath(
-                    clipper: const _TransparentFrameArtworkClipper(
+                    clipper: _TransparentFrameArtworkClipper(
                       frameScale: customFrameScale,
+                      centerX: hole.centerX,
+                      centerY: hole.centerY,
                     ),
                     // Animated frame: the Tencent VAP alpha-video plays
                     // once (5 s, ends calmly), with the PNG still as the
@@ -367,6 +448,8 @@ class _VipAnimatedFrameState extends State<VipAnimatedFrame>
                                 phase: controller.value,
                                 level: widget.level,
                                 styleId: visualStyleId,
+                                holeCenterX: hole.centerX,
+                                holeCenterY: hole.centerY,
                               ),
                             ),
                           )
@@ -381,6 +464,8 @@ class _VipAnimatedFrameState extends State<VipAnimatedFrame>
                                 phase: controller.value,
                                 level: widget.level,
                                 styleId: visualStyleId,
+                                holeCenterX: hole.centerX,
+                                holeCenterY: hole.centerY,
                               ),
                             ),
                           ),
@@ -416,7 +501,7 @@ class _VipAnimatedFrameState extends State<VipAnimatedFrame>
       // These five shop frames use native vector artwork so every ornament can
       // animate smoothly without rotating or shrinking the user's avatar.
       return SizedBox.square(
-        dimension: size,
+        dimension: widget.reserveVisualSize ? size * 1.42 : size,
         child: Stack(
           alignment: Alignment.center,
           clipBehavior: Clip.none,
@@ -449,7 +534,7 @@ class _VipAnimatedFrameState extends State<VipAnimatedFrame>
       // The avatar itself stays at its original size. All ornamental artwork is
       // drawn in a separate layer outside the avatar circle.
       return SizedBox.square(
-        dimension: size,
+        dimension: widget.reserveVisualSize ? size * 1.42 : size,
         child: Stack(
           alignment: Alignment.center,
           clipBehavior: Clip.none,
@@ -495,16 +580,29 @@ class _VipAnimatedFrameState extends State<VipAnimatedFrame>
       // The DP stays full-size beneath the transparent artwork overlay.
       // Only the ornaments animate; the photo and frame body do not move.
       const frameScale = 1.86;
+      // A1/A2: same measured-hole alignment as the custom branch — the
+      // store PNGs' holes sit below centre too (golden crown: 0.566).
+      final hole = frameHoleGeometryFor(
+        styleId: visualStyleId,
+        level: widget.level,
+      );
+      final holeOffset = Offset(
+        (hole.centerX - 0.5) * size * frameScale,
+        (hole.centerY - 0.5) * size * frameScale,
+      );
 
       return SizedBox.square(
-        dimension: size,
+        dimension: widget.reserveVisualSize ? size * frameScale : size,
         child: Stack(
           alignment: Alignment.center,
           clipBehavior: Clip.none,
           children: <Widget>[
-            SizedBox.square(
-              dimension: size,
-              child: widget.child,
+            Transform.translate(
+              offset: holeOffset,
+              child: SizedBox.square(
+                dimension: size,
+                child: widget.child,
+              ),
             ),
             IgnorePointer(
               child: Transform.scale(
@@ -516,8 +614,10 @@ class _VipAnimatedFrameState extends State<VipAnimatedFrame>
                   // alpha from RGB can turn transparent edge pixels opaque and
                   // create square/matte artefacts around the circular frame.
                   child: ClipPath(
-                    clipper: const _TransparentFrameArtworkClipper(
+                    clipper: _TransparentFrameArtworkClipper(
                       frameScale: frameScale,
+                      centerX: hole.centerX,
+                      centerY: hole.centerY,
                     ),
                     child: TransparentArtworkImage(
                       imageProvider: artwork,
@@ -530,6 +630,8 @@ class _VipAnimatedFrameState extends State<VipAnimatedFrame>
                             phase: controller.value,
                             level: widget.level,
                             styleId: visualStyleId,
+                            holeCenterX: hole.centerX,
+                            holeCenterY: hole.centerY,
                           ),
                         ),
                       ),
@@ -564,7 +666,8 @@ class _VipAnimatedFrameState extends State<VipAnimatedFrame>
     // Preserve the avatar's full diameter (0% shrink). Draw the animated
     // ring in a separate enlarged layer so decoration stays outside the DP.
     return SizedBox.square(
-      dimension: size,
+      dimension:
+          widget.reserveVisualSize && widget.enabled ? size * 1.42 : size,
       child: Stack(
         alignment: Alignment.center,
         clipBehavior: Clip.none,
@@ -601,15 +704,27 @@ class _TransparentFrameFallbackPainter extends CustomPainter {
     required this.phase,
     required this.level,
     required this.styleId,
+    this.holeCenterX = 0.5,
+    this.holeCenterY = 0.5,
   });
 
   final double phase;
   final int level;
   final String? styleId;
 
+  /// Measured artwork hole centre (fractions of the layer). The fallback
+  /// ring is drawn around the hole, not the image centre, so it stays
+  /// just outside the clipper's cut-out instead of being half-clipped
+  /// by it on low-hole frames.
+  final double holeCenterX;
+  final double holeCenterY;
+
   @override
   void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
+    final center = Offset(
+      size.width * holeCenterX,
+      size.height * holeCenterY,
+    );
     // This painter is inside a 1.86x frame layer and its DP cut-out clip.
     // Keep the source ring just outside that clip so the fallback never covers
     // the user's photo while still remaining visible beyond the avatar edge.
@@ -656,7 +771,9 @@ class _TransparentFrameFallbackPainter extends CustomPainter {
   bool shouldRepaint(covariant _TransparentFrameFallbackPainter oldDelegate) =>
       oldDelegate.phase != phase ||
       oldDelegate.level != level ||
-      oldDelegate.styleId != styleId;
+      oldDelegate.styleId != styleId ||
+      oldDelegate.holeCenterX != holeCenterX ||
+      oldDelegate.holeCenterY != holeCenterY;
 }
 
 class _PremiumVectorPalette {
@@ -1311,6 +1428,19 @@ class _FrameElementPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (styleId == null || styleId!.isEmpty) return;
+    _paintOnce(canvas, size);
+    // A2: every ornament used to live at the TOP of the frame only
+    // (butterfly y 0.18, crown jewels y 0.095, ...), which made the DP
+    // look pushed up. Paint the same motif mirrored across the
+    // horizontal centre line so the frame is balanced top AND bottom.
+    canvas.save();
+    canvas.translate(0, size.height);
+    canvas.scale(1, -1);
+    _paintOnce(canvas, size);
+    canvas.restore();
+  }
+
+  void _paintOnce(Canvas canvas, Size size) {
     if (_butterfly) {
       _paintButterfly(canvas, size);
       _paintSparkles(canvas, size, count: 5);
@@ -2134,29 +2264,34 @@ class _VipRingPainter extends CustomPainter {
     List<Color> colors,
     double phase,
   ) {
-    final y = center.dy - radius - 4;
+    // A2: the crown used to sit at the TOP of the ring only, adding to
+    // the top-heavy look. Draw its twin at the bottom too, flipped so
+    // both crowns point outward from the ring.
     final w = radius * .9;
     final pulse = 1 + math.sin(phase) * .05;
-    canvas.save();
-    canvas.translate(center.dx, y);
-    canvas.scale(pulse);
-    final path = Path()
-      ..moveTo(-w / 2, 8)
-      ..lineTo(-w * .35, -2)
-      ..lineTo(-w * .1, 5)
-      ..lineTo(0, -8)
-      ..lineTo(w * .1, 5)
-      ..lineTo(w * .35, -2)
-      ..lineTo(w / 2, 8)
-      ..close();
-    canvas.drawPath(
-      path,
-      Paint()
-        ..shader = LinearGradient(colors: colors).createShader(
-          Rect.fromLTWH(-w / 2, -8, w, 18),
-        ),
-    );
-    canvas.restore();
+    for (final below in <bool>[false, true]) {
+      final y = below ? center.dy + radius + 4 : center.dy - radius - 4;
+      canvas.save();
+      canvas.translate(center.dx, y);
+      canvas.scale(pulse, below ? -pulse : pulse);
+      final path = Path()
+        ..moveTo(-w / 2, 8)
+        ..lineTo(-w * .35, -2)
+        ..lineTo(-w * .1, 5)
+        ..lineTo(0, -8)
+        ..lineTo(w * .1, 5)
+        ..lineTo(w * .35, -2)
+        ..lineTo(w / 2, 8)
+        ..close();
+      canvas.drawPath(
+        path,
+        Paint()
+          ..shader = LinearGradient(colors: colors).createShader(
+            Rect.fromLTWH(-w / 2, -8, w, 18),
+          ),
+      );
+      canvas.restore();
+    }
   }
 
   void _drawHearts(

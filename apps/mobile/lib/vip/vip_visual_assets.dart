@@ -296,6 +296,151 @@ String? vipFrameVapUrlForDisplay(String? assetKey, int level) {
   return null; // Custom/Owner frame: PNG still only, no VAP video.
 }
 
+/// Transparent DP hole inside a VIP/store frame PNG, as fractions of
+/// the square layer the app draws the artwork in (BoxFit.contain).
+///
+/// Measured from the served PNGs (2026-12-09): the transparent region
+/// around the image centre was flood-filled and its bounding box taken
+/// (letterboxing folded in for the non-square stills VIP5 720x1280 and
+/// VIP8 750x720). The hole is NOT centred on every PNG — VIP animal
+/// frames sit below centre (VIP6 0.553, VIP7 0.560, VIP8 0.567,
+/// VIP13 0.587, VIP13-second 0.588) and so do several store frames
+/// (frame_golden_crown 0.566, frame_green_nature 0.544). That is why a
+/// DP drawn at the image centre looks shifted UP inside the frame (A2):
+/// the DP must sit on the hole centre, not the image centre.
+class FrameHoleGeometry {
+  const FrameHoleGeometry({
+    required this.centerX,
+    required this.centerY,
+    required this.diameter,
+  });
+
+  /// Hole centre x as a fraction of the square layer width.
+  final double centerX;
+
+  /// Hole centre y as a fraction of the square layer height.
+  final double centerY;
+
+  /// Hole diameter as a fraction of the square layer side (min of the
+  /// width/height fractions — the measured box is not a perfect circle
+  /// on every PNG). Informational: the clipper always cuts a DP-sized
+  /// hole so the avatar is never covered by opaque art (animal-frame
+  /// holes are smaller than the DP, e.g. VIP10 0.328, VIP5 0.237).
+  final double diameter;
+}
+
+/// Default hole: centred, DP-sized (1/1.86 of the layer — the frame
+/// scale). Used for Owner-uploaded custom frames whose PNGs were never
+/// measured, and for any served PNG with no entry below.
+const FrameHoleGeometry kDefaultFrameHoleGeometry =
+    FrameHoleGeometry(centerX: 0.5, centerY: 0.5, diameter: 0.538);
+
+/// Per-level hole geometry of the VIP animal frame stills
+/// (frames/vip<N>-<animal>-transparent.png), measured 2026-12-09.
+const Map<int, FrameHoleGeometry> vipFrameHoleGeometry =
+    <int, FrameHoleGeometry>{
+  1: FrameHoleGeometry(centerX: 0.498, centerY: 0.501, diameter: 0.465),
+  2: FrameHoleGeometry(centerX: 0.5, centerY: 0.507, diameter: 0.533),
+  3: FrameHoleGeometry(centerX: 0.509, centerY: 0.505, diameter: 0.574),
+  4: FrameHoleGeometry(centerX: 0.5, centerY: 0.505, diameter: 0.558),
+  5: FrameHoleGeometry(centerX: 0.498, centerY: 0.52, diameter: 0.237),
+  6: FrameHoleGeometry(centerX: 0.498, centerY: 0.553, diameter: 0.342),
+  7: FrameHoleGeometry(centerX: 0.499, centerY: 0.56, diameter: 0.346),
+  8: FrameHoleGeometry(centerX: 0.498, centerY: 0.567, diameter: 0.312),
+  9: FrameHoleGeometry(centerX: 0.497, centerY: 0.531, diameter: 0.338),
+  10: FrameHoleGeometry(centerX: 0.498, centerY: 0.497, diameter: 0.328),
+  11: FrameHoleGeometry(centerX: 0.497, centerY: 0.519, diameter: 0.322),
+  12: FrameHoleGeometry(centerX: 0.499, centerY: 0.548, diameter: 0.475),
+  13: FrameHoleGeometry(centerX: 0.499, centerY: 0.587, diameter: 0.383),
+  14: FrameHoleGeometry(centerX: 0.499, centerY: 0.554, diameter: 0.415),
+  15: FrameHoleGeometry(centerX: 0.501, centerY: 0.526, diameter: 0.397),
+  16: FrameHoleGeometry(centerX: 0.47, centerY: 0.532, diameter: 0.443),
+  17: FrameHoleGeometry(centerX: 0.492, centerY: 0.551, diameter: 0.442),
+  18: FrameHoleGeometry(centerX: 0.501, centerY: 0.528, diameter: 0.364),
+};
+
+/// Hole geometry of the VIP13 second frame still
+/// (frames/vip13-gorilla-second-frame-transparent.png).
+const FrameHoleGeometry vip13SecondFrameHoleGeometry =
+    FrameHoleGeometry(centerX: 0.498, centerY: 0.588, diameter: 0.369);
+
+/// Per-styleId hole geometry of the store frame PNGs (store/png/...),
+/// measured 2026-12-09. Keys are the frame styleIds of [kStoreFrameR2Png].
+const Map<String, FrameHoleGeometry> storeFrameHoleGeometry =
+    <String, FrameHoleGeometry>{
+  'frame_golden_crown':
+      FrameHoleGeometry(centerX: 0.5, centerY: 0.566, diameter: 0.571),
+  'frame_pink_heart':
+      FrameHoleGeometry(centerX: 0.496, centerY: 0.504, diameter: 0.519),
+  'frame_blue_butterfly':
+      FrameHoleGeometry(centerX: 0.5, centerY: 0.504, diameter: 0.552),
+  'frame_red_rose':
+      FrameHoleGeometry(centerX: 0.5, centerY: 0.498, diameter: 0.556),
+  'frame_purple_star':
+      FrameHoleGeometry(centerX: 0.5, centerY: 0.499, diameter: 0.537),
+  'frame_golden_flower':
+      FrameHoleGeometry(centerX: 0.506, centerY: 0.51, diameter: 0.494),
+  'frame_pink_blossom':
+      FrameHoleGeometry(centerX: 0.5, centerY: 0.5, diameter: 0.54),
+  'frame_blue_angel_crown':
+      FrameHoleGeometry(centerX: 0.5, centerY: 0.5, diameter: 0.569),
+  'frame_red_black_royal_wings':
+      FrameHoleGeometry(centerX: 0.506, centerY: 0.49, diameter: 0.577),
+  'frame_purple_butterfly':
+      FrameHoleGeometry(centerX: 0.484, centerY: 0.525, diameter: 0.447),
+  'frame_royal_love':
+      FrameHoleGeometry(centerX: 0.487, centerY: 0.525, diameter: 0.372),
+  'frame_emerald_dragon':
+      FrameHoleGeometry(centerX: 0.514, centerY: 0.508, diameter: 0.504),
+  'frame_green_nature':
+      FrameHoleGeometry(centerX: 0.5, centerY: 0.544, diameter: 0.631),
+};
+
+/// Hole geometry of the frame artwork actually being displayed.
+///
+/// Resolution order: the served artwork URL wins when one is given
+/// (matched by key suffix — the animal still, the VIP13 second frame,
+/// or a store PNG); an unmatched URL is an Owner upload whose PNG was
+/// never measured, so the centred default applies and the style/level
+/// are NOT consulted (the displayed art is the upload, not the level
+/// frame). Without a URL, the styleId's store geometry wins, then the
+/// VIP level's animal-frame geometry, then the centred default.
+FrameHoleGeometry frameHoleGeometryFor({
+  String? styleId,
+  int? level,
+  String? assetUrl,
+}) {
+  final String url = (assetUrl ?? '').trim();
+  if (url.isNotEmpty) {
+    if (url.endsWith(vip13SecondFrameStillKey)) {
+      return vip13SecondFrameHoleGeometry;
+    }
+    for (final MapEntry<int, String> entry in vipFrameStillKeys.entries) {
+      if (url.endsWith(entry.value)) {
+        return vipFrameHoleGeometry[entry.key] ??
+            kDefaultFrameHoleGeometry;
+      }
+    }
+    for (final MapEntry<String, String> entry in kStoreFrameR2Png.entries) {
+      if (url.endsWith(entry.value)) {
+        return storeFrameHoleGeometry[entry.key] ??
+            kDefaultFrameHoleGeometry;
+      }
+    }
+    return kDefaultFrameHoleGeometry;
+  }
+  final String? id = styleId?.trim();
+  if (id != null && id.isNotEmpty) {
+    final FrameHoleGeometry? byStyle = storeFrameHoleGeometry[id];
+    if (byStyle != null) return byStyle;
+  }
+  if (level != null) {
+    final FrameHoleGeometry? byLevel = vipFrameHoleGeometry[level];
+    if (byLevel != null) return byLevel;
+  }
+  return kDefaultFrameHoleGeometry;
+}
+
 // ---------------------------------------------------------------------------
 // Entry effects (VIP1-18)
 // ---------------------------------------------------------------------------

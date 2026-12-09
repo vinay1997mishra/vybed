@@ -41,6 +41,10 @@ class _FruitPartyScreenState extends State<FruitPartyScreen> {
   Map<String, dynamic> game = const <String, dynamic>{};
   int selectedBet = 5000;
   bool loading = true;
+  // Set when the last sync got no round back: the game keeps showing
+  // its last good state with a retry banner instead of failing
+  // silently or freezing the poll.
+  bool _syncFailed = false;
   String panel = 'game';
   bool loadingState = false;
   // Bet queue (Vinay, 2026-11-23 — "Fruit Party ko bhi queue wala bana
@@ -254,57 +258,86 @@ class _FruitPartyScreenState extends State<FruitPartyScreen> {
     if (loadingState || drainingBetQueue || betQueue.isNotEmpty) return;
     if (!widget.state.backendConnected) {
       if (!silent && mounted) {
-        setState(() => loading = false);
+        setState(() {
+          loading = false;
+          _syncFailed = true;
+        });
       }
       return;
     }
     loadingState = true;
+    // The three slices + wallet refresh run in parallel (Vinay,
+    // 2026-11-23 — "game bhi play nhi ho raha"): one failing slice
+    // must not blank the whole game the way the old combined call
+    // did, and a stalled slice must not hold loadingState forever
+    // and freeze the poll. Each slice has its own 10s timeout.
+    const sliceTimeout = Duration(seconds: 10);
     Map<String, dynamic>? round;
     Map<String, dynamic>? bets;
     Map<String, dynamic>? history;
-    // Each slice is fetched on its own (Vinay, 2026-11-23 — "game bhi
-    // play nhi ho raha"): one failing slice must not blank the whole
-    // game the way the old combined call did. The round is the only
-    // required slice; bets/history fall back to empty below, and the
-    // balance falls back to the cached coins.
-    try {
+    // Each slice loads on its own (2026-11-23): one failing call never
+    // blanks the game. The slices run in parallel (2026-12-09) so a
+    // stalled slice cannot hold loadingState forever and freeze the
+    // poll; each slice has its own 10s timeout.
+    Future<void> fetchRound() async {
+      try {
       round = await widget.state.backend.fruitPartyRound();
-    } catch (_) {
-      round = null;
-    }
-    try {
-      bets = await widget.state.backend.fruitPartyMyBets();
-    } catch (_) {
-      bets = null;
-    }
-    try {
-      history = await widget.state.backend.fruitPartyHistory();
-    } catch (_) {
-      history = null;
-    }
-    try {
-      await widget.state.refreshWallet(notify: false);
-    } catch (_) {
-      // Balance stays cached; the next poll retries.
-    }
-    loadingState = false;
-    if (!mounted) return;
-    if (round == null) {
-      setState(() => loading = false);
-      return;
-    }
-    if (round['ok'] != true) {
-      if (!silent) {
-        setState(() => loading = false);
+      } catch (_) {
+        round = null;
       }
+    }
+
+    Future<void> fetchBets() async {
+      try {
+      bets = await widget.state.backend.fruitPartyMyBets();
+      } catch (_) {
+        bets = null;
+      }
+    }
+
+    Future<void> fetchHistory() async {
+      try {
+      history = await widget.state.backend.fruitPartyHistory();
+      } catch (_) {
+        history = null;
+      }
+    }
+
+    try {
+      await Future.wait<dynamic>([
+        fetchRound().timeout(sliceTimeout).catchError((_) => null),
+        fetchBets().timeout(sliceTimeout).catchError((_) => null),
+        fetchHistory().timeout(sliceTimeout).catchError((_) => null),
+        widget.state
+            .refreshWallet(notify: false)
+            .timeout(sliceTimeout)
+            .catchError((_) => null),
+      ]);
+    } finally {
+      // Always reset: a stalled call must never leave loadingState
+      // true and freeze every later poll tick.
+      loadingState = false;
+    }
+    if (!mounted) return;
+    // Fresh locals: round/bets/history are captured by the fetch
+    // closures above, so Dart cannot promote them — copy once.
+    final roundNow = round;
+    final betsNow = bets;
+    final historyNow = history;
+    if (roundNow == null || roundNow['ok'] != true) {
+      setState(() {
+        loading = false;
+        _syncFailed = true;
+      });
       return;
     }
+    _syncFailed = false;
     _applyState(<String, dynamic>{
-      ...round,
+      ...roundNow,
       'wallet_balance': widget.state.coins,
-      'today_winnings': bets?['today_winnings'] ?? 0,
-      'my_bets': bets?['my_bets'] ?? const <String, dynamic>{},
-      'history': history?['history'] ?? const <Map<String, dynamic>>[],
+      'today_winnings': betsNow?['today_winnings'] ?? 0,
+      'my_bets': betsNow?['my_bets'] ?? const <String, dynamic>{},
+      'history': historyNow?['history'] ?? const <Map<String, dynamic>>[],
     });
   }
 
@@ -1156,6 +1189,38 @@ class _FruitPartyScreenState extends State<FruitPartyScreen> {
                 ],
               ),
             ),
+            if (_syncFailed && !loading && panel == 'game' && game.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF7A1320),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFF5C542)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Could not sync game results. Showing last good state.',
+                          style: TextStyle(
+                            color: Color(0xFFEDE7FF),
+                            fontSize: 11,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: _load,
+                        child: const Text('Retry'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             Expanded(
               child: loading
                   ? const Center(child: CircularProgressIndicator())

@@ -90,141 +90,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _showFriends(BuildContext context) async {
-    final friends = await state.backend.friends(userId: state.userId);
-    if (!context.mounted) return;
+    // C1 (2026-12-09): open first, load inside — never await the network
+    // before opening anything, so the tap always gives immediate feedback.
     await NavGuard.showSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
       showDragHandle: true,
-      builder: (sheetContext) => Container(
-        decoration: const BoxDecoration(
-          // Same purple-gold background as the Mine page (Mr. Wrong,
-          // 2026-12-06): every sheet that opens from Mine uses it.
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Color(0xFF1E0B33),
-              Color(0xFF37275C),
-              Color(0xFF8B5D82),
-            ],
-            stops: [0, .5, 1],
-          ),
-          borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-        ),
-        child: SafeArea(
-        child: SizedBox(
-          height: MediaQuery.sizeOf(sheetContext).height * .65,
-          child: friends.isEmpty
-              ? const Center(child: Text('No friends yet'))
-              : ListView.builder(
-                  itemCount: friends.length,
-                  itemBuilder: (itemContext, index) {
-                    final friend = friends[index];
-                    final id = friend['id']?.toString() ?? '';
-                    final avatarKey = friend['avatar_key']?.toString() ?? '';
-                    final name = friend['display_name']?.toString() ?? 'User';
-                    return ListTile(
-                      leading: CircleAvatar(
-                        backgroundImage: avatarKey.isEmpty
-                            ? null
-                            : NetworkImage(
-                                state.backend.fileUrl(avatarKey),
-                                headers: state.backend.fileHeaders,
-                              ),
-                        child: avatarKey.isEmpty
-                            ? const Icon(Icons.person_rounded)
-                            : null,
-                      ),
-                      title: Text(name),
-                      subtitle: Text('ID ${formatPublicUserId(friend['public_id'])}'),
-                      onTap: id.isEmpty
-                          ? null
-                          : () => NavGuard.push(sheetContext, 
-                                MaterialPageRoute<void>(
-                                  builder: (_) => PublicProfileScreen(
-                                    state: state,
-                                    userId: id,
-                                  ),
-                                ),
-                              ),
-                      trailing: Wrap(
-                        spacing: 2,
-                        children: [
-                          IconButton(
-                            key: Key('friend-call-$id'),
-                            tooltip: 'Voice call',
-                            icon: const Icon(
-                              Icons.call_rounded,
-                              color: TinniPalette.gold,
-                            ),
-                            onPressed: id.isEmpty
-                                ? null
-                                : () async {
-                                    final value =
-                                        await state.backend.startDirectCall(
-                                      userId: state.userId,
-                                      receiverUserId: id,
-                                    );
-                                    if (!sheetContext.mounted) return;
-                                    final raw = value?['call'];
-                                    if (raw is! Map) {
-                                      ScaffoldMessenger.of(sheetContext)
-                                          .showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            value?['error']
-                                                    ?.toString()
-                                                    .replaceAll('_', ' ') ??
-                                                'Call could not be started.',
-                                          ),
-                                        ),
-                                      );
-                                      return;
-                                    }
-                                    final call =
-                                        Map<String, dynamic>.from(raw);
-                                    await NavGuard.push(sheetContext, 
-                                      MaterialPageRoute<void>(
-                                        builder: (_) => DirectCallScreen(
-                                          state: state,
-                                          callId:
-                                              call['id']?.toString() ?? '',
-                                          peerName: name,
-                                          initialState:
-                                              call['state']?.toString() ??
-                                                  'ringing',
-                                        ),
-                                      ),
-                                    );
-                                  },
-                          ),
-                          PopupMenuButton<String>(
-                            tooltip: 'Friend options',
-                            onSelected: (value) async {
-                              if (value != 'remove') return;
-                              final ok = await state.backend.removeFriend(
-                                userId: state.userId,
-                                friendUserId: id,
-                              );
-                              if (!sheetContext.mounted) return;
-                              if (ok) Navigator.pop(sheetContext);
-                            },
-                            itemBuilder: (_) => const [
-                              PopupMenuItem<String>(
-                                value: 'remove',
-                                child: Text('Remove friend'),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-        ),
-      ),
-      ),
+      isScrollControlled: true,
+      builder: (sheetContext) => _FriendsSheet(state: state),
     );
   }
 
@@ -293,9 +166,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
                 child: Row(
                 children: [
-                  VipAnimatedFrame.auto(
-                    // Auto-sizing: reads the profile DP size at runtime
-                    // and scales ring/gems/head/plate proportionally.
+                  VipAnimatedFrame(
+                    // A1/A3/A4: fixed 70 px DP (72 px with the 1.5 px
+                    // ring padding) with a reserved visual-size box, so
+                    // the 1.86x/1.42x frame no longer overflows the name
+                    // column on the left and the Wallet card below. No
+                    // auto-measure: the size is known, so an AppState
+                    // rebuild (wallet/room/connectivity poll) can't
+                    // flicker the frame back to a bare DP.
+                    size: ringId == null ? 70 : 72,
+                    reserveVisualSize: true,
                     // Falls back to the level's animal frame still when
                     // no frame is equipped (frames/ keys resolve to a
                     // direct R2 URL, never backend.fileUrl()).
@@ -950,6 +830,310 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 }
 
+class _FriendsSheet extends StatefulWidget {
+  const _FriendsSheet({required this.state});
+
+  final AppState state;
+
+  @override
+  State<_FriendsSheet> createState() => _FriendsSheetState();
+}
+
+class _FriendsSheetState extends State<_FriendsSheet> {
+  List<Map<String, dynamic>>? _friends;
+  String? _error;
+  int _tab = 0; // 0 = Friends, 1 = Calls
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final friends =
+          await widget.state.backend.friends(userId: widget.state.userId);
+      if (!mounted) return;
+      setState(() {
+        _friends = friends;
+        _error = null;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _error = 'Could not load friends.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.state;
+    return FractionallySizedBox(
+      heightFactor: .85,
+      child: Container(
+        decoration: const BoxDecoration(
+          // Same purple-gold background as the Mine page (Mr. Wrong,
+          // 2026-12-06): every sheet that opens from Mine uses it.
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color(0xFF1E0B33),
+              Color(0xFF37275C),
+              Color(0xFF8B5D82),
+            ],
+            stops: [0, .5, 1],
+          ),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+        ),
+        child: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding:
+                    const EdgeInsets.fromLTRB(16, 12, 8, 4),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Friends & Calls',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Close',
+                      icon: const Icon(Icons.close_rounded,
+                          color: Colors.white70),
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  children: [
+                    _tabButton('Friends', 0),
+                    const SizedBox(width: 8),
+                    _tabButton('Calls', 1),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              Expanded(child: _buildBody(state)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _tabButton(String label, int index) {
+    final selected = _tab == index;
+    return Expanded(
+      child: InkWell(
+        onTap: () => setState(() => _tab = index),
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: BoxDecoration(
+            color: selected
+                ? TinniPalette.gold.withValues(alpha: .22)
+                : Colors.white.withValues(alpha: .06),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: selected
+                  ? TinniPalette.gold
+                  : Colors.white.withValues(alpha: .14),
+            ),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: TextStyle(
+              color: selected ? TinniPalette.gold : Colors.white70,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody(AppState state) {
+    if (_tab == 1) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.call_rounded, size: 48, color: Colors.white38),
+            SizedBox(height: 12),
+            Text('No calls yet',
+                style: TextStyle(color: Colors.white70, fontSize: 16)),
+            SizedBox(height: 4),
+            Text('Your calls will appear here.',
+                style: TextStyle(color: Colors.white38)),
+          ],
+        ),
+      );
+    }
+    if (_error != null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.error_outline_rounded,
+                size: 48, color: Colors.white38),
+            const SizedBox(height: 12),
+            Text(_error!,
+                style:
+                    const TextStyle(color: Colors.white70, fontSize: 16)),
+            const SizedBox(height: 12),
+            ElevatedButton(onPressed: _load, child: const Text('Retry')),
+          ],
+        ),
+      );
+    }
+    final friends = _friends;
+    if (friends == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (friends.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.people_outline_rounded,
+                size: 48, color: Colors.white38),
+            const SizedBox(height: 12),
+            const Text('No friends yet',
+                style: TextStyle(color: Colors.white70, fontSize: 16)),
+            const SizedBox(height: 4),
+            const Text('Invite friends to start chatting.',
+                style: TextStyle(color: Colors.white38)),
+            const SizedBox(height: 16),
+            ElevatedButton(
+              onPressed: () => NavGuard.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => InviteShareScreen(state: state),
+                ),
+              ),
+              child: const Text('Invite friends'),
+            ),
+          ],
+        ),
+      );
+    }
+    return ListView.builder(
+      itemCount: friends.length,
+      itemBuilder: (itemContext, index) {
+        final friend = friends[index];
+        final id = friend['id']?.toString() ?? '';
+        final avatarKey = friend['avatar_key']?.toString() ?? '';
+        final name = friend['display_name']?.toString() ?? 'User';
+        return ListTile(
+          leading: CircleAvatar(
+            backgroundImage: avatarKey.isEmpty
+                ? null
+                : NetworkImage(
+                    state.backend.fileUrl(avatarKey),
+                    headers: state.backend.fileHeaders,
+                  ),
+            child: avatarKey.isEmpty
+                ? const Icon(Icons.person_rounded)
+                : null,
+          ),
+          title: Text(name),
+          subtitle: Text('ID ${formatPublicUserId(friend['public_id'])}'),
+          onTap: id.isEmpty
+              ? null
+              : () => NavGuard.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => PublicProfileScreen(
+                        state: state,
+                        userId: id,
+                      ),
+                    ),
+                  ),
+          trailing: Wrap(
+            spacing: 2,
+            children: [
+              IconButton(
+                key: Key('friend-call-$id'),
+                tooltip: 'Voice call',
+                icon: const Icon(
+                  Icons.call_rounded,
+                  color: TinniPalette.gold,
+                ),
+                onPressed: id.isEmpty
+                    ? null
+                    : () async {
+                        final value = await state.backend.startDirectCall(
+                          userId: state.userId,
+                          receiverUserId: id,
+                        );
+                        if (!context.mounted) return;
+                        final raw = value?['call'];
+                        if (raw is! Map) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                value?['error']
+                                        ?.toString()
+                                        .replaceAll('_', ' ') ??
+                                    'Call could not be started.',
+                              ),
+                            ),
+                          );
+                          return;
+                        }
+                        final call = Map<String, dynamic>.from(raw);
+                        await NavGuard.push(
+                          context,
+                          MaterialPageRoute<void>(
+                            builder: (_) => DirectCallScreen(
+                              state: state,
+                              callId: call['id']?.toString() ?? '',
+                              peerName: name,
+                              initialState:
+                                  call['state']?.toString() ?? 'ringing',
+                            ),
+                          ),
+                        );
+                      },
+              ),
+              PopupMenuButton<String>(
+                tooltip: 'Friend options',
+                onSelected: (value) async {
+                  if (value != 'remove') return;
+                  final ok = await state.backend.removeFriend(
+                    userId: state.userId,
+                    friendUserId: id,
+                  );
+                  if (!context.mounted) return;
+                  if (ok) Navigator.pop(context);
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem<String>(
+                    value: 'remove',
+                    child: Text('Remove friend'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _MineMenuIcon extends StatelessWidget {
   const _MineMenuIcon({
     required this.icon,
@@ -1096,6 +1280,11 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
   // saved but never displayed.
   String coverKey = '';
   bool loading = true;
+  // A5: set when the profile could not be loaded at all (network/server
+  // failure) so the page shows an error state with Retry instead of the
+  // dead-end "Profile not found" text. Null = genuine not-found / no
+  // error yet.
+  String? loadError;
   bool isFollowing = false;
   bool isMutual = false;
   bool followBusy = false;
@@ -1113,93 +1302,161 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
     _load();
   }
 
-  Future<void> _load() async {
-    final response = await widget.state.backend.userProfile(
-      userId: widget.userId,
-    );
-    final rawUser = response?['user'];
-    final loadedUser = rawUser is Map
-        ? Map<String, dynamic>.from(rawUser)
-        : null;
-    final rawCurrentRoom = response?['current_room'];
-    final loadedCurrentRoom = rawCurrentRoom is Map
-        ? Map<String, dynamic>.from(rawCurrentRoom)
-        : null;
-    if (loadedUser == null) {
-      if (!mounted) return;
-      setState(() {
-        user = null;
-        loading = false;
-      });
-      return;
-    }
-
-    final resolvedId = loadedUser['id']?.toString() ?? widget.userId;
-    final values = await Future.wait<Object?>([
-      widget.state.backend.socialStats(userId: resolvedId),
-      widget.state.backend.idLevelStatus(userId: resolvedId),
-      widget.state.backend.medals(userId: resolvedId),
-      widget.state.backend.cpState(userId: resolvedId),
-      if (resolvedId != widget.state.userId)
-        widget.state.backend.followStatus(
-          userId: widget.state.userId,
-          targetUserId: resolvedId,
-        )
+  /// The 8 calls after the profile itself. Each one fails independently
+  /// (per-call .catchError) so one hung/failed endpoint can't block the
+  /// rest of the page.
+  List<Future<Object?>> _secondaryFutures(String id) {
+    final bool isOther = id != widget.state.userId;
+    return <Future<Object?>>[
+      widget.state.backend.socialStats(userId: id).catchError((_) => null),
+      widget.state.backend.idLevelStatus(userId: id).catchError((_) => null),
+      widget.state.backend.medals(userId: id).catchError(
+            (_) => const <Map<String, dynamic>>[],
+          ),
+      widget.state.backend.cpState(userId: id).catchError((_) => null),
+      if (isOther)
+        widget.state.backend
+            .followStatus(
+              userId: widget.state.userId,
+              targetUserId: id,
+            )
+            .catchError((_) => false)
       else
         Future<bool>.value(false),
-      if (resolvedId != widget.state.userId)
-        widget.state.backend.friends(userId: widget.state.userId)
+      if (isOther)
+        widget.state.backend
+            .friends(userId: widget.state.userId)
+            .catchError((_) => const <Map<String, dynamic>>[])
       else
         Future<List<Map<String, dynamic>>>.value(
           const <Map<String, dynamic>>[],
         ),
-      if (resolvedId != widget.state.userId)
-        widget.state.backend.blockedUsers(userId: widget.state.userId)
+      if (isOther)
+        widget.state.backend
+            .blockedUsers(userId: widget.state.userId)
+            .catchError((_) => const <Map<String, dynamic>>[])
       else
         Future<List<Map<String, dynamic>>>.value(
           const <Map<String, dynamic>>[],
         ),
       // Cover photo (Mr. Wrong, 2026-12-05): fetched here so the cover
       // the user set in Edit Profile shows in the profile header.
-      widget.state.backend.profileMedia(userId: resolvedId),
-    ]);
+      widget.state.backend.profileMedia(userId: id).catchError(
+            (_) => const <String, String?>{},
+          ),
+    ];
+  }
 
-    final rawStats = values[0] is Map ? values[0] as Map : null;
-    final rawLevel = values[1] is Map ? values[1] as Map : null;
-    final rawMedals = values[2] is List ? values[2] as List : const [];
-    final rawCp = values[3] is Map ? values[3] as Map : null;
-    final following = values[4] == true;
-    final friends = values[5] is List ? values[5] as List : const [];
-    final blockedRows = values[6] is List ? values[6] as List : const [];
-    final rawMedia = values[7] is Map ? values[7] as Map : null;
-
-    if (!mounted) return;
-    setState(() {
-      user = loadedUser;
-      socialStats = rawStats?['stats'] is Map
-          ? Map<String, dynamic>.from(rawStats!['stats'] as Map)
-          : const <String, dynamic>{};
-      idLevel = rawLevel?['level'] is Map
-          ? Map<String, dynamic>.from(rawLevel!['level'] as Map)
-          : const <String, dynamic>{};
-      medals = rawMedals
-          .whereType<Map>()
-          .map((row) => Map<String, dynamic>.from(row))
-          .toList(growable: false);
-      cp = rawCp?['cp'] is Map
-          ? Map<String, dynamic>.from(rawCp!['cp'] as Map)
+  Future<void> _load() async {
+    // A5/C5: all 9 calls fire in ONE Future.wait. The old code awaited
+    // userProfile first (serial gate) and had no try/catch, no finally
+    // and no timeout, so any hung request stranded the page on a bare
+    // spinner forever (Me tab: "profile page hi nahi dikha"). loading
+    // always clears in finally now, and a failure shows an error state
+    // with Retry instead of a dead spinner.
+    var profileFailed = false;
+    try {
+      final values = await Future.wait<Object?>([
+        widget.state.backend
+            .userProfile(userId: widget.userId)
+            .catchError((Object error) {
+          profileFailed = true;
+          debugPrint('PublicProfileScreen._load: userProfile failed: $error');
+          return null;
+        }),
+        ..._secondaryFutures(widget.userId),
+      ]);
+      final rawUser = values[0] is Map ? (values[0] as Map)['user'] : null;
+      final loadedUser = rawUser is Map
+          ? Map<String, dynamic>.from(rawUser)
           : null;
-      currentRoom = loadedCurrentRoom;
-      isFollowing = following;
-      isMutual = friends.whereType<Map>().any(
-            (row) => row['id']?.toString() == resolvedId,
-          );
-      isBlocked = blockedRows.whereType<Map>().any(
-            (row) => row['user_id']?.toString() == resolvedId,
-          );
-      coverKey = rawMedia?['cover']?.toString() ?? '';
-      loading = false;
+      final rawCurrentRoom =
+          values[0] is Map ? (values[0] as Map)['current_room'] : null;
+      final loadedCurrentRoom = rawCurrentRoom is Map
+          ? Map<String, dynamic>.from(rawCurrentRoom)
+          : null;
+      if (loadedUser == null) {
+        if (!mounted) return;
+        setState(() {
+          user = null;
+          // A network/server failure is not "not found": show the
+          // error state with Retry instead of the dead-end text.
+          loadError = profileFailed ||
+                  (values[0] is Map && (values[0] as Map)['error'] != null)
+              ? 'Could not load profile. Check your connection and try again.'
+              : null;
+        });
+        return;
+      }
+
+      var secondary = values.sublist(1);
+      final resolvedId = loadedUser['id']?.toString() ?? widget.userId;
+      if (resolvedId != widget.userId) {
+        // Rare: the server canonicalised the id. The 8 secondary calls
+        // above ran against the requested id — re-fire them against the
+        // canonical one so stats/medals/CP belong to the same user.
+        secondary =
+            await Future.wait<Object?>(_secondaryFutures(resolvedId));
+      }
+
+      final rawStats = secondary[0] is Map ? secondary[0] as Map : null;
+      final rawLevel = secondary[1] is Map ? secondary[1] as Map : null;
+      final rawMedals =
+          secondary[2] is List ? secondary[2] as List : const [];
+      final rawCp = secondary[3] is Map ? secondary[3] as Map : null;
+      final following = secondary[4] == true;
+      final friends = secondary[5] is List ? secondary[5] as List : const [];
+      final blockedRows =
+          secondary[6] is List ? secondary[6] as List : const [];
+      final rawMedia = secondary[7] is Map ? secondary[7] as Map : null;
+
+      if (!mounted) return;
+      setState(() {
+        user = loadedUser;
+        loadError = null;
+        socialStats = rawStats?['stats'] is Map
+            ? Map<String, dynamic>.from(rawStats!['stats'] as Map)
+            : const <String, dynamic>{};
+        idLevel = rawLevel?['level'] is Map
+            ? Map<String, dynamic>.from(rawLevel!['level'] as Map)
+            : const <String, dynamic>{};
+        medals = rawMedals
+            .whereType<Map>()
+            .map((row) => Map<String, dynamic>.from(row))
+            .toList(growable: false);
+        cp = rawCp?['cp'] is Map
+            ? Map<String, dynamic>.from(rawCp!['cp'] as Map)
+            : null;
+        currentRoom = loadedCurrentRoom;
+        isFollowing = following;
+        isMutual = friends.whereType<Map>().any(
+              (row) => row['id']?.toString() == resolvedId,
+            );
+        isBlocked = blockedRows.whereType<Map>().any(
+              (row) => row['user_id']?.toString() == resolvedId,
+            );
+        coverKey = rawMedia?['cover']?.toString() ?? '';
+      });
+    } catch (error) {
+      // Anything unexpected (e.g. a malformed body): error state + Retry,
+      // never a stuck spinner.
+      debugPrint('PublicProfileScreen._load: unexpected failure: $error');
+      if (!mounted) return;
+      setState(() {
+        loadError =
+            'Could not load profile. Check your connection and try again.';
+      });
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  void _retryLoad() {
+    setState(() {
+      loading = true;
+      loadError = null;
     });
+    _load();
   }
 
   ImageProvider<Object>? _avatar(String? key) {
@@ -2978,7 +3235,15 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
         children: [
           if (hasProfileCard)
             Positioned.fill(
-              child: SvgPicture.network(profileAsset, fit: BoxFit.cover),
+              child: SvgPicture.network(
+                profileAsset,
+                fit: BoxFit.cover,
+                // A5: a failed profile-card SVG used to leave the hero
+                // background blank with no trace; fall back to the
+                // gradient underneath instead.
+                placeholderBuilder: (_) => const SizedBox.shrink(),
+                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+              ),
             ),
           // Cover photo (Mr. Wrong, 2026-12-05): the photo the user set
           // in Edit Profile shows as the header background (when no VIP
@@ -3267,19 +3532,213 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
     );
   }
 
+  Widget _skeletonBar({
+    required double width,
+    double height = 14,
+    Color color = Colors.black12,
+  }) {
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(7),
+      ),
+    );
+  }
+
+  /// C5: loading state without a bare spinner. On your own profile the
+  /// cached AppState already has avatar/name/ID, so the hero renders at
+  /// once and only the rows below it are skeleton bars. On someone
+  /// else's profile nothing is cached, so the hero itself is skeleton.
+  Widget _loadingSkeleton() {
+    final bool self = widget.userId == widget.state.userId;
+    return Scaffold(
+      backgroundColor: const Color(0xCCF4E8FE),
+      body: Column(
+        children: [
+          Container(
+            height: 310,
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: <Color>[
+                  Color(0xFF10101A),
+                  Color(0xFF37275C),
+                  Color(0xFF8B5D82),
+                ],
+              ),
+            ),
+            child: SafeArea(
+              bottom: false,
+              child: Stack(
+                children: [
+                  Positioned(
+                    top: 4,
+                    left: 4,
+                    child: IconButton(
+                      onPressed: () => Navigator.maybePop(context),
+                      icon: const Icon(
+                        Icons.arrow_back_ios_new_rounded,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: 20,
+                    right: 20,
+                    bottom: 25,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        CircleAvatar(
+                          radius: 43,
+                          backgroundColor: TinniPalette.panel2,
+                          backgroundImage:
+                              self && widget.state.avatarKey != null
+                                  ? NetworkImage(
+                                      widget.state.backend.fileUrl(
+                                        widget.state.avatarKey!,
+                                      ),
+                                      headers:
+                                          widget.state.backend.fileHeaders,
+                                    )
+                                  : null,
+                          child: self && widget.state.avatarKey != null
+                              ? null
+                              : const Icon(
+                                  Icons.person_rounded,
+                                  size: 40,
+                                  color: TinniPalette.gold,
+                                ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (self)
+                                Text(
+                                  widget.state.displayName,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                )
+                              else
+                                _skeletonBar(
+                                  width: 140,
+                                  height: 20,
+                                  color: Colors.white24,
+                                ),
+                              const SizedBox(height: 6),
+                              if (self)
+                                Text(
+                                  'ID: ${formatPublicUserId(widget.state.publicId)}',
+                                  style: const TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 12,
+                                  ),
+                                )
+                              else
+                                _skeletonBar(
+                                  width: 90,
+                                  color: Colors.white24,
+                                ),
+                              const SizedBox(height: 10),
+                              _skeletonBar(
+                                width: 110,
+                                height: 12,
+                                color: Colors.white24,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Expanded(
+            child: Container(
+              decoration: const BoxDecoration(
+                color: Color(0xE6F4E8FE),
+                borderRadius: BorderRadius.vertical(
+                  top: Radius.circular(24),
+                ),
+              ),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+                children: [
+                  Row(
+                    children: [
+                      _skeletonBar(width: 70, height: 18),
+                      const SizedBox(width: 24),
+                      _skeletonBar(width: 70, height: 18),
+                    ],
+                  ),
+                  const SizedBox(height: 22),
+                  _skeletonBar(width: double.infinity, height: 16),
+                  const SizedBox(height: 14),
+                  _skeletonBar(width: double.infinity, height: 16),
+                  const SizedBox(height: 14),
+                  _skeletonBar(width: 220, height: 16),
+                  const SizedBox(height: 22),
+                  _skeletonBar(width: double.infinity, height: 64),
+                  const SizedBox(height: 14),
+                  _skeletonBar(width: double.infinity, height: 64),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (loading) {
-      return const Scaffold(
-        backgroundColor: Color(0xCCF4E8FE),
-        body: Center(child: CircularProgressIndicator()),
-      );
-    }
+    // C5: never a bare spinner — the cached hero + skeleton rows render
+    // at once while the network calls finish (see _loadingSkeleton).
+    if (loading) return _loadingSkeleton();
     if (user == null) {
       return Scaffold(
         backgroundColor: const Color(0xCCF4E8FE),
         appBar: AppBar(backgroundColor: const Color(0xCCF4E8FE)),
-        body: const Center(child: Text('Profile not found')),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.person_off_rounded,
+                  size: 48,
+                  color: Colors.black38,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  loadError ?? 'Profile not found',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Colors.black87,
+                    fontSize: 16,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: _retryLoad,
+                  child: const Text('Retry'),
+                ),
+              ],
+            ),
+          ),
+        ),
       );
     }
 

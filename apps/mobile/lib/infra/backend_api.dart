@@ -32,8 +32,33 @@ class BackendApi {
   /// a fresh HttpClient + TLS handshake per call churned a connection
   /// on every 4s/5s/8s poll. Created lazily so tests that never hit
   /// the network never open one.
+  /// `connectionTimeout` (bug fix, 2026-12-09) bounds the connect phase
+  /// (DNS + TCP + TLS); the response wait is bounded by the `.timeout()`
+  /// calls inside [_json], so no request can hang forever.
   static HttpClient? _sharedClient;
-  static HttpClient get _client => _sharedClient ??= HttpClient();
+  static HttpClient get _client {
+    var client = _sharedClient;
+    if (client == null) {
+      client = HttpClient();
+      try {
+        // Bounds the connect phase (DNS + TCP + TLS).
+        client.connectionTimeout = _defaultRequestTimeout;
+      } catch (_) {
+        // Test fakes installed via HttpOverrides may not implement the
+        // setter; the per-request .timeout() calls in _json still bound
+        // every request, so the client stays usable.
+      }
+      _sharedClient = client;
+    }
+    return client;
+  }
+
+  /// Per-request timeout (bug fix, 2026-12-09): `_json` had no timeout,
+  /// so a stalled request hung forever — frozen spinner / dead tap with
+  /// no error (profile ~20s, task ~16s, Me-tab profile never loading).
+  /// 15s covers slow mobile connections. Callers that need a tighter
+  /// bound pass [timeout] to [_json].
+  static const Duration _defaultRequestTimeout = Duration(seconds: 15);
 
   /// Last-good server gift catalog (gift fix, 2026-12-07): when the
   /// catalog fetch fails, return the last list the server gave us, so the
@@ -73,6 +98,7 @@ class BackendApi {
     Map<String, dynamic>? body,
     String? authToken,
     bool returnErrorBody = false,
+    Duration? timeout,
   }) async {
     if (!configured) return null;
     // Transport failures return null instead of throwing (full-app
@@ -82,6 +108,12 @@ class BackendApi {
     // not ok", so this is the single-point fix. A received HTTP
     // response (any status) proves the server is reachable.
     final client = _client;
+    // Timeout (bug fix, 2026-12-09): a stalled request used to hang
+    // forever. A timeout is a transport failure like the others below,
+    // so it returns null (callers already treat null as "no data") and
+    // reports unreachable — it never escapes as an unhandled async
+    // error into the pollers that call _json every few seconds.
+    final effectiveTimeout = timeout ?? _defaultRequestTimeout;
     try {
       final uri = Uri.parse('$origin$path');
       final request = switch (method) {
@@ -101,9 +133,12 @@ class BackendApi {
         request.headers.contentType = ContentType.json;
         request.write(jsonEncode(body));
       }
-      final response = await request.close();
+      final response = await request.close().timeout(effectiveTimeout);
       onConnectivityChanged?.call(true);
-      final text = await response.transform(utf8.decoder).join();
+      final text = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(effectiveTimeout);
       if (text.trim().isEmpty) {
         return response.statusCode >= 200 && response.statusCode < 300
             ? <String, dynamic>{'ok': true}
@@ -126,6 +161,9 @@ class BackendApi {
       onConnectivityChanged?.call(false);
       return null;
     } on HandshakeException {
+      onConnectivityChanged?.call(false);
+      return null;
+    } on TimeoutException {
       onConnectivityChanged?.call(false);
       return null;
     }
@@ -1522,6 +1560,14 @@ class BackendApi {
         .whereType<Map>()
         .map((row) => Map<String, dynamic>.from(row))
         .toList(growable: false);
+    // B1 (2026-12-09): an empty server list must NEVER overwrite a good
+    // disk catalog. An empty fetch means the server catalog is missing
+    // or the fetch was cut short — not that the user owns zero gifts.
+    // Keep the last-good list in memory and leave the disk copy alone,
+    // so the gift box still shows the saved catalog.
+    if (serverGifts.isEmpty) {
+      return _lastGoodCatalog;
+    }
     _lastGoodCatalog = serverGifts;
     await _saveDiskCatalog(
       userId,
@@ -1545,6 +1591,10 @@ class BackendApi {
       if (meta == null) return;
       final serverHash = meta['hash']?.toString();
       final serverCount = int.tryParse(meta['count']?.toString() ?? '');
+      // B1 (2026-12-09): a server count of 0 while the disk holds gifts
+      // is a missing catalog, not a deleted one — do not even fetch,
+      // or the empty fetch would wipe the good disk catalog.
+      if (serverCount == 0 && diskCount > 0) return;
       if ((serverHash != null &&
               diskHash != null &&
               serverHash == diskHash) &&

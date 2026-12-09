@@ -14,7 +14,10 @@
 // andar se khola gaya page (uske apne context se) allowed hai, kyunki
 // wo usi page ka hissa hai — jaise sheet ke andar se confirm dialog.
 // Har open call Flutter wale function jaisi hi signature rakhta hai,
-// taaki call sites par sirf naam badalna pade.
+// taaki call sites par sirf naam badalna pade. Blocked open pehle ek
+// chhota settle delay deta hai (pop-then-open race, 2026-12-09), phir
+// drop + log hota hai — kabhi silent nahi.
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:material_ui/material_ui.dart' as ui;
 
@@ -22,6 +25,45 @@ import '../infra/app_route_observer.dart';
 
 class NavGuard {
   NavGuard._();
+
+  /// How long a dropped open waits for a just-popped dialog/sheet to
+  /// finish closing before giving up (bug fix, 2026-12-09). Same order
+  /// as the 220ms pop-then-open delay already used in room_screen.dart.
+  static const Duration _popSettleDelay = Duration(milliseconds: 250);
+
+  /// Dropped opens since app start (bug fix, 2026-12-09): a lightweight
+  /// release-safe count of taps that did nothing, so a "dead tap" is
+  /// visible in diagnostics instead of silent. Never throws.
+  static int droppedOpens = 0;
+
+  /// Logs a dropped open: full detail in debug, just the count in
+  /// release (no crash, no toast — the tap is still dropped, but it is
+  /// no longer invisible).
+  static void _logDropped(String what, BuildContext context) {
+    droppedOpens++;
+    if (kDebugMode) {
+      final top = AppRouteObserver.topRoute;
+      final mine = ModalRoute.of(context);
+      debugPrint(
+        'NavGuard: dropped $what — top route is '
+        '${top == null ? 'none' : top.runtimeType}, caller route is '
+        '${mine == null ? 'none' : mine.runtimeType}',
+      );
+    }
+  }
+
+  /// Pop-then-open race (bug fix, 2026-12-09): the caller just popped a
+  /// dialog/sheet and immediately opens the next page, but the pop has
+  /// not landed yet so this context's route is still not the top route.
+  /// Give the pop one short settle delay, then re-check. A root-
+  /// navigator fallback was NOT used: it would stack the new page/sheet
+  /// above the still-open dialog and break the one-page-at-a-time rule.
+  /// Returns true when the open may proceed.
+  static Future<bool> _canOpenAfterSettle(BuildContext context) async {
+    if (_canOpen(context)) return true;
+    await Future<void>.delayed(_popSettleDelay);
+    return _canOpen(context);
+  }
 
   /// True when this context may open a new page/sheet/dialog: only the
   /// top-most route may open the next one.
@@ -36,9 +78,14 @@ class NavGuard {
   }
 
   /// Guarded [Navigator.push]: returns a completed null future when a
-  /// page/sheet/dialog is already open above this context.
-  static Future<T?> push<T>(BuildContext context, Route<T> route) {
-    if (!_canOpen(context)) return Future<T?>.value();
+  /// page/sheet/dialog is already open above this context. A just-popped
+  /// dialog/sheet gets one short settle delay first (see
+  /// [_canOpenAfterSettle]); a still-blocked open is logged, not silent.
+  static Future<T?> push<T>(BuildContext context, Route<T> route) async {
+    if (!await _canOpenAfterSettle(context)) {
+      _logDropped('push', context);
+      return null;
+    }
     return Navigator.of(context).push<T>(route);
   }
 
@@ -62,8 +109,11 @@ class NavGuard {
     RouteSettings? routeSettings,
     AnimationController? transitionAnimationController,
     Offset? anchorPoint,
-  }) {
-    if (!_canOpen(context)) return Future<T?>.value();
+  }) async {
+    if (!await _canOpenAfterSettle(context)) {
+      _logDropped('showSheet', context);
+      return null;
+    }
     return ui.showModalBottomSheet<T>(
       context: context,
       builder: builder,
@@ -98,8 +148,11 @@ class NavGuard {
     RouteSettings? routeSettings,
     Offset? anchorPoint,
     TraversalEdgeBehavior? traversalEdgeBehavior,
-  }) {
-    if (!_canOpen(context)) return Future<T?>.value();
+  }) async {
+    if (!await _canOpenAfterSettle(context)) {
+      _logDropped('showDialog', context);
+      return null;
+    }
     return ui.showDialog<T>(
       context: context,
       builder: builder,
@@ -138,8 +191,11 @@ class NavGuard {
     Color? barrierColor,
     String? barrierLabel,
     bool useRootNavigator = true,
-  }) {
-    if (!_canOpen(context)) return Future<DateTime?>.value();
+  }) async {
+    if (!await _canOpenAfterSettle(context)) {
+      _logDropped('showDatePicker', context);
+      return null;
+    }
     return ui.showDatePicker(
       context: context,
       initialDate: initialDate,

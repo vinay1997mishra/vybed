@@ -15,10 +15,10 @@ import '../lib/screens/weekly_sign_in_dialog.dart';
 // in a widget test without touching the live server.
 const Map<String, Object> _claimJson = <String, Object>{
   'ok': true,
-  'reward': 70000,
+  'reward': 1000000,
   'receipt_day': 1,
   'claimed_day': 1,
-  'coin_balance': 1070000,
+  'coin_balance': 2000000,
   'current_day': 2,
   'claimed_through': 1,
   'claimed_today': true,
@@ -26,7 +26,7 @@ const Map<String, Object> _claimJson = <String, Object>{
 
 const Map<String, Object> _walletJson = <String, Object>{
   'wallet': <String, Object>{
-    'coins': 1070000,
+    'coins': 2000000,
     'diamonds': 120,
     'role': 'user',
     'vip_level': 0,

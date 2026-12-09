@@ -201,6 +201,13 @@ ThemeData buildTinniStyleTheme() {
       filled: true,
       fillColor: const Color(0xFF37275C),
       labelStyle: const TextStyle(color: TinniPalette.gold),
+      // The floating label sits on the field fill, not straddling the
+      // border: same fill behind the text, so it never overlaps the
+      // border or the field content on light or dark pages.
+      floatingLabelStyle: const TextStyle(
+        color: TinniPalette.gold,
+        backgroundColor: Color(0xFF37275C),
+      ),
       hintStyle: const TextStyle(color: TinniPalette.muted),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),

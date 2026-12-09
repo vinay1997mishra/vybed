@@ -911,18 +911,28 @@ class _IdentificationCard extends StatelessWidget {
         ),
         child: Column(
           children: [
-            Text(
-              title,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: Color(0xFFD4AF37),
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
+            // The title gets its own fixed-height row above the
+            // preview, so the frame artwork (which paints larger than
+            // its layout box) can never reach or overlap the title,
+            // and all three cards line up even when one title wraps
+            // to two lines ("Customized Avatar Frame").
+            SizedBox(
+              height: 32,
+              child: Center(
+                child: Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Color(0xFFD4AF37),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
               ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 14),
             child,
           ],
         ),
