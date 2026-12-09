@@ -14,7 +14,7 @@ on:
         default: "https://darkvibex-api.mishrajii7991.workers.dev"
         type: string
       no_impeller:
-        description: "Build with --no-enable-impeller (Skia) for emulator testing; APK is uploaded as a CI artifact only and never published to vybed-latest"
+        description: "Also build the Skia debug APK (debug manifest) for emulator testing; APKs are uploaded as CI artifacts only and never published to vybed-latest. NOTE: --no-enable-impeller does not exist in Flutter 3.50.1, so Skia comes from the manifests, not a flag."
         required: false
         default: false
         type: boolean
@@ -281,13 +281,9 @@ jobs:
           flutter clean
           flutter pub get
           BUILD_ARGS=(--release --build-number "$GITHUB_RUN_NUMBER" --dart-define=DARKVIBEX_API_ORIGIN="$DVX_API_ORIGIN" --dart-define=DARKVIBEX_PUSH_CONFIGURED="$DVX_PUSH_CONFIGURED")
-
-          # Emulator-only Skia test (workflow_dispatch input no_impeller):
-          # build the release APK with Impeller disabled. The publish step
-          # is skipped for such runs, so vybed-latest is never overwritten.
-          if [ "${{ inputs.no_impeller }}" = "true" ]; then
-            BUILD_ARGS+=(--no-enable-impeller)
-          fi
+          # NOTE: no --no-enable-impeller flag — it does not exist in Flutter
+          # 3.50.1 (dispatch run 2088 failed on it). Skia comes from the main
+          # manifest meta-data, which is already in the release build.
 
           # Universal APK: one file for direct download on all supported ABIs.
           flutter build apk "${BUILD_ARGS[@]}"
