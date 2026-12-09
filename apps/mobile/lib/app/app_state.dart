@@ -729,6 +729,7 @@ class AppState extends ChangeNotifier {
     });
     await loadOptional('inbox', () => refreshInbox(notify: false));
     await loadOptional('call settings', () => refreshCallSettings(notify: false));
+    debugPrint('[CRASH-PROBE2] _loadRemoteData end (all resources done)');
   }
 
   Future<void> refreshRooms({bool notify = true}) async {
@@ -972,8 +973,11 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> refreshWallet({bool notify = true}) async {
+    debugPrint('[CRASH-PROBE2] wallet fetch start');
     if (!backendConnected) return;
+    debugPrint('[CRASH-PROBE2] wallet backend call start');
     final value = await backend.wallet(userId: userId);
+    debugPrint('[CRASH-PROBE2] wallet backend call end ok=${value != null}');
     final wallet = value?['wallet'];
     if (wallet is Map) {
       coins = int.tryParse(wallet['coins']?.toString() ?? '') ?? coins;
@@ -992,6 +996,7 @@ class AppState extends ChangeNotifier {
         );
     }
     if (notify) notifyListeners();
+    debugPrint('[CRASH-PROBE2] wallet fetch end coins=$coins diamonds=$diamonds');
   }
 
   void _applyWeeklySignInStatus(Map<String, dynamic>? value) {

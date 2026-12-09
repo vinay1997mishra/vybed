@@ -56,6 +56,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   bool _dailyRewardDialogScheduled = false;
   bool _welcomePackDialogScheduled = false;
   bool _inviteCodePromptScheduled = false;
+  // Crash probe round 2 (log-only): first-build marker.
+  bool _probeFirstBuildLogged = false;
   Timer? _cpInvitePollTimer;
   bool _cpInviteChecking = false;
   /// True while any HomeShell dialog is open (CP invite, weekly
@@ -69,6 +71,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    debugPrint('[CRASH-PROBE2] HomeShell initState start');
     widget.state.addListener(_weeklyStateChanged);
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -78,6 +81,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       _scheduleWelcomePack();
       unawaited(_scheduleInviteCodePrompt());
       unawaited(_checkCpInvite());
+      debugPrint('[CRASH-PROBE2] HomeShell post-frame callback done');
     });
     // CP invite pop-up (Vinay, 2026-11-20): shows the moment an invite
     // arrives while the user is online, and on coming online when the
@@ -86,6 +90,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       const Duration(seconds: 30),
       (_) => unawaited(_checkCpInvite()),
     );
+    debugPrint('[CRASH-PROBE2] HomeShell initState end');
   }
 
   @override
@@ -170,6 +175,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   }
 
   void _scheduleWeeklySignIn() {
+    debugPrint('[CRASH-PROBE2] weekly gate mounted=$mounted scheduled=$_weeklyDialogScheduled ready=${widget.state.weeklySignInReady} claimedToday=${widget.state.weeklySignInClaimedToday}');
     if (!mounted ||
         _weeklyDialogScheduled ||
         !widget.state.weeklySignInReady ||
@@ -227,15 +233,18 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       'vybed.invite_code_prompt_shown';
 
   Future<void> _scheduleInviteCodePrompt() async {
+    debugPrint('[CRASH-PROBE2] invite prompt entry');
     if (!mounted || _inviteCodePromptScheduled) return;
     if (!widget.state.isAuthenticated || !widget.state.backendConnected) {
       return;
     }
     final prefs = await SharedPreferences.getInstance();
+    debugPrint('[CRASH-PROBE2] invite prompt prefs read done=${prefs.getBool(_invitePromptFlag) == true}');
     if (prefs.getBool(_invitePromptFlag) == true) return;
     _inviteCodePromptScheduled = true;
     final summary =
         await widget.state.backend.inviteSummary(userId: widget.state.userId);
+    debugPrint('[CRASH-PROBE2] invite summary bound=${summary?['bound_to'] != null} windowOpen=${summary?['invite_window_open']}');
     if (!mounted) return;
     if (summary == null) {
       // Server unreachable right now — retry on the next app open.
@@ -370,6 +379,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   // per shell lifetime; if the user picks Later, it shows again on the
   // next app open while the day is still unclaimed.
   void _scheduleVipDailyReward() {
+    debugPrint('[CRASH-PROBE2] vip reward gate mounted=$mounted scheduled=$_dailyRewardDialogScheduled ready=${widget.state.dailyRewardReady} eligible=${widget.state.dailyRewardEligible} claimedToday=${widget.state.dailyRewardClaimedToday}');
     if (!mounted ||
         _dailyRewardDialogScheduled ||
         !widget.state.dailyRewardReady ||
@@ -408,6 +418,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   // daily reward — post-frame + on state change, never stacked on
   // another dialog, retried after 5s if one is open.
   void _scheduleWelcomePack() {
+    debugPrint('[CRASH-PROBE2] welcome gate mounted=$mounted scheduled=$_welcomePackDialogScheduled ready=${widget.state.welcomePackReady} seen=${widget.state.welcomePackSeen}');
     if (!mounted ||
         _welcomePackDialogScheduled ||
         !widget.state.welcomePackReady ||
@@ -447,6 +458,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   // invite — dismissing the pop-up leaves the choice in the DM chat,
   // where the invite message stays permanently.
   Future<void> _checkCpInvite() async {
+    debugPrint('[CRASH-PROBE2] cp invite entry');
     if (!mounted ||
         _cpInviteChecking ||
         _anyDialogOpen ||
@@ -459,6 +471,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       final value = await widget.state.backend.cpState(
         userId: widget.state.userId,
       );
+      debugPrint('[CRASH-PROBE2] cp state returned cpIsMap=${value?['cp'] is Map}');
       if (!mounted) return;
       final cp = value?['cp'];
       if (cp is! Map) return;
@@ -531,6 +544,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    if (!_probeFirstBuildLogged) {
+      _probeFirstBuildLogged = true;
+      debugPrint('[CRASH-PROBE2] HomeShell first build start');
+    }
     final pages = <Widget>[
       _RoomsHome(
         state: widget.state,
@@ -859,6 +876,9 @@ class _RoomsHomeState extends State<_RoomsHome> {
   // with the party tab (Vinay, 2026-11-23).
   List<Map<String, dynamic>> _topFamilies = const [];
 
+  // Crash probe round 2 (log-only): first-build marker.
+  bool _probeFirstBuildLogged = false;
+
   static const int _promoBannerCount = 3;
 
   bool get _hasConfiguredWelcomeBanner => ownerBanners.any((banner) {
@@ -939,11 +959,14 @@ class _RoomsHomeState extends State<_RoomsHome> {
   // by experience DESC). Only the first 3 leaders' DPs show on the pill
   // (Vinay, 2026-11-23). Best-effort: a failed load leaves the last list.
   Future<void> _loadTopFamilies() async {
+    debugPrint('[CRASH-PROBE2] top families load start');
     if (!state.backendConnected) return;
     try {
       final rows = await state.backend.familyList();
+      debugPrint('[CRASH-PROBE2] top families fetch end count=${rows.length}');
       if (!mounted) return;
       setState(() => _topFamilies = rows);
+      debugPrint('[CRASH-PROBE2] top families setState done');
     } catch (error) {
       debugPrint('VybeD top families refresh failed: $error');
     }
@@ -1009,16 +1032,20 @@ class _RoomsHomeState extends State<_RoomsHome> {
   List<Map<String, dynamic>> ownerBanners = const <Map<String, dynamic>>[];
 
   Future<void> _loadBanners() async {
+    debugPrint('[CRASH-PROBE2] banners load start');
     if (!state.backendConnected) return;
     List<Map<String, dynamic>> rows;
     try {
       rows = await state.backend.activeBanners();
+      debugPrint('[CRASH-PROBE2] banners fetch end count=${rows.length}');
     } catch (_) {
+      debugPrint('[CRASH-PROBE2] banners fetch failed');
       // Transient failure: banners stay as-is; the next load retries.
       return;
     }
     if (!mounted) return;
     setState(() => ownerBanners = rows);
+    debugPrint('[CRASH-PROBE2] banners setState done count=${rows.length}');
   }
 
   void _openWelcomePage() {
@@ -1926,6 +1953,10 @@ class _RoomsHomeState extends State<_RoomsHome> {
 
     @override
   Widget build(BuildContext context) {
+    if (!_probeFirstBuildLogged) {
+      _probeFirstBuildLogged = true;
+      debugPrint('[CRASH-PROBE2] RoomsHome first build start');
+    }
     return AnimatedBuilder(
       animation: state,
       // Light glass purple+gold background (Mr. Wrong, 2026-11-24):
