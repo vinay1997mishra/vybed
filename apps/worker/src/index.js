@@ -1310,18 +1310,27 @@ async function loadPricedGiftCatalog(db, userId) {
       Number(gift.vip_level ?? 0) === 0 || (vip.active && vip.level >= Number(gift.vip_level))),
     ...customRows,
   ];
-  const priced = [];
-  for (const gift of available) {
-    const pricing = await ownerUserPricing(
-      db, userId, "gift", String(gift.id ?? ""), Number(gift.coin_cost ?? 0), null,
-    );
-    const price = Math.max(1, Number(pricing.price_coins ?? gift.coin_cost ?? 0));
-    priced.push({
+  // Batched pricing (2026-12-09): one D1 query for all user price
+  // overrides instead of one query per gift — the per-gift loop made
+  // the catalog route the heaviest in the app (~103 sequential D1
+  // queries) and a slow catalog read as an empty gift box in the app.
+  const priceList = await ownerUserPricingForCatalog(
+    db,
+    userId,
+    available.map((gift) => ({
       ...gift,
-      coin_cost: price,
-      owner_price_override: pricing.overridden,
-    });
-  }
+      kind: "gift",
+      price_coins: Number(gift.coin_cost ?? 0),
+    })),
+  );
+  const priced = available.map((gift, i) => {
+    const pricing = priceList[i];
+    return {
+      ...gift,
+      coin_cost: Math.max(1, Number(pricing.price_coins ?? gift.coin_cost ?? 0)),
+      owner_price_override: pricing.owner_price_override,
+    };
+  });
   return priced;
 }
 
