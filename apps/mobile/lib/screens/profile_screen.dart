@@ -1381,7 +1381,12 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
           user = null;
           // A network/server failure is not "not found": show the
           // error state with Retry instead of the dead-end text.
+          // (Audit fix, 2026-12-09: userProfile returns null — not a
+          // throw, not an error map — on a 503/empty body, so a failed
+          // load used to read as a genuine "Profile not found". A null
+          // response is a load failure too.)
           loadError = profileFailed ||
+                  values[0] == null ||
                   (values[0] is Map && (values[0] as Map)['error'] != null)
               ? 'Could not load profile. Check your connection and try again.'
               : null;

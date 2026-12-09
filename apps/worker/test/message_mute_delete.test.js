@@ -214,7 +214,10 @@ test("message push is skipped for muted chats (server-enforced)", async () => {
     "utf8",
   );
   const start = workerSource.indexOf("async function sendDirectMessagePush");
-  const end = workerSource.indexOf("async function ensureCallMuteTables", start);
+  // (2026-12-09, audit: ensure* schema fns are cached via a WeakMap
+  // wrapper + initialize* body, so the mute-tables DDL is now
+  // initializeCallMuteTables, not async function ensureCallMuteTables.)
+  const end = workerSource.indexOf("async function initializeCallMuteTables", start);
   assert.ok(start >= 0 && end > start);
   const fn = workerSource.slice(start, end);
   assert.ok(fn.includes("isMessageMutedFor(db, receiverUserId, senderUserId)"));

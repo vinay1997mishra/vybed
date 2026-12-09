@@ -33,7 +33,30 @@ export async function vipRuleForDb(db,level){
   }
 }
 
-export async function ensureVipSchema(db){
+const vipSchemaPromises = new WeakMap();
+export async function ensureVipSchema(db) {
+  // Schema checks include CREATE TABLE, PRAGMA and potential ALTER
+  // statements. Cache per D1 binding so requests in one isolate reuse
+  // setup (2026-12-09, audit: uncached ensures ran ~45-50 DDL per room
+  // call and tripped the Workers Free 50-subrequest budget -> 503).
+  let promise = vipSchemaPromises.get(db);
+  if (!promise) {
+    promise = initializeVipSchema(db).catch((error) => {
+      vipSchemaPromises.delete(db);
+      throw error;
+    });
+    vipSchemaPromises.set(db, promise);
+  }
+  await promise;
+  // EXP migrations (v0/v1/v2 -> v3) must run on EVERY call, not just the
+  // cached first one: a row inserted at an old rate version after the
+  // first call still needs rescaling (a test caught that a v0 row
+  // inserted later was never migrated when these lived in initialize).
+  await db.prepare("UPDATE user_vip SET exp_balance=CAST(exp_balance / 400 AS INTEGER), exp_rate_version=1 WHERE exp_rate_version=0").run();
+  await db.prepare("UPDATE user_vip SET exp_balance=exp_balance*3.0/400.0, exp_rate_version=3 WHERE exp_rate_version=1").run();
+  await db.prepare("UPDATE user_vip SET exp_balance=exp_balance*100.0, exp_rate_version=3 WHERE exp_rate_version=2").run();
+}
+async function initializeVipSchema(db) {
   await db.prepare("CREATE TABLE IF NOT EXISTS user_vip (user_id TEXT PRIMARY KEY, level INTEGER NOT NULL DEFAULT 0, exp_balance REAL NOT NULL DEFAULT 0, total_received_coins INTEGER NOT NULL DEFAULT 0, active_until INTEGER, custom_id TEXT UNIQUE, last_id_change_at INTEGER, id_change_level INTEGER NOT NULL DEFAULT 0, preferences_json TEXT NOT NULL DEFAULT '{}', free_say_hi_used INTEGER NOT NULL DEFAULT 0, free_say_hi_cycle TEXT NOT NULL DEFAULT '', exp_rate_version INTEGER NOT NULL DEFAULT 3, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)").run();
   try {
     await db.prepare("SELECT custom_id_expires_at FROM user_vip LIMIT 1").first();
@@ -47,7 +70,6 @@ export async function ensureVipSchema(db){
     if (!/no such column/i.test(String(error?.message ?? error))) throw error;
     await db.prepare("ALTER TABLE user_vip ADD COLUMN exp_rate_version INTEGER NOT NULL DEFAULT 0").run();
   }
-  await db.prepare("UPDATE user_vip SET exp_balance=CAST(exp_balance / 400 AS INTEGER), exp_rate_version=1 WHERE exp_rate_version=0").run();
   // EXP rate version 3 (Vinay, 2026-11-18): EXP is now 150 EXP per $1
   // (150 EXP per 8,000,000 coins), replacing the 1.5 EXP per $1 rate of
   // version 2 — a 100x rescale of the whole ladder (VIP1 4.5 -> 450 EXP,
@@ -63,8 +85,8 @@ export async function ensureVipSchema(db){
   // (old balances are ~100x the v2 scale and ~13,333x the v1 scale).
   // (SQLite columns accept REAL values regardless of the declared
   // INTEGER type on old tables.)
-  await db.prepare("UPDATE user_vip SET exp_balance=exp_balance*3.0/400.0, exp_rate_version=3 WHERE exp_rate_version=1").run();
-  await db.prepare("UPDATE user_vip SET exp_balance=exp_balance*100.0, exp_rate_version=3 WHERE exp_rate_version=2").run();
+  // NOTE: the v0/v1/v2 -> v3 migration UPDATEs live in ensureVipSchema
+  // (run on every call), not here — initialize is cached per isolate.
   await db.prepare("CREATE TABLE IF NOT EXISTS vip_events (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, kind TEXT NOT NULL, coin_amount INTEGER NOT NULL DEFAULT 0, exp_delta REAL NOT NULL DEFAULT 0, level_before INTEGER NOT NULL DEFAULT 0, level_after INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)").run();
   // Temporary VIP grants (Google Play first recharge, Vinay 2026-11-20):
   // a VIP1 grant for 10 days. Grants are SEPARATE from the EXP level —
