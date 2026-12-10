@@ -3392,15 +3392,33 @@ async function initializeImageTables(db) {
 // now when the last member genuinely leaves.
 const ROOM_PRESENCE_TTL_MS = 30 * 1000;
 
+// Retest-3 fix, 2026-12-10: the empty-room chat wipe is throttled to
+// at most once per 60s per isolate. refreshRoomPresence runs on EVERY
+// room-state poll (members/settings/messages/gift-ranking/gift-events/
+// controls/bgm, each every 3s) and every room-list poll, and the wipe
+// costs 4 D1 statements (SELECT image_key + 3 DELETEs, each scanning
+// rooms/room_members) even when there is nothing to wipe. Under game
+// screens the room + game polls fire ~15 requests per 3s, and that
+// aggregate D1/CPU pressure is what the platform answers with bare
+// 503s (retest-3: 131x, all in the game-screen windows 05:06 and
+// 05:17–05:27; entry 1, room only, had 0). The wipe is best-effort
+// cleanup — a ≤60s delay is immaterial (empty rooms are hidden from
+// lists anyway; their chat is only ever wiped, never read). The direct
+// wipe on leave (room just closed) is NOT throttled — it calls
+// wipeChatOfEmptyRooms directly.
+let lastWipeChatOfEmptyRoomsAt = 0;
 async function refreshRoomPresence(db, ts = now(), env = null) {
   const cutoff = Number(ts) - ROOM_PRESENCE_TTL_MS;
-  try {
-    await wipeChatOfEmptyRooms(db, env);
-  } catch (_) {
-    // Best-effort: wiping an empty room's chat must never fail the
-    // caller's request (the room list, the 3s state poll). A failed
-    // wipe is retried on the next pass; the chat is only ever wiped
-    // for rooms with zero members, so no live room is affected.
+  if (Number(ts) - lastWipeChatOfEmptyRoomsAt >= 60000) {
+    lastWipeChatOfEmptyRoomsAt = Number(ts);
+    try {
+      await wipeChatOfEmptyRooms(db, env);
+    } catch (_) {
+      // Best-effort: wiping an empty room's chat must never fail the
+      // caller's request (the room list, the 3s state poll). A failed
+      // wipe is retried on the next pass; the chat is only ever wiped
+      // for rooms with zero members, so no live room is affected.
+    }
   }
   return cutoff;
 }
@@ -9916,12 +9934,31 @@ async function handleApi(request, env, url) {
       ).bind(roomId, userId, ts, ts),
     ]);
     // Re-joining clears a previous kick marker for this room (room audit
-    // 2026-11-20: the marker only names a kick).
+    // 2026-11-20: the marker only names a kick). This DELETE stays
+    // STRICT (not best-effort): a stale marker plus a live membership
+    // would make the client's kick check throw the user straight back
+    // out, so a failure here must still 503 the join and let the
+    // client retry it.
     await ensureRoomKickEventsTable(db);
     await db.prepare("DELETE FROM room_kick_events WHERE room_id=? AND user_id=?").bind(roomId, userId).run();
-    await recordLampRoomEntry(db, roomId, userId, ts);
-    await recordWellRoomEntry(db, roomId, userId, ts);
-    const idLevelDailyExp = await awardIdLevelDaily(db, userId, "room_entry", ts);
+    // Retest-3 fix, 2026-12-10: the membership row is already written
+    // by the batch above — these are pure side-effects (lamp progress,
+    // well progress, daily entry EXP). A transient D1 failure here
+    // used to 503 the whole join even though the membership had
+    // already succeeded, burning all 5 client retries on a join that
+    // was already done. Best-effort now: a missed lamp/well/daily-EXP
+    // credit for one entry is harmless and is re-earned on the next
+    // entry. (The 8 join 503s in retest-3 were pre-batch pressure, not
+    // this — the wipe throttle below is the fix for those — but a
+    // post-batch throw must never fail a completed join.)
+    let idLevelDailyExp = 0;
+    try {
+      await recordLampRoomEntry(db, roomId, userId, ts);
+      await recordWellRoomEntry(db, roomId, userId, ts);
+      idLevelDailyExp = await awardIdLevelDaily(db, userId, "room_entry", ts);
+    } catch (_) {
+      // Best-effort side-effects only; the membership row stands.
+    }
     // Live (Mr. Wrong, 2026-12-05): the entry effect plays for everyone
     // in the room at once — no waiting for the next 3s poll.
     await broadcastLive(env, `room:${roomId}`, {
