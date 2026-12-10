@@ -24,7 +24,10 @@ void main() {
         source.indexOf('Future<void> _showSeatMemberProfile', pickerStart);
     final picker = source.substring(pickerStart, pickerEnd);
 
-    expect(picker, contains('var selectedComboCount = 1;'));
+    // (2026-12-10 retest fix) the combo count lives on the State now, so a
+    // sheet rebuild cannot reset it; each open resets it to 1.
+    expect(source, contains('  var selectedComboCount = 1;'));
+    expect(picker, contains('selectedComboCount = 1;'));
     expect(picker, contains("Key('room-gift-combo-\$count')"));
     expect(picker, contains('const <int>[1, 7, 77, 177, 777, 7777]'));
     expect(picker, contains('selectedComboCount == count'));

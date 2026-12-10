@@ -3015,7 +3015,15 @@ export async function officialNotices(db) {
   const rows = await db.prepare(
     "SELECT id,title,body,created_at FROM official_notices ORDER BY created_at DESC LIMIT 100"
   ).all();
-  return rows.results ?? [];
+  // Retest fix, 2026-12-10: seeded notices still say the legacy brand
+  // name ("Welcome to DarkVibeX"). The app is VybeD — rewrite the
+  // legacy name on read so every surface shows the right brand without
+  // a data migration.
+  return (rows.results ?? []).map((row) => ({
+    ...row,
+    title: String(row.title ?? "").replaceAll("DarkVibeX", "VybeD"),
+    body: String(row.body ?? "").replaceAll("DarkVibeX", "VybeD"),
+  }));
 }
 
 export async function activityFeed(db, userId) {

@@ -193,7 +193,68 @@ class AppState extends ChangeNotifier {
   // shows once, not on every app open during the 15 days.
   bool welcomePackReady = false;
   DateTime? welcomePackExpiresAt;
+  DateTime? welcomePackGrantedAt;
   bool welcomePackSeen = false;
+
+  /// True only while the welcome-pack grant is FRESH (granted within
+  /// the last 24h). Retest fix, 2026-12-10: the local "seen" flag
+  /// dies on an app-data wipe, so an old grant re-showed the
+  /// "+500,000 coins" claim days after signup while the wallet never
+  /// moved. The dialog must only ever fire for a genuinely new user.
+  bool get welcomePackFresh {
+    if (!welcomePackReady || welcomePackGrantedAt == null) return false;
+    return DateTime.now().difference(welcomePackGrantedAt!).inHours < 24;
+  }
+
+  // Recent rooms (retest fix, 2026-12-10): the list lives HERE, on the
+  // shared AppState, not on one tab's State — the Party tab, the Mine
+  // tab and the Discover tab all record visits, and all three read the
+  // same list. It is persisted to SharedPreferences so it survives a
+  // restart (before this it was in-memory only AND the Party/Discover
+  // cards bypassed the recording call entirely, so Recents stayed
+  // empty after 5 visits).
+  static const String _recentRoomIdsKey = 'recent_room_ids';
+  final List<String> recentRoomIds = <String>[];
+
+  Future<void> loadRecentRoomIds() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getStringList(_recentRoomIdsKey) ?? const <String>[];
+      recentRoomIds
+        ..clear()
+        ..addAll(saved.take(4));
+      notifyListeners();
+    } catch (_) {
+      // Best-effort: Recents is a convenience list, never a crash.
+    }
+  }
+
+  Future<void> recordRecentRoom(String roomId) async {
+    recentRoomIds
+      ..remove(roomId)
+      ..insert(0, roomId);
+    if (recentRoomIds.length > 4) {
+      recentRoomIds.removeRange(4, recentRoomIds.length);
+    }
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_recentRoomIdsKey, recentRoomIds);
+    } catch (_) {
+      // Best-effort: Recents is a convenience list, never a crash.
+    }
+  }
+
+  Future<void> clearRecentRooms() async {
+    recentRoomIds.clear();
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_recentRoomIdsKey);
+    } catch (_) {
+      // Best-effort: Recents is a convenience list, never a crash.
+    }
+  }
   DateTime? vipActiveUntil;
   String? customVipId;
   String? vipError;
@@ -267,6 +328,13 @@ class AppState extends ChangeNotifier {
       if (darkVibeXIsSupportedLanguage(savedLoginLanguage)) {
         setLanguagePreference(savedLoginLanguage);
       }
+      // Retest fix, 2026-12-10: Recents is persisted — load it at
+      // startup so the Mine tab shows yesterday's visits.
+      final savedRecentIds =
+          localPrefs.getStringList(_recentRoomIdsKey) ?? const <String>[];
+      recentRoomIds
+        ..clear()
+        ..addAll(savedRecentIds.take(4));
       if (!backend.configured) {
         authError = 'Server is not configured.';
         return;
@@ -1160,6 +1228,23 @@ class AppState extends ChangeNotifier {
           grantExpiresMs > DateTime.now().millisecondsSinceEpoch;
       welcomePackExpiresAt = welcomePackReady
           ? DateTime.fromMillisecondsSinceEpoch(grantExpiresMs!)
+          : null;
+      // Retest fix, 2026-12-10: the 500,000 coins ARE the starting
+      // balance, credited once at signup — but the dialog kept
+      // re-appearing days later (after an app-data wipe the local
+      // "seen" flag was gone and the grant was still unexpired), so it
+      // claimed "+500,000 coins added" while the wallet never moved.
+      // The pop-up is only for a FRESH grant (granted within 24h).
+      // The server sends grant_granted_at; older payloads fall back to
+      // expires_at minus the 15-day grant length.
+      final grantGrantedMs =
+          int.tryParse(vip['grant_granted_at']?.toString() ?? '');
+      welcomePackGrantedAt = welcomePackReady
+          ? (grantGrantedMs != null && grantGrantedMs > 0
+              ? DateTime.fromMillisecondsSinceEpoch(grantGrantedMs)
+              : DateTime.fromMillisecondsSinceEpoch(
+                  grantExpiresMs! - 15 * 24 * 60 * 60 * 1000,
+                ))
           : null;
       customVipId = vip['custom_id']?.toString();
       final prefs = vip['preferences'];

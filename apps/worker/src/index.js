@@ -813,12 +813,50 @@ function requireDb(env) {
   return env.DB;
 }
 
+// Owner-setting reads are cached per D1 binding for 30s (retest fix,
+// 2026-12-10): every fruit-party poll (round/my-bets/history/bet) read
+// feature.games + the fruit-party game config — 2 D1 reads per endpoint
+// per 3s tick — and the same keys are re-read on almost every API call.
+// Owner changes (feature flags, game limits) take at most 30s to apply.
+const ownerSettingCache = new WeakMap();
+const OWNER_SETTING_CACHE_TTL_MS = 30000;
+
+function ownerSettingCacheGet(db, cacheKey) {
+  const perDb = ownerSettingCache.get(db);
+  if (!perDb) return undefined;
+  const entry = perDb.get(cacheKey);
+  if (!entry || now() - entry.at > OWNER_SETTING_CACHE_TTL_MS) {
+    perDb.delete(cacheKey);
+    return undefined;
+  }
+  return entry.value;
+}
+
+function ownerSettingCacheSet(db, cacheKey, value) {
+  let perDb = ownerSettingCache.get(db);
+  if (!perDb) {
+    perDb = new Map();
+    ownerSettingCache.set(db, perDb);
+  }
+  perDb.set(cacheKey, { value, at: now() });
+}
+
 async function ownerSetting(db, key, fallback = {}) {
+  // Only the fruit-party hot path is cached (retest fix, 2026-12-10):
+  // the game polls re-read "feature.games" every 3s. Every other key
+  // (notably "maintenance") is ALWAYS read fresh — an owner toggle
+  // must take effect at once, and the LiveKit maintenance test
+  // enforces exactly that.
+  const cacheable = key === "feature.games";
+  const cached = cacheable ? ownerSettingCacheGet(db, `setting:${key}`) : undefined;
+  if (cached !== undefined) return { ...cached };
   try {
     const row = await db.prepare("SELECT value_json FROM owner_settings WHERE key = ?").bind(key).first();
     if (!row?.value_json) return fallback;
     const parsed = JSON.parse(String(row.value_json));
-    return parsed && typeof parsed === "object" ? parsed : fallback;
+    const value = parsed && typeof parsed === "object" ? parsed : fallback;
+    if (cacheable) ownerSettingCacheSet(db, `setting:${key}`, value);
+    return { ...value };
   } catch (error) {
     if (String(error?.message ?? error).includes("no such table")) return fallback;
     throw error;
@@ -1026,6 +1064,13 @@ async function ownerIdentityMeta(db,userId) {
 }
 
 async function ownerGameConfig(db,gameId,defaults={}) {
+  // Same scoping as ownerSetting (retest fix, 2026-12-10): only the
+  // fruit-party config is cached — it is re-read on every 3s game
+  // poll. Other game configs are always read fresh.
+  const cacheable = gameId === "fruit-party";
+  const cacheKey = `game:${gameId}:${JSON.stringify(defaults)}`;
+  const cached = cacheable ? ownerSettingCacheGet(db, cacheKey) : undefined;
+  if (cached !== undefined) return { ...cached };
   // A garbage bet limit must never pass every bet (audit A1, 2026-11-20):
   // Number("x") is NaN, and amount < NaN || amount > NaN is always false.
   // Any non-finite value falls back to the default instead.
@@ -1045,11 +1090,13 @@ async function ownerGameConfig(db,gameId,defaults={}) {
     if(!row)return fallback;
     let data={};
     try{data=JSON.parse(String(row.json_data ?? "{}"))||{};}catch(_){}
-    return {
+    const value = {
       enabled:Number(row.enabled ?? 1)!==0,
       min_bet:finiteOr(data.min_bet, fallback.min_bet),
       max_bet:finiteOr(data.max_bet, fallback.max_bet),
     };
+    if (cacheable) ownerSettingCacheSet(db, cacheKey, value);
+    return { ...value };
   } catch(error) {
     if(String(error?.message ?? error).includes("no such table"))return fallback;
     throw error;
@@ -4870,11 +4917,46 @@ async function fruitPartyLuckyRounds(db, roundId) {
   }
 }
 
+// Rounds this isolate already settled (or saw settled elsewhere).
+// Retest fix, 2026-12-10: syncFruitParty used to re-attempt the same 8
+// rounds on EVERY 3s poll from every game endpoint — each attempt ran
+// the bets SELECT, the lucky-window read and a payout batch, which is
+// what overloaded D1 (615x "D1 DB is overloaded" in the retest).
+// A settled round never needs settling again.
+const fruitPartySettledRounds = new Set();
+function fruitPartyMarkSettled(roundId) {
+  fruitPartySettledRounds.add(roundId);
+  if (fruitPartySettledRounds.size > 200) {
+    fruitPartySettledRounds.delete(fruitPartySettledRounds.values().next().value);
+  }
+}
+
 async function settleFruitPartyRound(db, roundId) {
+  // Atomic claim (retest fix, 2026-12-10 — CRITICAL): the old
+  // check-then-act (SELECT existing → compute → batch INSERT) let two
+  // concurrent settlers both pass the check; the loser's batch then
+  // re-credited the same payouts (2x 5K bets → 35x +25,000 wins =
+  // +870,000 coins in the retest). The claim is a single
+  // INSERT OR IGNORE: exactly one settler gets changes=1 and owns the
+  // round; every other settler returns undefined and credits nothing.
+  // A row with fruit_key '__claim__' is an unfinished settlement (its
+  // batch failed after the claim) — any settler may retry it, because
+  // the payout statements below are themselves guarded by the ledger
+  // reference_id and can never credit twice.
   const existing = await db.prepare(
-    "SELECT round_id FROM fruit_party_results WHERE round_id=? LIMIT 1"
+    "SELECT round_id, fruit_key FROM fruit_party_results WHERE round_id=? LIMIT 1"
   ).bind(roundId).first();
-  if (existing) return;
+  if (existing && String(existing.fruit_key) !== "__claim__") return;
+  if (!existing) {
+    const claim = await db.prepare(
+      `INSERT OR IGNORE INTO fruit_party_results(
+        round_id,fruit_key,mode,bonus_fruits_json,total_bet,total_payout,
+        active_players,top_winners_json,settled_at
+      ) VALUES(?,'__claim__','claim','[]',0,0,0,'[]',?)`
+    ).bind(roundId, now()).run();
+    const claimed = Number(claim?.meta?.changes ?? claim?.changes ?? 0) > 0;
+    if (!claimed) return;
+  }
 
   const rows = await db.prepare(
     `SELECT b.user_id,b.fruit_key,b.amount,u.display_name,u.avatar_key
@@ -4941,14 +5023,18 @@ async function settleFruitPartyRound(db, roundId) {
     }));
   const ts = now();
 
+  // The claim row becomes the real result (guarded by fruit_key =
+  // '__claim__' so a retry that lost the race writes nothing twice).
+  // Every payout is guarded by its ledger reference_id
+  // (fruit-party:{roundId}:{userId}): even if this batch somehow ran
+  // twice, each user is credited at most once per round.
   const statements = [
     db.prepare(
-      `INSERT INTO fruit_party_results(
-        round_id,fruit_key,mode,bonus_fruits_json,total_bet,total_payout,
-        active_players,top_winners_json,settled_at
-      ) VALUES(?,?,?,?,?,?,?,?,?)`
+      `UPDATE fruit_party_results SET
+        fruit_key=?,mode=?,bonus_fruits_json=?,total_bet=?,total_payout=?,
+        active_players=?,top_winners_json=?,settled_at=?
+       WHERE round_id=? AND fruit_key='__claim__'`
     ).bind(
-      roundId,
       winner.key,
       lucky11 ? `lucky_11_${luckyType}` : "weighted_random",
       JSON.stringify(bonus.map((fruit) => fruit.key)),
@@ -4957,30 +5043,30 @@ async function settleFruitPartyRound(db, roundId) {
       new Set(bets.map((bet) => String(bet.user_id))).size,
       JSON.stringify(topWinners),
       ts,
+      roundId,
     ),
   ];
   for (const [userId, payout] of payouts.entries()) {
     const reference = `fruit-party:${roundId}:${userId}`;
     statements.push(
-      db.prepare("UPDATE users SET coins=coins+?,updated_at=? WHERE id=?")
-        .bind(Number(payout), ts, userId),
+      db.prepare("UPDATE users SET coins=coins+?,updated_at=? WHERE id=? AND NOT EXISTS (SELECT 1 FROM wallet_ledger WHERE reference_id=?)")
+        .bind(Number(payout), ts, userId, reference),
       db.prepare(
         `INSERT INTO wallet_ledger(
           id,user_id,kind,amount,balance_after,reference_id,created_at
         )
         SELECT ?,u.id,'fruit_party_win',?,u.coins,?,?
-          FROM users u WHERE u.id=?`
-      ).bind(id(), Number(payout), reference, ts, userId),
+          FROM users u WHERE u.id=? AND NOT EXISTS (SELECT 1 FROM wallet_ledger WHERE reference_id=?)`
+      ).bind(id(), Number(payout), reference, ts, userId, reference),
     );
   }
-  try {
-    await db.batch(statements);
-  } catch (error) {
-    const after = await db.prepare(
-      "SELECT round_id FROM fruit_party_results WHERE round_id=?"
-    ).bind(roundId).first();
-    if (!after) throw error;
-  }
+  // A failed batch must THROW (retest fix, 2026-12-10): the old code
+  // swallowed the error when the results row existed and RETURNED the
+  // payouts anyway, so the caller broadcast wins that were never
+  // credited (phantom broadcast) — and a retry could credit them a
+  // second time. The claim row stays '__claim__', so the next poll
+  // retries the settlement instead of losing it.
+  await db.batch(statements);
 
   await db.prepare(
     "DELETE FROM fruit_party_results WHERE round_id NOT IN (SELECT round_id FROM fruit_party_results ORDER BY round_id DESC LIMIT 100)"
@@ -5001,7 +5087,13 @@ async function syncFruitParty(db, ts = now()) {
   const start = Math.max(0, eligible - 7);
   const settled = [];
   for (let round = start; round <= eligible; round++) {
+    // Skip rounds this isolate already settled (or saw settled): the
+    // steady-state poll settles nothing new, so it must cost no D1
+    // calls at all. A round whose settlement THREW is not marked, so
+    // the next poll retries it.
+    if (fruitPartySettledRounds.has(round)) continue;
     const result = await settleFruitPartyRound(db, round);
+    fruitPartyMarkSettled(round);
     if (result) settled.push(result);
   }
   return settled;
