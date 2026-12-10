@@ -1064,10 +1064,11 @@ async function ownerIdentityMeta(db,userId) {
 }
 
 async function ownerGameConfig(db,gameId,defaults={}) {
-  // Same scoping as ownerSetting (retest fix, 2026-12-10): only the
-  // fruit-party config is cached — it is re-read on every 3s game
-  // poll. Other game configs are always read fresh.
-  const cacheable = gameId === "fruit-party";
+  // Same scoping as ownerSetting (retest fix, 2026-12-10; extended to
+  // greedy-girl in retest-2, 2026-12-10): only the game configs re-read
+  // on every 3s game poll are cached (fruit-party, greedy-girl). Other
+  // game configs are always read fresh.
+  const cacheable = gameId === "fruit-party" || gameId === "greedy-girl";
   const cacheKey = `game:${gameId}:${JSON.stringify(defaults)}`;
   const cached = cacheable ? ownerSettingCacheGet(db, cacheKey) : undefined;
   if (cached !== undefined) return { ...cached };
@@ -5354,11 +5355,48 @@ async function initializeGreedyGirlSchema(db) {
   greedyGirlSchemaReady = true;
 }
 
+// Rounds this isolate already settled (or saw settled elsewhere).
+// Retest-2 fix, 2026-12-10: same as fruitPartySettledRounds — syncGreedyGirl
+// used to re-attempt the same 8 rounds on EVERY 3s poll from every game
+// endpoint, which is what overloaded D1 (1,912x "D1 DB is overloaded" in
+// retest-2, greedy-girl/round 715 + history 629 + wallet 495). A settled
+// round never needs settling again.
+const greedyGirlSettledRounds = new Set();
+function greedyGirlMarkSettled(roundId) {
+  greedyGirlSettledRounds.add(roundId);
+  if (greedyGirlSettledRounds.size > 200) {
+    greedyGirlSettledRounds.delete(greedyGirlSettledRounds.values().next().value);
+  }
+}
+
 async function settleGreedyGirlRound(db, roundId) {
+  // Atomic claim (retest-2 fix, 2026-12-10 — CRITICAL): the exact
+  // retest-1 Girls Party bug class, in the other game. The old
+  // check-then-act (SELECT existing → compute → batch INSERT) let two
+  // concurrent settlers both pass the check; the loser's batch then
+  // re-credited the same payouts (2x 100 bets → 36x +500 wins =
+  // +18,000 coins in retest-2). Same shape as settleFruitPartyRound:
+  // a single INSERT OR IGNORE claims the round (fruit_key '__claim__'
+  // there, food_key '__claim__' here); exactly one settler gets
+  // changes=1 and owns the round. A row with food_key '__claim__' is
+  // an unfinished settlement (its batch failed after the claim) — any
+  // settler may retry it, because the payout statements below are
+  // themselves guarded by the ledger reference_id and can never
+  // credit twice.
   const existing = await db.prepare(
-    "SELECT round_id FROM greedy_girl_results WHERE round_id=? LIMIT 1"
+    "SELECT round_id, food_key FROM greedy_girl_results WHERE round_id=? LIMIT 1"
   ).bind(roundId).first();
-  if (existing) return;
+  if (existing && String(existing.food_key) !== "__claim__") return;
+  if (!existing) {
+    const claim = await db.prepare(
+      `INSERT OR IGNORE INTO greedy_girl_results(
+        round_id,food_key,total_bet,total_payout,active_players,
+        top_winners_json,settled_at
+      ) VALUES(?,'__claim__',0,0,0,'[]',?)`
+    ).bind(roundId, now()).run();
+    const claimed = Number(claim?.meta?.changes ?? claim?.changes ?? 0) > 0;
+    if (!claimed) return;
+  }
 
   const rows = await db.prepare(
     `SELECT b.user_id,b.food_key,b.amount,u.display_name,u.avatar_key
@@ -5412,46 +5450,50 @@ async function settleGreedyGirlRound(db, roundId) {
     }));
   const ts = now();
 
+  // The claim row becomes the real result (guarded by food_key =
+  // '__claim__' so a retry that lost the race writes nothing twice).
+  // Every payout is guarded by its ledger reference_id
+  // (greedy-girl:{roundId}:{userId}): even if this batch somehow ran
+  // twice, each user is credited at most once per round.
   const statements = [
     db.prepare(
-      `INSERT INTO greedy_girl_results(
-        round_id,food_key,total_bet,total_payout,active_players,
-        top_winners_json,settled_at
-      ) VALUES(?,?,?,?,?,?,?)`
+      `UPDATE greedy_girl_results SET
+        food_key=?,total_bet=?,total_payout=?,active_players=?,
+        top_winners_json=?,settled_at=?
+       WHERE round_id=? AND food_key='__claim__'`
     ).bind(
-      roundId,
       winner.key,
       totalBet,
       totalPayout,
       new Set(bets.map((bet) => String(bet.user_id))).size,
       JSON.stringify(topWinners),
       ts,
+      roundId,
     ),
   ];
 
   for (const [userId, payout] of payouts.entries()) {
     const reference = `greedy-girl:${roundId}:${userId}`;
     statements.push(
-      db.prepare("UPDATE users SET coins=coins+?,updated_at=? WHERE id=?")
-        .bind(Number(payout), ts, userId),
+      db.prepare("UPDATE users SET coins=coins+?,updated_at=? WHERE id=? AND NOT EXISTS (SELECT 1 FROM wallet_ledger WHERE reference_id=?)")
+        .bind(Number(payout), ts, userId, reference),
       db.prepare(
         `INSERT INTO wallet_ledger(
           id,user_id,kind,amount,balance_after,reference_id,created_at
         )
         SELECT ?,u.id,'greedy_girl_win',?,u.coins,?,?
-          FROM users u WHERE u.id=?`
-      ).bind(id(), Number(payout), reference, ts, userId),
+          FROM users u WHERE u.id=? AND NOT EXISTS (SELECT 1 FROM wallet_ledger WHERE reference_id=?)`
+      ).bind(id(), Number(payout), reference, ts, userId, reference),
     );
   }
 
-  try {
-    await db.batch(statements);
-  } catch (error) {
-    const after = await db.prepare(
-      "SELECT round_id FROM greedy_girl_results WHERE round_id=? LIMIT 1"
-    ).bind(roundId).first();
-    if (!after) throw error;
-  }
+  // A failed batch must THROW (retest-2 fix, 2026-12-10): the old code
+  // swallowed the error when the results row existed and RETURNED the
+  // payouts anyway, so the caller broadcast wins that were never
+  // credited (phantom broadcast) — and a retry could credit them a
+  // second time. The claim row stays '__claim__', so the next poll
+  // retries the settlement instead of losing it.
+  await db.batch(statements);
 
   await db.prepare(
     "DELETE FROM greedy_girl_results WHERE round_id NOT IN (SELECT round_id FROM greedy_girl_results ORDER BY round_id DESC LIMIT 100)"
@@ -5472,7 +5514,14 @@ async function syncGreedyGirl(db, ts = now()) {
   const start = Math.max(0, eligible - 7);
   const settled = [];
   for (let round = start; round <= eligible; round++) {
+    // Skip rounds this isolate already settled (or saw settled): the
+    // steady-state poll settles nothing new, so it must cost no D1
+    // calls at all. A round whose settlement THREW is not marked, so
+    // the next poll retries it. (Retest-2 fix, 2026-12-10 — same as
+    // syncFruitParty.)
+    if (greedyGirlSettledRounds.has(round)) continue;
     const result = await settleGreedyGirlRound(db, round);
+    greedyGirlMarkSettled(round);
     if (result) settled.push(result);
   }
   return settled;
@@ -5571,6 +5620,7 @@ async function greedyGirlHistoryState(db) {
     `SELECT round_id,food_key,total_bet,total_payout,active_players,
             top_winners_json,settled_at
        FROM greedy_girl_results
+      WHERE food_key <> '__claim__'
       ORDER BY round_id DESC
       LIMIT 7`
   ).all();

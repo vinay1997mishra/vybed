@@ -96,5 +96,19 @@ test('Greedy Girl settles a 30-second round once with ledger-backed payout', asy
   const round = await api.greedyGirlRoundState(db, 191000);
   assert.equal(history.history[0].food.key, 'tomato');
   assert.equal(round.config.foods.length, 8);
+  // Retest-2 fix, 2026-12-10: no unfinished '__claim__' settlement
+  // row may ever leak into the results table or the history feed.
+  assert.equal(
+    sqlite.prepare(
+      "SELECT COUNT(*) AS n FROM greedy_girl_results WHERE food_key='__claim__'"
+    ).get().n,
+    0,
+  );
+  assert.equal(
+    sqlite.prepare(
+      "SELECT COUNT(*) AS n FROM greedy_girl_results WHERE round_id=5"
+    ).get().n,
+    1,
+  );
   sqlite.close();
 });
