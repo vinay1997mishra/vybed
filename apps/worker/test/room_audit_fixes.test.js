@@ -211,6 +211,37 @@ test("Greedy Girl invalid bet names the failing check (retest-4, 2026-12-10)", a
   assert.ok(badRequestId.body.state == null || typeof badRequestId.body.state === "object");
 });
 
+test("Room members heartbeat writes at most once per 20s (D1 write-limit guard, retest-5, 2026-12-10)", async () => {
+  const fx = await fixture();
+  await makeUser(fx, "hb-user", { coins: 100000 });
+  const roomId = await makeRoom(fx, "hb-user");
+  await joinRoom(fx, roomId, "hb-user");
+  const readHeartbeat = () => fx.sqlite.prepare(
+    "SELECT updated_at FROM room_members WHERE room_id=? AND user_id=?",
+  ).get(roomId, "hb-user").updated_at;
+
+  // First members poll writes the heartbeat.
+  const first = await fx.request(`/api/rooms/${roomId}/members`, { method: "GET", userId: "hb-user" });
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  const t1 = readHeartbeat();
+  assert.ok(Number(t1) > 0, "heartbeat must be set");
+
+  // Immediate second poll must NOT rewrite it (0-row UPDATE).
+  const second = await fx.request(`/api/rooms/${roomId}/members`, { method: "GET", userId: "hb-user" });
+  assert.equal(second.status, 200, JSON.stringify(second.body));
+  assert.equal(readHeartbeat(), t1, "heartbeat must not advance inside the 20s window");
+  // Presence display is unchanged: the member still shows.
+  assert.ok(second.body.members.some((m) => m.user_id === "hb-user"));
+
+  // After the window passes, the next poll writes again.
+  fx.sqlite.prepare(
+    "UPDATE room_members SET updated_at=? WHERE room_id=? AND user_id=?",
+  ).run(Date.now() - 25000, roomId, "hb-user");
+  const third = await fx.request(`/api/rooms/${roomId}/members`, { method: "GET", userId: "hb-user" });
+  assert.equal(third.status, 200, JSON.stringify(third.body));
+  assert.ok(readHeartbeat() > t1, "heartbeat must advance after the 20s window");
+});
+
 test("Girls Party bet succeeds over HTTP and a same-request retry is idempotent", async () => {
   const fx = await fixture();
   await makeUser(fx, "fp-player", { coins: 100000 });

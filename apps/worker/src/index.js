@@ -2742,9 +2742,19 @@ async function roomModeratorState(db, roomId, userId) {
 async function checkRoomMemberPresence(db, env, roomId, actorId) {
   const heartbeatTs = now();
   try {
+    // D1 write-limit guard (retest-5, 2026-12-10): the account hit the
+    // free tier's 100,000 rows-written/day limit and ALL Worker writes
+    // failed (login 503 `google_session_storage_failed`). The members
+    // poll runs every 6s per user in a room, and this heartbeat wrote
+    // on EVERY poll — ~10 writes/min/user for no benefit, because
+    // presence only needs freshness inside the 30s TTL. Write only
+    // when the last heartbeat is older than 20s: presence display is
+    // unchanged (a member still shows for 30s after their last beat),
+    // but steady heartbeat writes drop ~3x. A 0-row UPDATE writes 0
+    // rows, so it does not count toward the D1 quota.
     await db.prepare(
-      "UPDATE room_members SET updated_at=? WHERE room_id=? AND user_id=?"
-    ).bind(heartbeatTs, roomId, actorId).run();
+      "UPDATE room_members SET updated_at=? WHERE room_id=? AND user_id=? AND updated_at<?"
+    ).bind(heartbeatTs, roomId, actorId, heartbeatTs - 20000).run();
   } catch (_) {
     // Best-effort: a missed heartbeat only hides the member from the
     // online list until their next poll — it never removes them, and
