@@ -13712,7 +13712,31 @@ async function loadRoomGiftEventsState(db, roomId, viewerId, after, afterId, eve
         !GREEDY_GIRL_BET_AMOUNTS.includes(amount) ||
         amount < gameConfig.min_bet || amount > gameConfig.max_bet ||
         !/^[a-zA-Z0-9_-]{16,96}$/.test(requestId)) {
-      return json({ ok:false,error:"invalid_bet" }, { status:400 });
+      // Retest-4 fix, 2026-12-10: a bare "invalid_bet" could not be
+      // diagnosed (3x in retest-4's first 4 Greedy Girl minutes, then
+      // 27 identical bets succeeded). Mirror the fruit-party shape:
+      // say exactly which check failed, with the live limits and the
+      // current round state. The full state is best-effort.
+      const invalidReason = !GREEDY_GIRL_BY_KEY.has(foodKey)
+        ? "unknown_food"
+        : !GREEDY_GIRL_BET_AMOUNTS.includes(amount)
+          ? "amount_not_allowed"
+          : amount < gameConfig.min_bet
+            ? "below_min_bet"
+            : amount > gameConfig.max_bet
+              ? "above_max_bet"
+              : "bad_request_id";
+      let invalidState = null;
+      try { invalidState = await greedyGirlBetState(db, userId); } catch (_) {}
+      return json({
+        ok:false,
+        error:"invalid_bet",
+        reason: invalidReason,
+        min_bet: gameConfig.min_bet,
+        max_bet: gameConfig.max_bet,
+        enabled: gameConfig.enabled,
+        state: invalidState,
+      }, { status:400 });
     }
 
     await ensureUser(db, userId);

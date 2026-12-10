@@ -175,6 +175,42 @@ test("Greedy Girl bet succeeds over HTTP and a same-request retry does not doubl
   assert.equal(compact.result.body.accepted_bet.amount, 1000);
 });
 
+test("Greedy Girl invalid bet names the failing check (retest-4, 2026-12-10)", async () => {
+  const fx = await fixture();
+  await makeUser(fx, "gg-invalid", { coins: 100000 });
+  // A valid bet first, so the invalid branch's best-effort state has
+  // its tables (the state is best-effort — it may be null on a fresh
+  // DB, but the reason + limits must always be present).
+  await placeBet(fx, "/api/games/greedy-girl/bet", "gg-invalid", {
+    user_id: "gg-invalid", food_key: "tomato", amount: 100,
+  });
+
+  const unknownFood = await fx.request("/api/games/greedy-girl/bet", {
+    method: "POST", userId: "gg-invalid",
+    body: { user_id: "gg-invalid", food_key: "pizza", amount: 100, request_id: "request-0000000000000001" },
+  });
+  assert.equal(unknownFood.status, 400, JSON.stringify(unknownFood.body));
+  assert.equal(unknownFood.body.error, "invalid_bet");
+  assert.equal(unknownFood.body.reason, "unknown_food");
+  assert.equal(unknownFood.body.min_bet, 100);
+
+  const badAmount = await fx.request("/api/games/greedy-girl/bet", {
+    method: "POST", userId: "gg-invalid",
+    body: { user_id: "gg-invalid", food_key: "tomato", amount: 150, request_id: "request-0000000000000002" },
+  });
+  assert.equal(badAmount.status, 400, JSON.stringify(badAmount.body));
+  assert.equal(badAmount.body.reason, "amount_not_allowed");
+
+  const badRequestId = await fx.request("/api/games/greedy-girl/bet", {
+    method: "POST", userId: "gg-invalid",
+    body: { user_id: "gg-invalid", food_key: "tomato", amount: 100, request_id: "short" },
+  });
+  assert.equal(badRequestId.status, 400, JSON.stringify(badRequestId.body));
+  assert.equal(badRequestId.body.reason, "bad_request_id");
+  assert.equal(typeof badRequestId.body.max_bet, "number");
+  assert.ok(badRequestId.body.state == null || typeof badRequestId.body.state === "object");
+});
+
 test("Girls Party bet succeeds over HTTP and a same-request retry is idempotent", async () => {
   const fx = await fixture();
   await makeUser(fx, "fp-player", { coins: 100000 });

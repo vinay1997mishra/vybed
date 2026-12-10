@@ -236,6 +236,16 @@ class _RoomScreenState extends State<RoomScreen>
   // never mistaken for a kick.
   final RoomKickTracker _kickTracker = RoomKickTracker();
   bool _leavingRoom = false;
+  // Retest-4 fix, 2026-12-10: the room polls must not fire before the
+  // membership row exists. initState used to fire the join POST and
+  // all six room loaders at once, so the first seconds of every entry
+  // sprayed ~10-14x `room_membership_required` 403s (the row is
+  // created by the join). _roomJoined turns true only when the join
+  // POST returns ok (and not join_pending); every room loader checks
+  // it before touching the server. The server side is healthy (0
+  // 503s in retest-4) — this was purely the client racing its own
+  // join.
+  bool _roomJoined = false;
   // A removal confirmation is already running (kick-status + maybe a
   // silent re-join): the 6s poll keeps firing while it runs, so a
   // second confirmation must not start on top of it.
@@ -274,6 +284,12 @@ class _RoomScreenState extends State<RoomScreen>
   Map<String, dynamic>? roomBgm;
 
   Future<void> _refreshRoomBgm() async {
+    // Retest-4 fix, 2026-12-10: gated on _roomJoined / _leavingRoom
+    // (see _loadRoomMembers) — the bgm endpoint 403s without a
+    // membership row.
+    if (!_roomJoined || _leavingRoom || !widget.state.backendConnected) {
+      return;
+    }
     final result =
         await widget.state.backend.getRoomBgm(roomId: widget.room.id);
     if (!mounted) return;
@@ -556,12 +572,14 @@ class _RoomScreenState extends State<RoomScreen>
     unawaited(_loadRoomEffectPreferences());
     unawaited(_connectVoice());
     unawaited(_loadRoomFollow());
-    unawaited(_loadRoomMembers());
-    unawaited(_loadRoomSettings());
-    unawaited(_loadRoomControls());
-    unawaited(_loadRoomGiftRanking());
-    unawaited(_loadRoomMessages());
-    unawaited(_loadRoomGiftEvents());
+    // Retest-4 fix, 2026-12-10: the room loaders used to fire here,
+    // in parallel with the join POST in _connectVoice — every entry
+    // sprayed ~10-14x room_membership_required 403s before the row
+    // existed. They now fire from _connectVoice after the join
+    // succeeds (see _roomJoined), and the 6s timer's loaders are
+    // gated the same way. _loadRoomFollow / _loadBlockedUserIds /
+    // _loadRoomEffectPreferences need no membership, so they still
+    // fire here.
 
     // Live (Mr. Wrong, 2026-12-05): room messages, chat clear, member
     // join/leave (entry effect), DP, name, frame, bubble — jo jo live ho
@@ -647,7 +665,12 @@ class _RoomScreenState extends State<RoomScreen>
   }
 
   Future<void> _loadRoomMembers() async {
-    if (!widget.state.backendConnected) return;
+    // Retest-4 fix, 2026-12-10: no room poll before the join (see
+    // _roomJoined) and none after leaving starts — both windows used
+    // to spray room_membership_required 403s.
+    if (!_roomJoined || _leavingRoom || !widget.state.backendConnected) {
+      return;
+    }
     final rows = await widget.state.backend.roomMembersOrNull(roomId: widget.room.id);
     if (rows == null) {
       // The members list failed — the worker 403s it when my own
@@ -1112,7 +1135,9 @@ class _RoomScreenState extends State<RoomScreen>
   /// the next poll does not show that dialog for a room I was never
   /// kicked from.
   Future<void> _reconcileMembershipAfterResume() async {
-    if (_leavingRoom || !mounted || !widget.state.backendConnected) return;
+    // Retest-4 fix, 2026-12-10: nothing to reconcile before the join
+    // (see _roomJoined).
+    if (!_roomJoined || _leavingRoom || !mounted || !widget.state.backendConnected) return;
     List<Map<String, dynamic>>? rows;
     try {
       rows = await widget.state.backend.roomMembersOrNull(
@@ -1424,7 +1449,12 @@ class _RoomScreenState extends State<RoomScreen>
     final cached =
         await LocalMessageCache.load(LocalMessageCache.roomKey(widget.room.id));
     if (cached.isNotEmpty) _applyRoomMessages(cached);
-    if (!widget.state.backendConnected) return;
+    // Retest-4 fix, 2026-12-10: the server fetch below needs the
+    // membership row — gated on _roomJoined / _leavingRoom (see
+    // _loadRoomMembers). The local cache work above stays ungated.
+    if (!_roomJoined || _leavingRoom || !widget.state.backendConnected) {
+      return;
+    }
     final state =
         await widget.state.backend.roomMessagesState(roomId: widget.room.id);
     // A fresh clear wipes the chat (Mr. Wrong, 2026-12-05): the server
@@ -1521,7 +1551,11 @@ class _RoomScreenState extends State<RoomScreen>
   }
 
   Future<void> _loadRoomGiftEvents() async {
-    if (!mounted || !widget.state.backendConnected) return;
+    // Retest-4 fix, 2026-12-10: gated on _roomJoined / _leavingRoom
+    // (see _loadRoomMembers).
+    if (!_roomJoined || _leavingRoom || !mounted || !widget.state.backendConnected) {
+      return;
+    }
     final events = await widget.state.backend.roomGiftEvents(
       roomId: widget.room.id,
       after: _giftEventCursorMs,
@@ -2054,7 +2088,11 @@ class _RoomScreenState extends State<RoomScreen>
   }
 
   Future<void> _loadRoomGiftRanking() async {
-    if (!widget.state.backendConnected) return;
+    // Retest-4 fix, 2026-12-10: gated on _roomJoined / _leavingRoom
+    // (see _loadRoomMembers).
+    if (!_roomJoined || _leavingRoom || !widget.state.backendConnected) {
+      return;
+    }
     final value =
         await widget.state.backend.roomGiftRanking(roomId: widget.room.id);
     if (!mounted || value?['ok'] != true) return;
@@ -2654,7 +2692,11 @@ class _RoomScreenState extends State<RoomScreen>
   }
 
   Future<void> _loadRoomControls() async {
-    if (!widget.state.backendConnected) return;
+    // Retest-4 fix, 2026-12-10: gated on _roomJoined / _leavingRoom
+    // (see _loadRoomMembers).
+    if (!_roomJoined || _leavingRoom || !widget.state.backendConnected) {
+      return;
+    }
     final value = await widget.state.backend.roomControls(roomId: widget.room.id);
     if (value == null) return;
     _applyRoomControls(value);
@@ -2788,6 +2830,12 @@ class _RoomScreenState extends State<RoomScreen>
   }
 
   Future<void> _loadRoomSettings() async {
+    // Retest-4 fix, 2026-12-10: gated on _roomJoined / _leavingRoom
+    // (see _loadRoomMembers) — the settings endpoint 403s without a
+    // membership row.
+    if (!_roomJoined || _leavingRoom || !widget.state.backendConnected) {
+      return;
+    }
     final value = await widget.state.backend.roomSettings(roomId: widget.room.id);
     final settings = value?['settings'];
     if (!mounted || settings is! Map) return;
@@ -3380,6 +3428,19 @@ class _RoomScreenState extends State<RoomScreen>
           Navigator.of(context).pop();
         }
         return;
+      }
+      // Retest-4 fix, 2026-12-10: the membership row exists now —
+      // open the room polls (they were gated on this flag) and fire
+      // the first load of each area. A join_pending approval is not
+      // a membership yet, so the polls stay gated until the approval
+      // lands and the room is re-joined.
+      if (joined?['join_pending'] != true) {
+        _roomJoined = true;
+        unawaited(_loadRoomMembers());
+        unawaited(_loadRoomControls());
+        unawaited(_loadRoomGiftRanking());
+        unawaited(_loadRoomMessages());
+        unawaited(_loadRoomGiftEvents());
       }
       await _loadRoomSettings();
       await widget.state.refreshIdLevel(notify: false);
@@ -7548,7 +7609,9 @@ class _RoomScreenState extends State<RoomScreen>
   /// same answers the resume path uses. Returns true when the room was
   /// exited (the exit itself already happened).
   Future<bool> _handleFailedRoomFetch() async {
-    if (_leavingRoom || !mounted || _confirmingRemoval) return false;
+    // Retest-4 fix, 2026-12-10: a failed fetch before the join is not
+    // a kick — _connectVoice owns the initial join.
+    if (!_roomJoined || _leavingRoom || !mounted || _confirmingRemoval) return false;
     _confirmingRemoval = true;
     try {
       bool? kicked;
@@ -7750,6 +7813,14 @@ class _RoomScreenState extends State<RoomScreen>
     // Exit always tears down the local room first-class resources. The server
     // membership request is retried, but a transient network error must never
     // leave mic/RTC/foreground-service work running after the user exits.
+    // Retest-4 fix, 2026-12-10: stop the 6s poll timer FIRST — the
+    // teardown below (leave POST + RTC disconnect) takes seconds, and a
+    // tick in that window used to fire the room loaders after the
+    // membership row was already deleted (~2-5x 403s per leave). The
+    // loaders are also gated on _leavingRoom (set in
+    // _leaveServerMembership), but the timer must not even tick.
+    roomPollTimer?.cancel();
+    roomPollTimer = null;
     widget.state.clearMinimizedRoom(roomId: widget.room.id);
     await _leaveServerMembership();
     await _disconnectRoomRuntime();
