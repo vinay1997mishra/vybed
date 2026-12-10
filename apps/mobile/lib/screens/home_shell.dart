@@ -422,10 +422,15 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   // daily reward — post-frame + on state change, never stacked on
   // another dialog, retried after 5s if one is open.
   void _scheduleWelcomePack() {
-    debugPrint('[CRASH-PROBE2] welcome gate mounted=$mounted scheduled=$_welcomePackDialogScheduled ready=${widget.state.welcomePackReady} seen=${widget.state.welcomePackSeen}');
+    debugPrint('[CRASH-PROBE2] welcome gate mounted=$mounted scheduled=$_welcomePackDialogScheduled ready=${widget.state.welcomePackReady} fresh=${widget.state.welcomePackFresh} seen=${widget.state.welcomePackSeen}');
+    // Retest fix, 2026-12-10: only a FRESH grant shows the dialog.
+    // An old grant (days after signup) must never claim "+500,000
+    // coins added" again — the coins were the starting balance, and
+    // the local "seen" flag does not survive an app-data wipe.
     if (!mounted ||
         _welcomePackDialogScheduled ||
         !widget.state.welcomePackReady ||
+        !widget.state.welcomePackFresh ||
         widget.state.welcomePackSeen) {
       return;
     }
@@ -1031,7 +1036,6 @@ class _RoomsHomeState extends State<_RoomsHome> {
     }
   }
   int topPage = 1;
-  final List<String> recentRoomIds = <String>[];
   List<RoomSummary> followedRooms = const <RoomSummary>[];
   List<Map<String, dynamic>> ownerBanners = const <Map<String, dynamic>>[];
 
@@ -1228,14 +1232,10 @@ class _RoomsHomeState extends State<_RoomsHome> {
   }
 
   void _openRoom(RoomSummary room) {
-    setState(() {
-      recentRoomIds
-        ..remove(room.id)
-        ..insert(0, room.id);
-      if (recentRoomIds.length > 4) {
-        recentRoomIds.removeRange(4, recentRoomIds.length);
-      }
-    });
+    // Retest fix, 2026-12-10: record the visit on the shared AppState
+    // list (persisted) — every tab records into the same list, so a
+    // Discover visit shows in Mine/Recents too.
+    unawaited(state.recordRecentRoom(room.id));
     NavGuard.push(
       context,
       MaterialPageRoute(
@@ -1661,7 +1661,7 @@ class _RoomsHomeState extends State<_RoomsHome> {
     final owned = state.rooms
         .where((room) => room.ownerUserId == state.userId)
         .toList(growable: false);
-    final recent = recentRoomIds
+    final recent = state.recentRoomIds
         .map((id) {
           for (final room in state.rooms) {
             // (Audit fix, 2026-12-09: Recents stayed empty after room
@@ -1757,7 +1757,7 @@ class _RoomsHomeState extends State<_RoomsHome> {
             if (recent.isNotEmpty)
               IconButton(
                 tooltip: 'Clear recents',
-                onPressed: () => setState(recentRoomIds.clear),
+                onPressed: () => unawaited(state.clearRecentRooms()),
                 icon: const Icon(
                   Icons.delete_sweep_rounded,
                   color: Color(0xFF2A2140),
@@ -2019,6 +2019,20 @@ class _DiscoverHome extends StatefulWidget {
 class _DiscoverHomeState extends State<_DiscoverHome> {
   String query = '';
 
+  // Retest fix, 2026-12-10: Discover cards used to push RoomScreen
+  // directly, so the visit was never recorded in Recents. Record it
+  // on the shared AppState list (same list the Mine tab reads), then
+  // open the room.
+  void _openRoom(RoomSummary room) {
+    unawaited(widget.state.recordRecentRoom(room.id));
+    NavGuard.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => RoomScreen(state: widget.state, room: room),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final q = query.trim().toLowerCase();
@@ -2117,13 +2131,10 @@ class _DiscoverHomeState extends State<_DiscoverHome> {
                     child: _RoomCard(
                       state: widget.state,
                       room: room,
-                      onTap: () => NavGuard.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              RoomScreen(state: widget.state, room: room),
-                        ),
-                      ),
+                      // Retest fix, 2026-12-10: this used to push
+                      // RoomScreen directly, bypassing _openRoom — so
+                      // the visit was never recorded in Recents.
+                      onTap: () => _openRoom(room),
                     ),
                   );
                 },
@@ -2152,13 +2163,10 @@ class _DiscoverHomeState extends State<_DiscoverHome> {
                 child: _RoomCard(
                   state: widget.state,
                   room: room,
-                  onTap: () => NavGuard.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) =>
-                          RoomScreen(state: widget.state, room: room),
-                    ),
-                  ),
+                  // Retest fix, 2026-12-10: this used to push RoomScreen
+                  // directly, bypassing _openRoom — so the visit was
+                  // never recorded in Recents.
+                  onTap: () => _openRoom(room),
                 ),
               ),
             ),

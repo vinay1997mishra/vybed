@@ -218,6 +218,11 @@ export async function getVipStatus(db,userId,ts=Date.now()){
     ...payload({...row,level:grantLevel,active_until:grant.expires_at},ts),
     grant_level:grantLevel,
     grant_expires_at:Number(grant.expires_at),
+    // Retest fix, 2026-12-10: the app must tell a FRESH welcome-pack
+    // grant (new user, coins just credited) from an old one, so the
+    // "+500,000 coins" dialog never re-appears days later after an
+    // app-data wipe. The grant row already stores granted_at.
+    grant_granted_at:Number(grant.granted_at ?? 0),
     grant_source:String(grant.source??""),
   };
 }

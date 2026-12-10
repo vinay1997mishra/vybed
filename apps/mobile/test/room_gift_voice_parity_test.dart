@@ -24,7 +24,14 @@ void main() {
     expect(pickerEnd, greaterThan(pickerStart));
     final picker = source.substring(pickerStart, pickerEnd);
 
-    expect(picker, contains("final selectedReceiverIds = receiverId.trim().isEmpty"));
+    // (2026-12-10 retest fix) the receiver selection lives on the State now,
+    // so a sheet rebuild cannot reset it; each open re-seeds it from the
+    // tapped receiver.
+    expect(source, contains('final Set<String> selectedReceiverIds = <String>{};'));
+    expect(
+      picker,
+      contains('receiverId.trim().isEmpty ? <String>{} : <String>{receiverId}'),
+    );
     expect(picker, contains("for (final category in const ["));
     expect(picker, contains("Key('room-gift-category-' + category)"));
     expect(picker, contains('for (final person in recipients)'));

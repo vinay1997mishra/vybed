@@ -115,6 +115,25 @@ class _RoomScreenState extends State<RoomScreen>
   // tile shows a spinner until the sheet opens, so the tap never
   // looks dead while the network answers.
   int? _seatTapLoadingSeat;
+  // Seats the server confirmed occupied (409 seat_occupied) while the
+  // members list was failing (retest fix, 2026-12-10): the members
+  // endpoint 403s when my own membership row is gone, so membersBySeat
+  // is empty and every seat renders "+" — a lie. A 409 proves the seat
+  // is taken; remember it locally so the seat stops showing "+" until
+  // a successful members load proves it empty again.
+  final Set<int> _knownOccupiedSeats = <int>{};
+
+  // Gift-box selection (retest fix, 2026-12-10): these used to live as
+  // locals inside the showSheet builder closure, so every rebuild of
+  // the sheet (keyboard open/close changes MediaQuery and re-runs the
+  // builder) reset the gift, the recipients, the category and the combo
+  // to defaults — the selection vanished after ~30–60s. On the State
+  // they survive any sheet rebuild; they are (re)initialised once per
+  // sheet open in _sendGiftToSeatUser.
+  var selectedGiftCategory = 'Normal';
+  var selectedComboCount = 1;
+  final Set<String> selectedReceiverIds = <String>{};
+  final Set<String> selectedGiftIds = <String>{};
   bool muted = true;
   String voiceStatus = 'Connecting…';
   RtcAdapter? rtc;
@@ -692,6 +711,10 @@ class _RoomScreenState extends State<RoomScreen>
         membersBySeat
           ..clear()
           ..addAll(next);
+        // A successful members load is the truth about seats: drop any
+        // locally-remembered occupied seat the server now shows empty
+        // (retest fix, 2026-12-10).
+        _knownOccupiedSeats.removeWhere((seat) => !next.containsKey(seat));
         // Charm counter: a user who left the room loses their count at
         // once; if they return, they start again from 0.
         charmCountsByUserId.removeWhere((id, _) => !presentIds.contains(id));
@@ -3248,12 +3271,27 @@ class _RoomScreenState extends State<RoomScreen>
   Future<void> _connectVoice() async {
     if (!await _ensureLegalAgreement()) return;
     if (widget.state.backendConnected) {
-      Map<String, dynamic>? joined =
-          await widget.state.backend.joinRoomResult(
-        roomId: widget.room.id,
-        userId: widget.state.userId,
-        displayName: widget.state.displayName,
-      );
+      // Retest fix, 2026-12-10: a transient join failure (D1 overload
+      // 500 / timeout → joinRoomResult returns null) used to exit the
+      // room at once as "This room is unavailable", and every poll after
+      // it then 403d (42x room_membership_required) because no
+      // membership row existed. Retry a null result a few times before
+      // giving up; definitive server errors (a non-null result) are
+      // never retried. The server also heals a missed join lazily on
+      // the state poll, so a join that still fails here no longer
+      // strands the room.
+      Map<String, dynamic>? joined;
+      for (var attempt = 0; attempt < 3; attempt++) {
+        joined = await widget.state.backend.joinRoomResult(
+          roomId: widget.room.id,
+          userId: widget.state.userId,
+          displayName: widget.state.displayName,
+        );
+        if (joined != null || !mounted) break;
+        if (attempt < 2) {
+          await Future.delayed(const Duration(milliseconds: 1500));
+        }
+      }
       var invalidPassword = false;
       while (mounted &&
           joined?['ok'] != true &&
@@ -4071,6 +4109,18 @@ class _RoomScreenState extends State<RoomScreen>
     final availableMembers =
         fetchedMembers.isEmpty ? roomMembers : fetchedMembers;
 
+    // (Re)initialise the gift-box selection once per open (retest fix,
+    // 2026-12-10): the selection lives on the State now, so a sheet
+    // rebuild cannot reset it — only a fresh open starts it over.
+    selectedGiftCategory = 'Normal';
+    selectedComboCount = 1;
+    selectedReceiverIds
+      ..clear()
+      ..addAll(
+        receiverId.trim().isEmpty ? <String>{} : <String>{receiverId},
+      );
+    selectedGiftIds.clear();
+
     final selection = await NavGuard.showSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
@@ -4081,14 +4131,10 @@ class _RoomScreenState extends State<RoomScreen>
       ),
       builder: (sheetContext) {
         final sheetHeight = MediaQuery.sizeOf(sheetContext).height * .58;
-        var selectedGiftCategory = 'Normal';
         // Gift combo (Vinay, 2026-11-21): how many copies of the gift go to
         // each selected user in one send (1/7/77/177/777/7777).
-        var selectedComboCount = 1;
-        final selectedReceiverIds = receiverId.trim().isEmpty
-            ? <String>{}
-            : <String>{receiverId};
-        final selectedGiftIds = <String>{};
+        // (The selection itself — category, combo, receivers, gifts —
+        // lives on the State now, so a sheet rebuild cannot reset it.)
         final giftOptions = catalog
             .map((gift) => Map<String, dynamic>.from(gift))
             .toList(growable: true);
@@ -6132,12 +6178,22 @@ class _RoomScreenState extends State<RoomScreen>
       if (result?['ok'] != true) {
         if (mounted) {
           final error = result?['error']?.toString() ?? '';
+          // Retest fix, 2026-12-10: a 409 seat_occupied proves the seat
+          // is taken even when the members list is failing — remember
+          // it locally so the seat stops rendering "+" (the retest
+          // showed "+" + no message), and refresh members so the
+          // occupant appears as soon as the list loads again.
+          if (error == 'seat_occupied') {
+            _knownOccupiedSeats.add(seat);
+            unawaited(_loadRoomMembers());
+          }
           // (Audit fix, 2026-12-09: a 409 seat_occupied used to read
           // as the vague "Seat is not available", and a null result
           // (server unreachable) read exactly the same way — the user
           // could not tell an occupied seat from a failed request.)
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
+              duration: const Duration(seconds: 5),
               content: Text(
                 error == 'seat_request_required'
                     ? 'This seat needs the owner’s approval — send a seat request from the seat menu.'
@@ -6231,18 +6287,27 @@ class _RoomScreenState extends State<RoomScreen>
         return;
       }
 
-      if (isRoomAdmin && occupied == null) {
-        await _showSeatControls(seat);
+      // Retest fix, 2026-12-10: an admin/owner tapping an EMPTY seat
+      // used to open the seat-controls sheet and send NO seat request —
+      // seats 2–12 were dead taps. Tapping a seat means sitting on it,
+      // for everyone including the owner/admin; seat controls stay on
+      // long-press (already) and on the occupied-seat profile.
+      if (occupied == null && _knownOccupiedSeats.contains(seat)) {
+        // The server already 409d this seat while the members list was
+        // failing: it is occupied, do not POST again — say so and
+        // refresh the list.
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            duration: Duration(seconds: 5),
+            content: Text('This seat is already occupied.'),
+          ),
+        );
+        unawaited(_loadRoomMembers());
         return;
       }
 
       if (occupied != null) {
         await _showSeatMemberProfile(occupied, seat);
-        return;
-      }
-
-      if (isRoomAdmin) {
-        await _showSeatControls(seat);
         return;
       }
 
@@ -9953,6 +10018,29 @@ class _RoomScreenState extends State<RoomScreen>
     );
     final ok = result?['ok'] == true;
     if (!mounted) return result;
+    if (!ok) {
+      // Retest fix, 2026-12-10: a failed room-settings save (theme,
+      // seat count, lock, …) used to fail SILENTLY — a non-owner
+      // applying a theme got a 403 room_admin_required and nothing
+      // happened on screen. Say what went wrong.
+      final error = result?['error']?.toString() ?? '';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error == 'room_admin_required'
+                ? 'Only the room owner or admin can change this setting.'
+                : error == 'room_membership_required'
+                    ? 'You are not a member of this room anymore.'
+                    : error == 'room_not_found'
+                        ? 'This room no longer exists.'
+                        : result == null
+                            ? 'Could not save this setting. Check your connection and try again.'
+                            : 'Could not save this setting.',
+          ),
+        ),
+      );
+      return result;
+    }
     if (ok) {
       final settings = result?['settings'];
       final generatedCode =
@@ -12835,8 +12923,13 @@ class _RoomScreenState extends State<RoomScreen>
           return;
         }
 
-        roomChatController.clear();
+        // Retest fix, 2026-12-10: the sent text stayed in the input box.
+        // clear() while the field is focused lets the open keyboard
+        // (IME) restore the composing text — unfocus FIRST so the IME
+        // detaches, then clear and reset the value outright.
         FocusManager.instance.primaryFocus?.unfocus();
+        roomChatController.clear();
+        roomChatController.value = const TextEditingValue(text: '');
         if (!mounted) return;
         final serverMessage = result['message'];
         final message = serverMessage is Map
@@ -12868,8 +12961,12 @@ class _RoomScreenState extends State<RoomScreen>
       }
 
       if (!mounted) return;
-      roomChatController.clear();
+      // Same unfocus-first clear as the connected branch above (retest
+      // fix, 2026-12-10): the offline echo must not leave the text in
+      // the box either.
       FocusManager.instance.primaryFocus?.unfocus();
+      roomChatController.clear();
+      roomChatController.value = const TextEditingValue(text: '');
       setState(() => chat.add(<String, dynamic>{
             'user_id': widget.state.userId,
             'display_name': widget.state.displayName,
@@ -13867,7 +13964,16 @@ class _RoomScreenState extends State<RoomScreen>
                                                 ? (muted
                                                     ? Icons.mic_off_rounded
                                                     : Icons.mic_rounded)
-                                                : Icons.add_rounded,
+                                                // Retest fix, 2026-12-10:
+                                                // a seat the server 409d
+                                                // while the members list
+                                                // was failing is occupied
+                                                // — show a person, never
+                                                // the "+" of an empty seat.
+                                                : _knownOccupiedSeats
+                                                        .contains(seat)
+                                                    ? Icons.person_rounded
+                                                    : Icons.add_rounded,
                                         size: diameter < 48 ? 17 : 22,
                                         color: lockedSeats.contains(seat)
                                             ? TinniPalette.brightGold
