@@ -450,6 +450,16 @@ class _GreedyGirlScreenState extends State<GreedyGirlScreen> {
               : 'Bet connection failed. Try again.',
           _ => raw.replaceAll('_', ' '),
         };
+        // Retest-4 fix, 2026-12-10: 3x `400 invalid_bet` in the first
+        // 4 Greedy Girl minutes, then 27 identical bets succeeded —
+        // undiagnosable without the request. Log the requestId + the
+        // server's reason (the server now returns `reason`, mirroring
+        // fruit-party) so the next occurrence names its cause.
+        debugPrint(
+          'GreedyGirl bet failed requestId=${bet.requestId} '
+          'food=${bet.foodKey} amount=${bet.amount} '
+          'error=$raw reason=${result?['reason'] ?? ''}',
+        );
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(cleanErrorMessage(error))),
         );
