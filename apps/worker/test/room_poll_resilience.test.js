@@ -126,5 +126,8 @@ test("heartbeat and empty-room wipe are best-effort inside the poll (source asse
   assert.match(index, /async function refreshRoomPresence[\s\S]*?try \{\s*await wipeChatOfEmptyRooms\(db, env\);[\s\S]*?\} catch \(_\) \{/);
   // checkRoomMemberPresence: a failed heartbeat write must never fail
   // the members poll — the membership SELECT below it still runs.
-  assert.match(index, /async function checkRoomMemberPresence[\s\S]*?try \{\s*await db\.prepare\(\s*"UPDATE room_members SET updated_at=\? WHERE room_id=\? AND user_id=\?"\s*\)\.bind\(heartbeatTs, roomId, actorId\)\.run\(\);[\s\S]*?\} catch \(_\) \{/);
+  // (D1 write-limit guard, retest-5, 2026-12-10: the heartbeat UPDATE
+  // is throttled to once per 20s with `AND updated_at<?`, so a poll
+  // inside the window is a 0-row UPDATE that writes nothing.)
+  assert.match(index, /async function checkRoomMemberPresence[\s\S]*?UPDATE room_members SET updated_at=\? WHERE room_id=\? AND user_id=\? AND updated_at<\?[\s\S]*?\.bind\(heartbeatTs, roomId, actorId, heartbeatTs - 20000\)\.run\(\);[\s\S]*?\} catch \(_\) \{/);
 });
