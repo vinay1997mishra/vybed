@@ -23,6 +23,7 @@ enum H5Page {
   girlsParty,
   greedyGirl,
   rocketFly,
+  partyBanners,
 }
 
 /// Resolves an [H5Page] to its backend URL.
@@ -44,10 +45,19 @@ class H5Urls {
       H5Page.girlsParty => 'girls-party.html',
       H5Page.greedyGirl => 'greedy-girl.html',
       H5Page.rocketFly => 'rocket-fly.html',
+      H5Page.partyBanners => 'party-banners.html',
     };
   }
 
   static String urlFor(H5Page page) {
+    // Party banners live in the public shared-H5 bucket (GCloud),
+    // not R2 — they have their own base, so they never go through
+    // the signed-URL path (Mr. Wrong, 2026-12-10: the whole Party
+    // banner area is H5 now).
+    if (page == H5Page.partyBanners) {
+      final String t = DateTime.now().millisecondsSinceEpoch.toString();
+      return 'https://storage.googleapis.com/darkvibex-h5/party-banners.html?t=$t';
+    }
     final String b = base;
     final String path = switch (page) {
       H5Page.vip => '/vip/vip.html',
@@ -56,6 +66,8 @@ class H5Urls {
       H5Page.girlsParty => '/girls-party.html',
       H5Page.greedyGirl => '/greedy-girl.html',
       H5Page.rocketFly => '/rocket-fly.html',
+      // Unreachable (early return above) — kept for exhaustiveness.
+      H5Page.partyBanners => '/party-banners.html',
     };
     // Fresh load every time: H5 lives on the backend (R2) and must update
     // without a new APK. A timestamp makes each load a unique URL, so the
@@ -72,6 +84,7 @@ class H5Urls {
       H5Page.girlsParty => 'Girls Party',
       H5Page.greedyGirl => 'Greedy Girl',
       H5Page.rocketFly => 'Rocket',
+      H5Page.partyBanners => 'Party',
     };
   }
 }
@@ -85,6 +98,11 @@ class H5Urls {
 /// the bag through the app's backend (the H5 page never sees the backend
 /// address or the session itself). The bridge answers through
 /// `window.__dvxStoreResult({...})` in the page.
+///
+/// When the page is partyBanners, the page gets a `DvxBanners` JS bridge
+/// instead: banner taps arrive as raw JSON through [onBannersMessage]
+/// and the caller routes them to the native pages (same as the old
+/// native carousel did).
 class H5WebView extends StatefulWidget {
   const H5WebView({
     super.key,
@@ -93,6 +111,7 @@ class H5WebView extends StatefulWidget {
     this.state,
     this.onContentTop,
     this.queryParams,
+    this.onBannersMessage,
   });
 
   final H5Page page;
@@ -101,6 +120,10 @@ class H5WebView extends StatefulWidget {
 
   /// Extra query params for the page (e.g. rocket level for rocket-fly).
   final Map<String, String>? queryParams;
+
+  /// Raw JSON from the `DvxBanners` JS channel (party banners page
+  /// only): `{action:'open', target:...}` / `{action:'openUrl', url}`.
+  final ValueChanged<String>? onBannersMessage;
 
   /// Reports the top edge (px from the WebView top) of the page's
   /// `.topbar` once the page lays out. The game overlay uses it to park
@@ -114,55 +137,52 @@ class H5WebView extends StatefulWidget {
 }
 
 class H5WebViewState extends State<H5WebView> {
-  late final WebViewController _controller;
+  // Nullable: WebViewController() throws when no WebView platform is
+  // registered (flutter test, or a device without a WebView). When it
+  // is null, build() renders nothing and onLoadError has already told
+  // the caller to show its fallback (Party page: native carousel).
+  WebViewController? _controller;
   bool _failed = false;
   int _loadAttempts = 0;
 
   @override
   void initState() {
     super.initState();
-    _controller = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setBackgroundColor(Colors.transparent)
-      ..setNavigationDelegate(
-        NavigationDelegate(
-          onPageFinished: (_) {
-            unawaited(_reportContentTop());
-            // Layout settles once images/fonts arrive — measure again
-            // so the reported top is the final one.
-            Future<void>.delayed(const Duration(milliseconds: 800), () {
-              if (mounted) unawaited(_reportContentTop());
-            });
-          },
-          onWebResourceError: (WebResourceError error) {
-            if (error.isForMainFrame != true || _failed) return;
-            // The signed URL may have expired (120s window on a slow
-            // network) — mint a fresh one and retry before failing.
-            if (_loadAttempts < 3) {
-              unawaited(_loadPage());
-            } else {
-              _failed = true;
-              widget.onLoadError?.call();
-            }
-          },
-        ),
-      );
+    // WebViewController() throws an assertion when no WebView platform
+    // is registered. Create it in a helper that returns null instead.
+    final WebViewController? controller = _tryCreateController();
+    if (controller == null) {
+      _failed = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onLoadError?.call();
+      });
+      return;
+    }
+    _controller = controller;
     if (widget.page == H5Page.store && widget.state != null) {
-      _controller.addJavaScriptChannel(
+      controller.addJavaScriptChannel(
         'DvxStore',
         onMessageReceived: (JavaScriptMessage message) {
           _handleStoreMessage(message.message);
         },
       );
     }
+    if (widget.page == H5Page.partyBanners) {
+      controller.addJavaScriptChannel(
+        'DvxBanners',
+        onMessageReceived: (JavaScriptMessage message) {
+          widget.onBannersMessage?.call(message.message);
+        },
+      );
+    }
     if ((widget.page == H5Page.girlsParty ||
             widget.page == H5Page.greedyGirl) &&
         widget.state != null) {
-      final platformController = _controller.platform;
+      final platformController = controller.platform;
       if (platformController is AndroidWebViewController) {
         unawaited(platformController.setMediaPlaybackRequiresUserGesture(false));
       }
-      _controller.addJavaScriptChannel(
+      controller.addJavaScriptChannel(
         'a',
         onMessageReceived: (JavaScriptMessage message) {
           _handleGameMessage(message.message);
@@ -172,12 +192,69 @@ class H5WebViewState extends State<H5WebView> {
     unawaited(_loadPage());
   }
 
+  /// Builds the WebView controller. Returns null when no WebView
+  /// platform is registered (flutter test, or a device without a
+  /// WebView) — WebViewController() throws an assertion there.
+  WebViewController? _tryCreateController() {
+    try {
+      return WebViewController()
+        ..setJavaScriptMode(JavaScriptMode.unrestricted)
+        ..setBackgroundColor(Colors.transparent)
+        ..setNavigationDelegate(
+          NavigationDelegate(
+            onPageFinished: (_) {
+              unawaited(_reportContentTop());
+              // Layout settles once images/fonts arrive — measure again
+              // so the reported top is the final one.
+              Future<void>.delayed(const Duration(milliseconds: 800), () {
+                if (mounted) unawaited(_reportContentTop());
+              });
+            },
+            onWebResourceError: (WebResourceError error) {
+              if (error.isForMainFrame != true || _failed) return;
+              // The signed URL may have expired (120s window on a slow
+              // network) — mint a fresh one and retry before failing.
+              if (_loadAttempts < 3) {
+                unawaited(_loadPage());
+              } else {
+                _failed = true;
+                widget.onLoadError?.call();
+              }
+            },
+          ),
+        );
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Loads the page through a freshly minted signed URL (random one-time
   /// path, 120s expiry, tied to the logged-in user). If minting fails or
   /// the load fails, mints a fresh URL and retries — up to 3 attempts —
   /// before reporting the error.
   Future<void> _loadPage() async {
+    final WebViewController? controller = _controller;
+    if (controller == null) return;
     _loadAttempts++;
+    if (widget.page == H5Page.partyBanners) {
+      // Party banners live in the public shared-H5 bucket (GCloud),
+      // not R2 — no signed URL. The page takes ?api= (Worker origin)
+      // so its /api/banners fetch works cross-origin (the Worker
+      // allows CORS *), plus ?token= like every other H5 page.
+      final String? token = BackendApi.sessionToken;
+      final String t = DateTime.now().millisecondsSinceEpoch.toString();
+      final Uri url = Uri.parse(
+        'https://storage.googleapis.com/darkvibex-h5/party-banners.html',
+      ).replace(queryParameters: <String, String>{
+        if (token != null && token.trim().isNotEmpty)
+          'token': token.trim(),
+        'api': BackendApi.origin,
+        't': t,
+        ...?widget.queryParams,
+      });
+      controller.loadRequest(url);
+      return;
+    }
     final String? signed =
         await const BackendApi().signH5Page(key: H5Urls.keyFor(widget.page));
     if (!mounted) return;
@@ -201,16 +278,17 @@ class H5WebViewState extends State<H5WebView> {
       't': t,
       ...?widget.queryParams,
     });
-    _controller.loadRequest(url);
+    controller.loadRequest(url);
   }
 
   /// Measures the page's `.topbar` top edge and reports it to
   /// [H5WebView.onContentTop] (game overlay X placement). -1 = no topbar.
   Future<void> _reportContentTop() async {
     final callback = widget.onContentTop;
-    if (callback == null) return;
+    final WebViewController? controller = _controller;
+    if (callback == null || controller == null) return;
     try {
-      final result = await _controller.runJavaScriptReturningResult(
+      final result = await controller.runJavaScriptReturningResult(
         "(function(){var el=document.querySelector('.topbar');"
         "return el?el.getBoundingClientRect().top:-1;})()",
       );
@@ -238,19 +316,21 @@ class H5WebViewState extends State<H5WebView> {
   }
 
   void _storeResult(Map<String, dynamic> result) {
-    if (!mounted) return;
+    final WebViewController? controller = _controller;
+    if (!mounted || controller == null) return;
     final String payload = jsonEncode(result);
-    _controller.runJavaScript('window.__dvxStoreResult && window.__dvxStoreResult($payload);');
+    controller.runJavaScript('window.__dvxStoreResult && window.__dvxStoreResult($payload);');
   }
 
   /// Push a live event into the page (Mr. Wrong, 2026-12-05). The page
   /// defines window.__dvxLiveEvent to handle it; if it does not, the
   /// call is a no-op. Used for game results on the game channel.
   void pushLiveEvent(Map<String, dynamic> event) {
-    if (!mounted) return;
+    final WebViewController? controller = _controller;
+    if (!mounted || controller == null) return;
     final String payload = jsonEncode(event);
     unawaited(
-      _controller.runJavaScript(
+      controller.runJavaScript(
         'window.__dvxLiveEvent && window.__dvxLiveEvent($payload);',
       ),
     );
@@ -377,9 +457,10 @@ class H5WebViewState extends State<H5WebView> {
   }
 
   void _gameResult(Map<String, dynamic> result) {
-    if (!mounted) return;
+    final WebViewController? controller = _controller;
+    if (!mounted || controller == null) return;
     final String payload = jsonEncode(result);
-    _controller.runJavaScript(
+    controller.runJavaScript(
       'window.__dvxGameResult && window.__dvxGameResult($payload);',
     );
   }
@@ -529,7 +610,11 @@ class H5WebViewState extends State<H5WebView> {
 
   @override
   Widget build(BuildContext context) {
-    return WebViewWidget(controller: _controller);
+    // No controller (no WebView platform) — render nothing; the
+    // onLoadError already told the caller to show its fallback.
+    final WebViewController? controller = _controller;
+    if (controller == null) return const SizedBox.shrink();
+    return WebViewWidget(controller: controller);
   }
 }
 
