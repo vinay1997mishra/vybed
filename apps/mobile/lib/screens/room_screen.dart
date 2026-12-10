@@ -224,6 +224,11 @@ class _RoomScreenState extends State<RoomScreen>
   // X dismisses it sooner.
   bool _rulesBannerVisible = true;
   Timer? _rulesBannerTimer;
+  // Retest-2 fix, 2026-12-10: whether the 10s dismiss timer was
+  // restarted once the room actually became visible (first successful
+  // members load). Slow entries under D1 overload used to burn the
+  // initState timer before the room was even interactive.
+  bool _rulesBannerTimerRestarted = false;
   // Self-kick detection (Vinay, 2026-11-20): the worker 403s the member
   // list when my own membership row is gone (kicked), so consecutive
   // failed fetches mean I was removed — mic off, leave the channel,
@@ -659,6 +664,23 @@ class _RoomScreenState extends State<RoomScreen>
       return;
     }
     _kickTracker.noteFetch(ok: true);
+    // Retest-2 fix, 2026-12-10: restart the 10s rules-banner dismiss
+    // timer once, on the first members load that proves the room is
+    // actually visible. The initState timer still applies if members
+    // never loads. (FAIL 6 was a false FAIL — r2-75 shows the banner —
+    // but this keeps it visible a full 10s on slow entries, and the
+    // retest must verify by screenshot, not XML text search.)
+    if (!_rulesBannerTimerRestarted) {
+      _rulesBannerTimerRestarted = true;
+      _rulesBannerTimer?.cancel();
+      _rulesBannerTimer = Timer(const Duration(seconds: 10), () {
+        if (mounted) {
+          setState(() {
+            _rulesBannerVisible = false;
+          });
+        }
+      });
+    }
     await _applyRoomMembers(rows);
   }
 
@@ -711,10 +733,17 @@ class _RoomScreenState extends State<RoomScreen>
         membersBySeat
           ..clear()
           ..addAll(next);
-        // A successful members load is the truth about seats: drop any
-        // locally-remembered occupied seat the server now shows empty
-        // (retest fix, 2026-12-10).
-        _knownOccupiedSeats.removeWhere((seat) => !next.containsKey(seat));
+        // Retest-2 fix, 2026-12-10: do NOT prune _knownOccupiedSeats
+        // from a members load. The members list is presence-filtered
+        // (server: loadRoomMemberRows keeps only m.updated_at >=
+        // presenceCutoff), so a seat occupant whose heartbeat went
+        // stale is missing from the list even though their room_members
+        // row still holds the seat — the seat endpoint still 409s it.
+        // Absence from this list proves nothing about occupancy; the
+        // 409 is the stronger signal. A mark clears only when the user
+        // takes that seat themself (_takeSeatDirect success) or leaves
+        // the room (state disposed). Tapping a marked seat re-POSTs and
+        // the server decides, so a stale mark self-corrects.
         // Charm counter: a user who left the room loses their count at
         // once; if they return, they start again from 0.
         charmCountsByUserId.removeWhere((id, _) => !presentIds.contains(id));
@@ -3268,28 +3297,48 @@ class _RoomScreenState extends State<RoomScreen>
     return granted;
   }
 
+  /// Whether a failed join is worth retrying (retest-2 fix, 2026-12-10).
+  /// A null result (transport failure / timeout / D1-overload 500) and a
+  /// server error caused by D1 overload are transient — the membership
+  /// row may simply not exist yet. Definitive errors (room_blocked,
+  /// room_not_found, room_banned, room_password_*, room_kicked, etc.)
+  /// are never retried; decideRoomRemoval handles those.
+  bool _isTransientJoinError(Map<String, dynamic>? result) {
+    if (result == null) return true;
+    final error = result['error'];
+    if (error is! String) return false;
+    return error == 'session_policy_check_failed' ||
+        error.startsWith('D1_ERROR') ||
+        error.contains('overloaded') ||
+        error.contains('D1 DB is overloaded');
+  }
+
   Future<void> _connectVoice() async {
     if (!await _ensureLegalAgreement()) return;
     if (widget.state.backendConnected) {
-      // Retest fix, 2026-12-10: a transient join failure (D1 overload
-      // 500 / timeout → joinRoomResult returns null) used to exit the
-      // room at once as "This room is unavailable", and every poll after
-      // it then 403d (42x room_membership_required) because no
-      // membership row existed. Retry a null result a few times before
-      // giving up; definitive server errors (a non-null result) are
-      // never retried. The server also heals a missed join lazily on
-      // the state poll, so a join that still fails here no longer
-      // strands the room.
+      // Retest fix, 2026-12-10 (extended retest-2, 2026-12-10): a
+      // transient join failure used to exit the room at once as "This
+      // room is unavailable", and every poll after it then 403d (42x
+      // room_membership_required) because no membership row existed.
+      // Retry a null result OR a transient error body (D1 overload
+      // 503 / session_policy_check_failed) a few times with growing
+      // backoff before giving up; definitive server errors are never
+      // retried. (The "server heals a missed join lazily" note from
+      // retest-1 was removed with the server-side lazy re-join
+      // revert — client retry is the only healing layer now.)
       Map<String, dynamic>? joined;
-      for (var attempt = 0; attempt < 3; attempt++) {
+      const backoff = [1500, 2000, 2500, 3000];
+      for (var attempt = 0; attempt < 5; attempt++) {
         joined = await widget.state.backend.joinRoomResult(
           roomId: widget.room.id,
           userId: widget.state.userId,
           displayName: widget.state.displayName,
         );
-        if (joined != null || !mounted) break;
-        if (attempt < 2) {
-          await Future.delayed(const Duration(milliseconds: 1500));
+        if (!_isTransientJoinError(joined) || !mounted) break;
+        if (attempt < 4) {
+          await Future.delayed(
+            Duration(milliseconds: backoff[attempt]),
+          );
         }
       }
       var invalidPassword = false;
@@ -6215,6 +6264,9 @@ class _RoomScreenState extends State<RoomScreen>
     setState(() {
       mySeat = seat;
       muted = true;
+      // Retest-2 fix, 2026-12-10: the seat is mine now, not merely
+      // "known occupied" — clear the 409 mark for it.
+      _knownOccupiedSeats.remove(seat);
     });
     // Voice token must follow the seat (seat-token audit 2026-11-22): the
     // server mints join-only tokens for seatless members, so the token
@@ -6293,17 +6345,24 @@ class _RoomScreenState extends State<RoomScreen>
       // for everyone including the owner/admin; seat controls stay on
       // long-press (already) and on the occupied-seat profile.
       if (occupied == null && _knownOccupiedSeats.contains(seat)) {
-        // The server already 409d this seat while the members list was
-        // failing: it is occupied, do not POST again — say so and
-        // refresh the list.
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            duration: Duration(seconds: 5),
-            content: Text('This seat is already occupied.'),
-          ),
-        );
-        unawaited(_loadRoomMembers());
-        return;
+        // The server 409d this seat while the members list was failing:
+        // it is occupied — unless the mark went stale (the occupant
+        // left and the seat row was freed; the presence-filtered
+        // members list cannot prove either way, so the mark is never
+        // pruned from it). If I am seated, do not risk my seat on a
+        // fresh attempt — just say so. If I am not seated, let the
+        // server decide with a fresh POST below: a 409 shows the same
+        // message, a freed seat is taken.
+        if (mySeat != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              duration: Duration(seconds: 5),
+              content: Text('This seat is already occupied.'),
+            ),
+          );
+          unawaited(_loadRoomMembers());
+          return;
+        }
       }
 
       if (occupied != null) {
@@ -7503,14 +7562,30 @@ class _RoomScreenState extends State<RoomScreen>
       }
       Map<String, dynamic>? joined;
       if (kicked == false) {
-        try {
-          joined = await widget.state.backend.joinRoomResult(
-            roomId: widget.room.id,
-            userId: widget.state.userId,
-            displayName: widget.state.displayName,
-          );
-        } catch (_) {
-          joined = null;
+        // Retest-2 fix, 2026-12-10: retry a transient re-join a few
+        // times with backoff before letting decideRoomRemoval see it.
+        // The old code tried ONCE, so a single overloaded re-join
+        // left the room in a state where every members poll 403d
+        // forever (23x room_membership_required in retest-2).
+        // Definitive errors are never retried — the server's answer
+        // is final there.
+        const backoff = [1000, 2000];
+        for (var attempt = 0; attempt < 3; attempt++) {
+          try {
+            joined = await widget.state.backend.joinRoomResult(
+              roomId: widget.room.id,
+              userId: widget.state.userId,
+              displayName: widget.state.displayName,
+            );
+          } catch (_) {
+            joined = null;
+          }
+          if (!_isTransientJoinError(joined) || !mounted) break;
+          if (attempt < 2) {
+            await Future.delayed(
+              Duration(milliseconds: backoff[attempt]),
+            );
+          }
         }
       }
       switch (decideRoomRemoval(kicked: kicked, joined: joined)) {
@@ -7893,9 +7968,30 @@ class _RoomScreenState extends State<RoomScreen>
     _ => Colors.transparent,
   };
 
-  /// Applies a room theme by id (used by the Room theme store).
-  Future<bool> applyRoomTheme(String themeId) async {
-    return _saveRoomConfiguration(themeId: themeId);
+  /// Applies a room theme by id (used by the Room theme store) and
+  /// returns the raw server result so the caller can show the failure
+  /// itself: the store is a bottom sheet, and a SnackBar shown from the
+  /// room screen's context renders UNDER the sheet, invisible
+  /// (retest-2 fix, 2026-12-10 — the 403 room_admin_required was
+  /// shown, just never seen).
+  Future<Map<String, dynamic>?> applyRoomTheme(String themeId) async {
+    return _saveRoomConfigurationResult(themeId: themeId);
+  }
+
+  /// Human-readable message for a failed room-settings save, shared
+  /// by the room screen SnackBar and the theme store sheet (retest-2
+  /// fix, 2026-12-10).
+  String roomSettingsErrorMessage(Map<String, dynamic>? result) {
+    final error = result?['error']?.toString() ?? '';
+    return error == 'room_admin_required'
+        ? 'Only the room owner or admin can change this setting.'
+        : error == 'room_membership_required'
+            ? 'You are not a member of this room anymore.'
+            : error == 'room_not_found'
+                ? 'This room no longer exists.'
+                : result == null
+                    ? 'Could not save this setting. Check your connection and try again.'
+                    : 'Could not save this setting.';
   }
 
   Future<void> _showRoomMusic() async {
@@ -10023,21 +10119,8 @@ class _RoomScreenState extends State<RoomScreen>
       // seat count, lock, …) used to fail SILENTLY — a non-owner
       // applying a theme got a 403 room_admin_required and nothing
       // happened on screen. Say what went wrong.
-      final error = result?['error']?.toString() ?? '';
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            error == 'room_admin_required'
-                ? 'Only the room owner or admin can change this setting.'
-                : error == 'room_membership_required'
-                    ? 'You are not a member of this room anymore.'
-                    : error == 'room_not_found'
-                        ? 'This room no longer exists.'
-                        : result == null
-                            ? 'Could not save this setting. Check your connection and try again.'
-                            : 'Could not save this setting.',
-          ),
-        ),
+        SnackBar(content: Text(roomSettingsErrorMessage(result))),
       );
       return result;
     }
@@ -15677,6 +15760,13 @@ class _RoomThemeStoreSheet extends StatefulWidget {
 class _RoomThemeStoreSheetState extends State<_RoomThemeStoreSheet> {
   var _tab = 0; // 0 = Theme, 1 = Cover frame
 
+  // Retest-2 fix, 2026-12-10: a failed theme apply must be VISIBLE
+  // in this sheet. The store is a bottom sheet, so the SnackBar the
+  // room screen shows renders UNDER the sheet, invisible — the 403
+  // room_admin_required was shown, just never seen. The error renders
+  // as an inline banner at the top of the sheet instead.
+  String? _applyError;
+
   _RoomScreenState get _s => widget.state;
 
   Future<bool> _isThemeOwned(String id) async {
@@ -15774,9 +15864,9 @@ class _RoomThemeStoreSheetState extends State<_RoomThemeStoreSheet> {
       );
       await _s.widget.state.refreshWallet();
     }
-    final ok = await _s.applyRoomTheme(theme.id);
+    final result = await _s.applyRoomTheme(theme.id);
     if (!mounted) return;
-    if (ok) {
+    if (result?['ok'] == true) {
       Navigator.pop(context);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -15784,6 +15874,11 @@ class _RoomThemeStoreSheetState extends State<_RoomThemeStoreSheet> {
                 ? '${theme.name} theme applied'
                 : '${theme.name} theme applied for 7 days')),
       );
+    } else {
+      // Retest-2 fix, 2026-12-10: the preview dialog has already
+      // popped, and the sheet is still open — show the failure as an
+      // inline banner in the sheet (a SnackBar would render under it).
+      setState(() => _applyError = _s.roomSettingsErrorMessage(result));
     }
   }
 
@@ -15894,6 +15989,40 @@ class _RoomThemeStoreSheetState extends State<_RoomThemeStoreSheet> {
             ],
           ),
           const SizedBox(height: 14),
+          if (_applyError != null) ...[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(
+                  horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.red.withValues(alpha: .16),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                    color: Colors.red.withValues(alpha: .45)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.error_outline_rounded,
+                      color: Colors.redAccent, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _applyError!,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  InkWell(
+                    onTap: () => setState(() => _applyError = null),
+                    child: const Icon(Icons.close_rounded,
+                        color: Colors.white70, size: 20),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
           if (_tab == 0) ...[
             // 2026-12-09: the Theme tab used to be a Row (customize +
             // default) followed by a shrinkWrap GridView — on the
@@ -15944,8 +16073,17 @@ class _RoomThemeStoreSheetState extends State<_RoomThemeStoreSheet> {
                     colors: const [Color(0xFF2A1A05), Color(0xFFFFD76A)],
                     selected: _s.roomThemeId == 'dark',
                     onTap: () async {
-                      final ok = await _s.applyRoomTheme('dark');
-                      if (ok && mounted) Navigator.pop(context);
+                      final result = await _s.applyRoomTheme('dark');
+                      if (!mounted) return;
+                      if (result?['ok'] == true) {
+                        Navigator.pop(context);
+                      } else {
+                        // Retest-2 fix, 2026-12-10: show the failure
+                        // inline in the sheet — a SnackBar renders
+                        // under this bottom sheet, invisible.
+                        setState(() => _applyError =
+                            _s.roomSettingsErrorMessage(result));
+                      }
                     },
                   );
                 }
