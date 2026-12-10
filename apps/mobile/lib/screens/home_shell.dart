@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -881,6 +882,11 @@ class _RoomsHomeState extends State<_RoomsHome> {
   Timer? _bannerAutoSlideTimer;
   int _currentBannerPage = 0;
 
+  // Party banners H5 (Mr. Wrong, 2026-12-10): the banner carousel is
+  // an H5 page now. The native carousel below stays as the fallback
+  // and shows only if the H5 page fails to load.
+  bool _partyBannersH5Failed = false;
+
   // Top Family pill avatars: the leaders of the top families, loaded once
   // with the party tab (Vinay, 2026-11-23).
   List<Map<String, dynamic>> _topFamilies = const [];
@@ -1111,6 +1117,60 @@ class _RoomsHomeState extends State<_RoomsHome> {
     }
   }
 
+  /// Party banners H5 message (DvxBanners JS channel, Mr. Wrong,
+  /// 2026-12-10): the H5 carousel sends {action:'open', target:...} /
+  /// {action:'openUrl', url} — route into the SAME native pages the
+  /// old carousel opened (_openWelcomePage / _openOfficialInfoPage /
+  /// _openRankings / Discover / room / external URL).
+  void _handleBannersMessage(String raw) {
+    late final Map<String, dynamic> msg;
+    try {
+      msg = jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {
+      return;
+    }
+    final String action = (msg['action'] ?? '').toString();
+    if (action == 'openUrl') {
+      final String url = (msg['url'] ?? '').toString().trim();
+      final Uri? uri = Uri.tryParse(url);
+      if (uri != null &&
+          uri.scheme.toLowerCase() == 'https' &&
+          uri.host.isNotEmpty) {
+        unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));
+      }
+      return;
+    }
+    if (action != 'open') return;
+    final String target = (msg['target'] ?? '').toString();
+    switch (target) {
+      case 'welcome':
+        _openWelcomePage();
+      case 'official':
+        _openOfficialInfoPage();
+      case 'rankings':
+        final int initialTab = msg['initialTab'] is int
+            ? msg['initialTab'] as int
+            : int.tryParse((msg['initialTab'] ?? '').toString()) ?? 1;
+        unawaited(_openRankings(context, initialTab: initialTab));
+      case 'discover':
+        widget.onSelect(1);
+      case 'room':
+        final String roomId = (msg['roomId'] ?? '').toString().trim();
+        if (roomId.isEmpty) return;
+        for (final room in state.rooms) {
+          if (room.id == roomId ||
+              formatPublicUserId(room.roomNumber) ==
+                  formatPublicUserId(roomId)) {
+            _openRoom(room);
+            return;
+          }
+        }
+      default:
+        // Unknown target — ignore.
+        break;
+    }
+  }
+
   // The followed-rooms endpoint is the source of truth for this section.
   // Do not intersect it with the live room list: that list intentionally omits
   // offline rooms, which previously made followed rooms disappear from Mine.
@@ -1278,108 +1338,134 @@ class _RoomsHomeState extends State<_RoomsHome> {
                 padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
                 child: Column(
                   children: [
-                    SizedBox(
-                      // Banner = 15% of the screen height (Mr. Wrong,
-                      // 2026-11-24: "Screen ka 15% banner ke liye"),
-                      // never below 160: on a short screen 15% would
-                      // squeeze the banner cards' content (their icon
-                      // alone is 90) and overflow (Mine page tests at
-                      // 800x600 caught this).
-                      height: math.max(
-                        160,
-                        MediaQuery.sizeOf(context).height * 0.15,
+                    // Party banners H5 (Mr. Wrong, 2026-12-10): the
+                    // banner area is an H5 page now; the native
+                    // carousel below is the fallback and shows only
+                    // if the H5 page fails to load.
+                    if (_partyBannersH5Failed) ...[
+                      SizedBox(
+                        // Banner = 15% of the screen height (Mr. Wrong,
+                        // 2026-11-24: "Screen ka 15% banner ke liye"),
+                        // never below 160: on a short screen 15% would
+                        // squeeze the banner cards' content (their icon
+                        // alone is 90) and overflow (Mine page tests at
+                        // 800x600 caught this).
+                        height: math.max(
+                          160,
+                          MediaQuery.sizeOf(context).height * 0.15,
+                        ),
+                        child: PageView(
+                          controller: _bannerPageController,
+                          onPageChanged: (page) {
+                            if (!mounted) return;
+                            setState(() => _currentBannerPage = page);
+                          },
+                          children: [
+                            if (!_hasConfiguredWelcomeBanner)
+                              _BuiltInBannerCard(
+                                badge: 'WELCOME',
+                                title: 'WELCOME TO VYBED',
+                                subtitle: 'Voice • Chat • Vibe — your community starts here',
+                                icon: Icons.waving_hand_rounded,
+                                accent: const Color(0xFF70E8FF),
+                                onTap: _openWelcomePage,
+                              ),
+                            if (!_hasConfiguredOfficialBanner)
+                              _BuiltInBannerCard(
+                                badge: 'OFFICIAL',
+                                title: 'VYBED OFFICIALS',
+                                subtitle: 'Official contact number and ID information',
+                                icon: Icons.verified_rounded,
+                                accent: const Color(0xFFB1A6FF),
+                                onTap: _openOfficialInfoPage,
+                              ),
+                            for (final banner in ownerBanners)
+                              _OwnerBannerCard(
+                                state: state,
+                                banner: banner,
+                                onTap: () => _openOwnerBanner(banner),
+                              ),
+                            _PromoCard(
+                              title: 'ROYAL PARTY',
+                              subtitle: 'Live rooms, rankings and royal rewards',
+                              icon: Icons.workspace_premium_rounded,
+                              onTap: () => _openRankings(context, initialTab: 0),
+                            ),
+                            _PromoCard(
+                              title: 'WEEKLY STAR',
+                              subtitle: 'Weekly rankings and royal rewards',
+                              icon: Icons.emoji_events_rounded,
+                              onTap: () => _openRankings(context, initialTab: 1),
+                            ),
+                            _PromoCard(
+                              title: 'THE GREAT NAVIGATOR',
+                              subtitle: 'Featured rooms and discovery',
+                              icon: Icons.explore_rounded,
+                              onTap: () => widget.onSelect(1),
+                            ),
+                          ],
+                        ),
                       ),
-                      child: PageView(
-                        controller: _bannerPageController,
-                        onPageChanged: (page) {
-                          if (!mounted) return;
-                          setState(() => _currentBannerPage = page);
-                        },
-                        children: [
-                          if (!_hasConfiguredWelcomeBanner)
-                            _BuiltInBannerCard(
-                              badge: 'WELCOME',
-                              title: 'WELCOME TO VYBED',
-                              subtitle: 'Voice • Chat • Vibe — your community starts here',
-                              icon: Icons.waving_hand_rounded,
-                              accent: const Color(0xFF70E8FF),
-                              onTap: _openWelcomePage,
-                            ),
-                          if (!_hasConfiguredOfficialBanner)
-                            _BuiltInBannerCard(
-                              badge: 'OFFICIAL',
-                              title: 'VYBED OFFICIALS',
-                              subtitle: 'Official contact number and ID information',
-                              icon: Icons.verified_rounded,
-                              accent: const Color(0xFFB1A6FF),
-                              onTap: _openOfficialInfoPage,
-                            ),
-                          for (final banner in ownerBanners)
-                            _OwnerBannerCard(
-                              state: state,
-                              banner: banner,
-                              onTap: () => _openOwnerBanner(banner),
-                            ),
-                          _PromoCard(
-                            title: 'ROYAL PARTY',
-                            subtitle: 'Live rooms, rankings and royal rewards',
-                            icon: Icons.workspace_premium_rounded,
-                            onTap: () => _openRankings(context, initialTab: 0),
-                          ),
-                          _PromoCard(
-                            title: 'WEEKLY STAR',
-                            subtitle: 'Weekly rankings and royal rewards',
-                            icon: Icons.emoji_events_rounded,
-                            onTap: () => _openRankings(context, initialTab: 1),
-                          ),
-                          _PromoCard(
-                            title: 'THE GREAT NAVIGATOR',
-                            subtitle: 'Featured rooms and discovery',
-                            icon: Icons.explore_rounded,
-                            onTap: () => widget.onSelect(1),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: List<Widget>.generate(_bannerSlideCount, (page) {
-                        final selected = page == _currentBannerPage;
-                        return Semantics(
-                          button: true,
-                          label: 'Show banner ${page + 1}',
-                          selected: selected,
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () {
-                              if (!_bannerPageController.hasClients) return;
-                              _bannerPageController.animateToPage(
-                                page,
-                                duration: const Duration(milliseconds: 300),
-                                curve: Curves.easeInOutCubic,
-                              );
-                            },
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 6),
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 220),
-                                curve: Curves.easeOut,
-                                width: selected ? 16 : 6,
-                                height: 6,
-                                margin: const EdgeInsets.symmetric(horizontal: 3),
-                                decoration: BoxDecoration(
-                                  color: selected
-                                      ? const Color(0xFFD09A0A)
-                                      : const Color(0x66B8A6D9),
-                                  borderRadius: BorderRadius.circular(99),
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: List<Widget>.generate(_bannerSlideCount, (page) {
+                          final selected = page == _currentBannerPage;
+                          return Semantics(
+                            button: true,
+                            label: 'Show banner ${page + 1}',
+                            selected: selected,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () {
+                                if (!_bannerPageController.hasClients) return;
+                                _bannerPageController.animateToPage(
+                                  page,
+                                  duration: const Duration(milliseconds: 300),
+                                  curve: Curves.easeInOutCubic,
+                                );
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 6),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 220),
+                                  curve: Curves.easeOut,
+                                  width: selected ? 16 : 6,
+                                  height: 6,
+                                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                                  decoration: BoxDecoration(
+                                    color: selected
+                                        ? const Color(0xFFD09A0A)
+                                        : const Color(0x66B8A6D9),
+                                    borderRadius: BorderRadius.circular(99),
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        );
-                      }),
-                    ),
+                          );
+                        }),
+                      ),
+                    ] else
+                      SizedBox(
+                        // Party banners H5 — same height as the native
+                        // carousel (banner + 8 gap + 18 dots row).
+                        height: math.max(
+                              160,
+                              MediaQuery.sizeOf(context).height * 0.15,
+                            ) +
+                            26,
+                        child: H5WebView(
+                          key: const Key('party-banners-h5'),
+                          page: H5Page.partyBanners,
+                          state: state,
+                          queryParams: const <String, String>{'app': 'vybed'},
+                          onLoadError: () {
+                            if (!mounted || _partyBannersH5Failed) return;
+                            setState(() => _partyBannersH5Failed = true);
+                          },
+                          onBannersMessage: _handleBannersMessage,
+                        ),
+                      ),
                   ],
                 ),
               ),
