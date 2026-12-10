@@ -60,6 +60,8 @@ import '../widgets/room_floating_logos.dart';
 import 'legal_policy_screen.dart';
 import 'games_screen.dart';
 import 'home_shell.dart';
+import 'mine_social_screens.dart';
+import 'top_families_screen.dart';
 import 'profile_screen.dart';
 import 'messages_screen.dart';
 import '../utils/rocket_progress.dart';
@@ -415,6 +417,17 @@ class _RoomScreenState extends State<RoomScreen>
   int _pressLuckyWinMultiplier = 0;
   Map<String, dynamic>? _pressLuckyWinGift;
   Timer? _topBannerTimer;
+  // Room events banner (Mr. Wrong, 2026-12-10): one floating box below
+  // the Game Center button — Weekly CP, VIP Celebration, Family Party —
+  // auto-changes every 2s like the Party page top banners.
+  final PageController _roomEventsPageController = PageController();
+  Timer? _roomEventsAutoSlideTimer;
+  int _roomEventsCurrentPage = 0;
+  static const List<String> _roomEventLabels = <String>[
+    'Weekly CP',
+    'VIP Celebration',
+    'Family Party',
+  ];
   final Set<String> _seenTopBannerKeys = <String>{};
   // Gift combo (Vinay, 2026-11-21): after a gift-box send, a combo button
   // appears below the Rocket so the same gift can be sent again to the
@@ -602,6 +615,20 @@ class _RoomScreenState extends State<RoomScreen>
     // Rules banner auto-dismiss (audit fix, 2026-12-09).
     _rulesBannerTimer = Timer(const Duration(seconds: 10), () {
       if (mounted) setState(() => _rulesBannerVisible = false);
+    });
+
+    // Room events banner auto-slide (Mr. Wrong, 2026-12-10): every 2s,
+    // same 420ms slide as the Party page top banners.
+    _roomEventsAutoSlideTimer =
+        Timer.periodic(const Duration(seconds: 2), (_) {
+      if (!mounted || !_roomEventsPageController.hasClients) return;
+      final nextPage =
+          (_roomEventsCurrentPage + 1) % _roomEventLabels.length;
+      _roomEventsPageController.animateToPage(
+        nextPage,
+        duration: const Duration(milliseconds: 420),
+        curve: Curves.easeInOutCubic,
+      );
     });
 
     // Family daily tasks (Mr. Wrong, 2026-11-24): staying in a family
@@ -3684,6 +3711,8 @@ class _RoomScreenState extends State<RoomScreen>
     giftEffectTimer?.cancel();
     giftRibbonTimer?.cancel();
     _topBannerTimer?.cancel();
+    _roomEventsAutoSlideTimer?.cancel();
+    _roomEventsPageController.dispose();
     for (final timer in seatReactionTimers.values) {
       timer.cancel();
     }
@@ -7879,6 +7908,80 @@ class _RoomScreenState extends State<RoomScreen>
         unawaited(_connectGameLive('greedy-girl'));
       }
     }
+  }
+
+  /// Room events banner picture (Mr. Wrong, 2026-12-10): each event has
+  /// its own picture. Weekly CP and Family Party use bundled assets;
+  /// VIP Celebration uses the gold silk from the shared H5 bucket (the
+  /// same picture as the approved preview) with a gold gradient + crown
+  /// fallback when offline.
+  Widget _roomEventPicture(int index) {
+    switch (index) {
+      case 1:
+        return Image.network(
+          'https://storage.googleapis.com/darkvibex-h5/vip/vip_gold_bg.jpg',
+          fit: BoxFit.cover,
+          errorBuilder: (context, error, stackTrace) => Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: <Color>[Color(0xFF8A6D1B), Color(0xFFFFD700)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+            ),
+            child: const Center(
+              child: Icon(
+                Icons.workspace_premium_rounded,
+                color: Colors.white,
+                size: 24,
+              ),
+            ),
+          ),
+        );
+      case 2:
+        return Image.asset(
+          'assets/images/family_banner_new.webp',
+          fit: BoxFit.cover,
+        );
+      default:
+        return Image.asset(
+          'assets/images/cp_card_reference.webp',
+          fit: BoxFit.cover,
+        );
+    }
+  }
+
+  /// Room events banner tap (Mr. Wrong, 2026-12-10): opens the tapped
+  /// event as a bottom sheet the same size as the game page (60% of
+  /// screen height) — Weekly CP, VIP Celebration, Family Party. Same
+  /// destination screens as the Events page in the Party tab.
+  Future<void> _openRoomEvent(int index) async {
+    final Widget page;
+    switch (index) {
+      case 0:
+        page = CpRankingScreen(state: widget.state);
+        break;
+      case 1:
+        page = H5WebViewScreen(
+          page: H5Page.vip,
+          queryParams: <String, String>{
+            if (widget.state.userId.trim().isNotEmpty)
+              'userId': widget.state.userId,
+          },
+        );
+        break;
+      default:
+        page = TopFamiliesScreen(state: widget.state);
+        break;
+    }
+    await NavGuard.showSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => SizedBox(
+        height: MediaQuery.sizeOf(context).height * .6,
+        child: page,
+      ),
+    );
   }
 
   /// Room share sheet (): "Invite your friends to play
@@ -14724,6 +14827,9 @@ class _RoomScreenState extends State<RoomScreen>
             bottom: 138,
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              // Right-aligned: the Game Center button keeps its exact
+              // spot; the wider events banner below it extends left.
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Semantics(
                   button: true,
@@ -14766,6 +14872,114 @@ class _RoomScreenState extends State<RoomScreen>
                     radius: 26,
                     onTap: _openGames,
                     child: const RoomGameRemoteLogo(size: 54),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                // Room events banner (Mr. Wrong, 2026-12-10): one box
+                // below the Game Center button — picture + name,
+                // auto-changes every 2s, tap opens the event at
+                // game-page size (60% bottom sheet).
+                SizedBox(
+                  key: const Key('room-events-banner'),
+                  width: 76,
+                  height: 60,
+                  child: PageView.builder(
+                    controller: _roomEventsPageController,
+                    itemCount: _roomEventLabels.length,
+                    onPageChanged: (page) {
+                      if (mounted) {
+                        setState(() => _roomEventsCurrentPage = page);
+                      }
+                    },
+                    itemBuilder: (context, index) {
+                      return Semantics(
+                        button: true,
+                        label: _roomEventLabels[index],
+                        child: GestureDetector(
+                          onTap: () => _openRoomEvent(index),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: TinniPalette.brightGold,
+                                width: 1.5,
+                              ),
+                            ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(9),
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  _roomEventPicture(index),
+                                  // Dark gradient at the bottom for the label.
+                                  const DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        colors: <Color>[
+                                          Colors.transparent,
+                                          Color(0xB3140A28),
+                                        ],
+                                        begin: Alignment.topCenter,
+                                        end: Alignment.bottomCenter,
+                                        stops: <double>[0.55, 1],
+                                      ),
+                                    ),
+                                  ),
+                                  // Dots (1/3) top-right.
+                                  Positioned(
+                                    top: 4,
+                                    right: 5,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: List<Widget>.generate(
+                                        _roomEventLabels.length,
+                                        (dot) => Container(
+                                          width: 5,
+                                          height: 5,
+                                          margin: const EdgeInsets.only(
+                                            left: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: dot ==
+                                                    _roomEventsCurrentPage
+                                                ? TinniPalette.brightGold
+                                                : Colors.white54,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  // Event name bottom-left.
+                                  Positioned(
+                                    left: 5,
+                                    right: 5,
+                                    bottom: 3,
+                                    child: Text(
+                                      _roomEventLabels[index],
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 9,
+                                        height: 1.1,
+                                        fontWeight: FontWeight.w800,
+                                        shadows: <Shadow>[
+                                          Shadow(
+                                            color: Colors.black87,
+                                            blurRadius: 2,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ),
               ],
