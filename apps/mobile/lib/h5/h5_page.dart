@@ -24,6 +24,8 @@ enum H5Page {
   greedyGirl,
   rocketFly,
   partyBanners,
+  roomEventsBanners,
+  roomEvents,
 }
 
 /// Resolves an [H5Page] to its backend URL.
@@ -46,17 +48,28 @@ class H5Urls {
       H5Page.greedyGirl => 'greedy-girl.html',
       H5Page.rocketFly => 'rocket-fly.html',
       H5Page.partyBanners => 'party-banners.html',
+      H5Page.roomEventsBanners => 'room-events-banners.html',
+      H5Page.roomEvents => 'room-events.html',
     };
   }
 
   static String urlFor(H5Page page) {
-    // Party banners live in the public shared-H5 bucket (GCloud),
-    // not R2 — they have their own base, so they never go through
-    // the signed-URL path (Mr. Wrong, 2026-12-10: the whole Party
-    // banner area is H5 now).
-    if (page == H5Page.partyBanners) {
+    // Party banners + room events pages live in the public
+    // shared-H5 bucket (GCloud), not R2 — they have their own base,
+    // so they never go through the signed-URL path (Mr. Wrong,
+    // 2026-12-10: the whole Party banner area is H5 now; room
+    // events banners too).
+    if (page == H5Page.partyBanners ||
+        page == H5Page.roomEventsBanners ||
+        page == H5Page.roomEvents) {
+      final String file = switch (page) {
+        H5Page.partyBanners => 'party-banners.html',
+        H5Page.roomEventsBanners => 'room-events-banners.html',
+        H5Page.roomEvents => 'room-events.html',
+        _ => 'party-banners.html',
+      };
       final String t = DateTime.now().millisecondsSinceEpoch.toString();
-      return 'https://storage.googleapis.com/darkvibex-h5/party-banners.html?t=$t';
+      return 'https://storage.googleapis.com/darkvibex-h5/$file?t=$t';
     }
     final String b = base;
     final String path = switch (page) {
@@ -68,6 +81,8 @@ class H5Urls {
       H5Page.rocketFly => '/rocket-fly.html',
       // Unreachable (early return above) — kept for exhaustiveness.
       H5Page.partyBanners => '/party-banners.html',
+      H5Page.roomEventsBanners => '/room-events-banners.html',
+      H5Page.roomEvents => '/room-events.html',
     };
     // Fresh load every time: H5 lives on the backend (R2) and must update
     // without a new APK. A timestamp makes each load a unique URL, so the
@@ -85,6 +100,8 @@ class H5Urls {
       H5Page.greedyGirl => 'Greedy Girl',
       H5Page.rocketFly => 'Rocket',
       H5Page.partyBanners => 'Party',
+      H5Page.roomEventsBanners => 'Events',
+      H5Page.roomEvents => 'Events',
     };
   }
 }
@@ -112,6 +129,7 @@ class H5WebView extends StatefulWidget {
     this.onContentTop,
     this.queryParams,
     this.onBannersMessage,
+    this.onEventBannersMessage,
   });
 
   final H5Page page;
@@ -124,6 +142,12 @@ class H5WebView extends StatefulWidget {
   /// Raw JSON from the `DvxBanners` JS channel (party banners page
   /// only): `{action:'open', target:...}` / `{action:'openUrl', url}`.
   final ValueChanged<String>? onBannersMessage;
+
+  /// Raw JSON from the `DvxEventBanners` JS channel (room events
+  /// banners page + events page): `{action:'open', target:...,
+  /// eventPage:...}` / `{action:'openUrl', url}` /
+  /// `{action:'close'}` (events page close button).
+  final ValueChanged<String>? onEventBannersMessage;
 
   /// Reports the top edge (px from the WebView top) of the page's
   /// `.topbar` once the page lays out. The game overlay uses it to park
@@ -172,6 +196,15 @@ class H5WebViewState extends State<H5WebView> {
         'DvxBanners',
         onMessageReceived: (JavaScriptMessage message) {
           widget.onBannersMessage?.call(message.message);
+        },
+      );
+    }
+    if (widget.page == H5Page.roomEventsBanners ||
+        widget.page == H5Page.roomEvents) {
+      controller.addJavaScriptChannel(
+        'DvxEventBanners',
+        onMessageReceived: (JavaScriptMessage message) {
+          widget.onEventBannersMessage?.call(message.message);
         },
       );
     }
@@ -236,15 +269,25 @@ class H5WebViewState extends State<H5WebView> {
     final WebViewController? controller = _controller;
     if (controller == null) return;
     _loadAttempts++;
-    if (widget.page == H5Page.partyBanners) {
-      // Party banners live in the public shared-H5 bucket (GCloud),
-      // not R2 — no signed URL. The page takes ?api= (Worker origin)
-      // so its /api/banners fetch works cross-origin (the Worker
-      // allows CORS *), plus ?token= like every other H5 page.
+    if (widget.page == H5Page.partyBanners ||
+        widget.page == H5Page.roomEventsBanners ||
+        widget.page == H5Page.roomEvents) {
+      // Party banners + room events pages live in the public
+      // shared-H5 bucket (GCloud), not R2 — no signed URL. The
+      // carousel takes ?api= (Worker origin) so its /api/banners
+      // fetch works cross-origin (the Worker allows CORS *), plus
+      // ?token= like every other H5 page. The events page renders
+      // from its URL params (?event=&name=&img=) and ignores these.
+      final String file = switch (widget.page) {
+        H5Page.partyBanners => 'party-banners.html',
+        H5Page.roomEventsBanners => 'room-events-banners.html',
+        H5Page.roomEvents => 'room-events.html',
+        _ => 'party-banners.html',
+      };
       final String? token = BackendApi.sessionToken;
       final String t = DateTime.now().millisecondsSinceEpoch.toString();
       final Uri url = Uri.parse(
-        'https://storage.googleapis.com/darkvibex-h5/party-banners.html',
+        'https://storage.googleapis.com/darkvibex-h5/$file',
       ).replace(queryParameters: <String, String>{
         if (token != null && token.trim().isNotEmpty)
           'token': token.trim(),
@@ -706,6 +749,7 @@ class H5WebViewScreen extends StatefulWidget {
     this.onLoadError,
     this.state,
     this.queryParams,
+    this.onEventBannersMessage,
   });
 
   final H5Page page;
@@ -714,6 +758,10 @@ class H5WebViewScreen extends StatefulWidget {
 
   /// Extra query params for the page (passed through to [H5WebView]).
   final Map<String, String>? queryParams;
+
+  /// Raw JSON from the `DvxEventBanners` JS channel (room events
+  /// page only): `{action:'close'}` from the page's close button.
+  final ValueChanged<String>? onEventBannersMessage;
 
   @override
   State<H5WebViewScreen> createState() => _H5WebViewScreenState();
@@ -731,6 +779,7 @@ class _H5WebViewScreenState extends State<H5WebViewScreen> {
         onLoadError: widget.onLoadError,
         state: widget.state,
         queryParams: widget.queryParams,
+        onEventBannersMessage: widget.onEventBannersMessage,
       ),
     );
   }
