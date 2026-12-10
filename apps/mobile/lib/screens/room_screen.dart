@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
@@ -423,6 +424,9 @@ class _RoomScreenState extends State<RoomScreen>
   final PageController _roomEventsPageController = PageController();
   Timer? _roomEventsAutoSlideTimer;
   int _roomEventsCurrentPage = 0;
+  // Room events banner H5 (Mr. Wrong, 2026-12-10): true once the H5
+  // carousel fails to load — the native PageView fallback shows then.
+  bool _roomEventsH5Failed = false;
   static const List<String> _roomEventLabels = <String>[
     'Weekly CP',
     'VIP Celebration',
@@ -7984,6 +7988,97 @@ class _RoomScreenState extends State<RoomScreen>
     );
   }
 
+  /// Room events banner H5 message (DvxEventBanners JS channel, Mr. Wrong,
+  /// 2026-12-10): the H5 carousel sends {action:'open', target:...,
+  /// eventPage:...} / {action:'open', target:'room', roomId} /
+  /// {action:'openUrl', url} — event taps open the H5 events page
+  /// (room-events.html, "Coming Soon" for now) FULL SCREEN; room: links
+  /// open the room; https: links open the browser.
+  void _handleEventBannersMessage(String raw) {
+    late final Map<String, dynamic> msg;
+    try {
+      msg = jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {
+      return;
+    }
+    final String action = (msg['action'] ?? '').toString();
+    if (action == 'openUrl') {
+      final String url = (msg['url'] ?? '').toString().trim();
+      final Uri? uri = Uri.tryParse(url);
+      if (uri != null &&
+          uri.scheme.toLowerCase() == 'https' &&
+          uri.host.isNotEmpty) {
+        unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));
+      }
+      return;
+    }
+    if (action != 'open') return;
+    final String target = (msg['target'] ?? '').toString();
+    if (target == 'room') {
+      final String roomId = (msg['roomId'] ?? '').toString().trim();
+      if (roomId.isEmpty) return;
+      for (final room in widget.state.rooms) {
+        if (room.id == roomId ||
+            formatPublicUserId(room.roomNumber) ==
+                formatPublicUserId(roomId)) {
+          unawaited(
+            NavGuard.push(
+              context,
+              MaterialPageRoute<void>(
+                builder: (_) => RoomScreen(state: widget.state, room: room),
+              ),
+            ),
+          );
+          return;
+        }
+      }
+      return;
+    }
+    if (target.isEmpty) return;
+    // Event slug → open the H5 events page FULL SCREEN (Mr. Wrong,
+    // 2026-12-10: "Full screen page khulega"). The page shows the
+    // event picture + name + "Coming Soon" for now. name/img/app come
+    // from the carousel's eventPage URL.
+    final Map<String, String> eventParams = <String, String>{
+      'event': target,
+      'app': 'vybed',
+    };
+    final String eventPage = (msg['eventPage'] ?? '').toString();
+    if (eventPage.isNotEmpty) {
+      final Uri? eventUri = Uri.tryParse(eventPage);
+      if (eventUri != null) {
+        for (final MapEntry<String, String> e
+            in eventUri.queryParameters.entries) {
+          if (e.value.isNotEmpty) eventParams[e.key] = e.value;
+        }
+      }
+    }
+    unawaited(
+      NavGuard.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => H5WebViewScreen(
+            page: H5Page.roomEvents,
+            state: widget.state,
+            queryParams: eventParams,
+            onEventBannersMessage: (String closeRaw) {
+              try {
+                final Map<String, dynamic> closeMsg =
+                    jsonDecode(closeRaw) as Map<String, dynamic>;
+                if ((closeMsg['action'] ?? '').toString() == 'close' &&
+                    mounted) {
+                  Navigator.of(context).pop();
+                }
+              } catch (_) {
+                // Not a close message — ignore.
+              }
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
   /// Room share sheet (): "Invite your friends to play
   /// together" — copy link, WhatsApp, Facebook, Messenger, system share.
   /// (VybeD targets only; no third-party friends.)
@@ -14877,13 +14972,18 @@ class _RoomScreenState extends State<RoomScreen>
                 const SizedBox(height: 8),
                 // Room events banner (Mr. Wrong, 2026-12-10): one box
                 // below the Game Center button — picture + name,
-                // auto-changes every 2s, tap opens the event at
-                // game-page size (60% bottom sheet).
+                // auto-changes every 2s, tap opens the H5 events page
+                // FULL SCREEN (Mr. Wrong: "Full screen page khulega").
+                // H5 (2026-12-10): the shared H5 carousel
+                // (room-events-banners.html) is primary now — content
+                // changes from H5 only, no APK. The native PageView
+                // stays as the fallback when the H5 page fails to load
+                // (same pattern as the Party page banner).
                 SizedBox(
                   key: const Key('room-events-banner'),
                   width: 76,
                   height: 60,
-                  child: PageView.builder(
+                  child: _roomEventsH5Failed ? PageView.builder(
                     controller: _roomEventsPageController,
                     itemCount: _roomEventLabels.length,
                     onPageChanged: (page) {
@@ -14979,6 +15079,15 @@ class _RoomScreenState extends State<RoomScreen>
                           ),
                         ),
                       );
+                    },
+                  ) : H5WebView(
+                    page: H5Page.roomEventsBanners,
+                    state: widget.state,
+                    queryParams: const <String, String>{'app': 'vybed'},
+                    onEventBannersMessage: _handleEventBannersMessage,
+                    onLoadError: () {
+                      if (!mounted || _roomEventsH5Failed) return;
+                      setState(() => _roomEventsH5Failed = true);
                     },
                   ),
                 ),
