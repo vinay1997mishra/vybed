@@ -179,8 +179,20 @@ class BackendApi {
         // 2026-12-09: the server's error string used to be thrown away
         // here, so a 401/403/400 read exactly like "no data" in every
         // screen (empty gift box, empty activity, empty themes).
-        debugPrint(
-            'BackendApi $method $path -> ${response.statusCode} ${value['error'] ?? ''}');
+        // Retest-3 fix, 2026-12-10: 131x bare `-> 503` (empty error)
+        // could not be diagnosed — the 503 body was a JSON map with NO
+        // `error` field (a platform-level 503, not Worker code). Log
+        // the raw body snippet in that case so the next retest can
+        // name the cause instead of guessing.
+        final errorText = value['error']?.toString() ?? '';
+        if (errorText.isEmpty) {
+          final snippet = text.length > 200 ? text.substring(0, 200) : text;
+          debugPrint(
+              'BackendApi $method $path -> ${response.statusCode} <no error field> $snippet');
+        } else {
+          debugPrint(
+              'BackendApi $method $path -> ${response.statusCode} $errorText');
+        }
         return returnErrorBody ? value : null;
       }
       return value;
