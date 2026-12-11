@@ -2119,6 +2119,29 @@ class _DiscoverHomeState extends State<_DiscoverHome> {
     );
   }
 
+  /// GCloud game lobby (Mr. Wrong, 2026-12-11): Discover opens the
+  /// shared-H5 lobby on the live GCloud API. The Chess/Ludo boards
+  /// need a room and show "Room se kholo" without one, so Discover
+  /// (no room) uses the player's own table key — an invitee joins
+  /// with the same key. Uno needs no room (tables open by code).
+  void _openGameLobby(H5Page page, String game) {
+    final Map<String, String> params = <String, String>{
+      if (page != H5Page.unoLobby)
+        'room': '$game-${widget.state.userId.trim()}',
+      if (page == H5Page.chessLobby) 'points': '0',
+    };
+    NavGuard.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => H5WebViewScreen(
+          page: page,
+          state: widget.state,
+          queryParams: params,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final q = query.trim().toLowerCase();
@@ -2193,6 +2216,50 @@ class _DiscoverHomeState extends State<_DiscoverHome> {
                   EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             ),
           ),
+          // Games (Mr. Wrong, 2026-12-11): the shared-H5 lobbies on
+          // the live GCloud API — Ludo, Chess and Uno, straight from
+          // Discover. The board opens from the lobby; in a room the
+          // board opens directly from Game Center instead.
+          const SizedBox(height: 16),
+          const Text(
+            'Games',
+            style: TextStyle(
+              color: Color(0xFF2A2140),
+              fontSize: 17,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: _DiscoverGameCard(
+                  key: const Key('discover-game-ludo'),
+                  icon: '🎲',
+                  label: 'Ludo',
+                  onTap: () => _openGameLobby(H5Page.ludoLobby, 'ludo'),
+                ),
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: _DiscoverGameCard(
+                  key: const Key('discover-game-chess'),
+                  icon: '♟️',
+                  label: 'Chess',
+                  onTap: () => _openGameLobby(H5Page.chessLobby, 'chess'),
+                ),
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: _DiscoverGameCard(
+                  key: const Key('discover-game-uno'),
+                  icon: '🃏',
+                  label: 'Uno',
+                  onTap: () => _openGameLobby(H5Page.unoLobby, 'uno'),
+                ),
+              ),
+            ],
+          ),
           if (trending.isNotEmpty) ...[
             const SizedBox(height: 16),
             const Text(
@@ -2257,6 +2324,51 @@ class _DiscoverHomeState extends State<_DiscoverHome> {
               ),
             ),
         ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One game tile on Discover (light glass theme like the rest of the
+/// tab): a white card with the game icon + name. Tapping opens the
+/// shared-H5 lobby on the live GCloud API.
+class _DiscoverGameCard extends StatelessWidget {
+  const _DiscoverGameCard({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final String icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      color: Colors.white,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(icon, style: const TextStyle(fontSize: 30)),
+              const SizedBox(height: 6),
+              Text(
+                label,
+                style: const TextStyle(
+                  color: Color(0xFF2A2140),
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

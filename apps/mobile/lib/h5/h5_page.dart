@@ -26,6 +26,14 @@ enum H5Page {
   partyBanners,
   roomEventsBanners,
   roomEvents,
+  // GCloud shared-H5 games (Mr. Wrong, 2026-12-11): Chess, Ludo and
+  // Uno lobbies + boards run on the live GCloud API + the shared
+  // darkvibex-h5 bucket — the same pages Tinni/Native use.
+  chessLobby,
+  chess,
+  ludoLobby,
+  unoLobby,
+  uno,
 }
 
 /// Resolves an [H5Page] to its backend URL.
@@ -36,6 +44,32 @@ class H5Urls {
   const H5Urls._();
 
   static String get base => decodeHidden(kHiddenAssetBaseFragments);
+
+  /// Live GCloud game API (Cloud Run, public) + shared H5 bucket.
+  /// The Chess/Ludo/Uno pages call this API directly — they take
+  /// `?api=` (verified live 2026-12-11: chess/ludo/uno + tasks 200).
+  static const String gcloudApiBase =
+      'https://h5-games-api-707253591834.us-central1.run.app';
+
+  /// One shared H5 bucket for VybeD, Tinni and Native (public).
+  static const String gcloudH5Base =
+      'https://storage.googleapis.com/darkvibex-h5';
+
+  /// Pages that load from the public shared-H5 bucket (GCloud) with
+  /// `?api=` = the live GCloud API — never through the signed-URL
+  /// (R2) path. The banner pages are the exception: they take
+  /// `?api=` = the Worker origin (their /api/banners lives there).
+  static bool isGCloudPage(H5Page page) {
+    return switch (page) {
+      H5Page.chessLobby ||
+      H5Page.chess ||
+      H5Page.ludoLobby ||
+      H5Page.ludo ||
+      H5Page.unoLobby ||
+      H5Page.uno => true,
+      _ => false,
+    };
+  }
 
   /// R2 key of the page (no leading slash). The app mints a signed URL
   /// for this key before loading the page — the link is never hardcoded.
@@ -50,6 +84,11 @@ class H5Urls {
       H5Page.partyBanners => 'party-banners.html',
       H5Page.roomEventsBanners => 'room-events-banners.html',
       H5Page.roomEvents => 'room-events.html',
+      H5Page.chessLobby => 'chess-lobby.html',
+      H5Page.chess => 'chess.html',
+      H5Page.ludoLobby => 'ludo-lobby.html',
+      H5Page.unoLobby => 'uno-lobby.html',
+      H5Page.uno => 'uno.html',
     };
   }
 
@@ -58,24 +97,19 @@ class H5Urls {
     // shared-H5 bucket (GCloud), not R2 — they have their own base,
     // so they never go through the signed-URL path (Mr. Wrong,
     // 2026-12-10: the whole Party banner area is H5 now; room
-    // events banners too).
+    // events banners too). The GCloud game pages (Chess/Ludo/Uno,
+    // 2026-12-11) live in the same bucket.
     if (page == H5Page.partyBanners ||
         page == H5Page.roomEventsBanners ||
-        page == H5Page.roomEvents) {
-      final String file = switch (page) {
-        H5Page.partyBanners => 'party-banners.html',
-        H5Page.roomEventsBanners => 'room-events-banners.html',
-        H5Page.roomEvents => 'room-events.html',
-        _ => 'party-banners.html',
-      };
+        page == H5Page.roomEvents ||
+        isGCloudPage(page)) {
       final String t = DateTime.now().millisecondsSinceEpoch.toString();
-      return 'https://storage.googleapis.com/darkvibex-h5/$file?t=$t';
+      return '$gcloudH5Base/${keyFor(page)}?t=$t';
     }
     final String b = base;
     final String path = switch (page) {
       H5Page.vip => '/vip/vip.html',
       H5Page.store => '/store/store.html',
-      H5Page.ludo => '/ludo.html',
       H5Page.girlsParty => '/girls-party.html',
       H5Page.greedyGirl => '/greedy-girl.html',
       H5Page.rocketFly => '/rocket-fly.html',
@@ -83,6 +117,12 @@ class H5Urls {
       H5Page.partyBanners => '/party-banners.html',
       H5Page.roomEventsBanners => '/room-events-banners.html',
       H5Page.roomEvents => '/room-events.html',
+      H5Page.ludo => '/ludo.html',
+      H5Page.chessLobby => '/chess-lobby.html',
+      H5Page.chess => '/chess.html',
+      H5Page.ludoLobby => '/ludo-lobby.html',
+      H5Page.unoLobby => '/uno-lobby.html',
+      H5Page.uno => '/uno.html',
     };
     // Fresh load every time: H5 lives on the backend (R2) and must update
     // without a new APK. A timestamp makes each load a unique URL, so the
@@ -102,6 +142,11 @@ class H5Urls {
       H5Page.partyBanners => 'Party',
       H5Page.roomEventsBanners => 'Events',
       H5Page.roomEvents => 'Events',
+      H5Page.chessLobby => 'Chess',
+      H5Page.chess => 'Chess',
+      H5Page.ludoLobby => 'Ludo',
+      H5Page.unoLobby => 'Uno',
+      H5Page.uno => 'Uno',
     };
   }
 }
@@ -271,29 +316,48 @@ class H5WebViewState extends State<H5WebView> {
     _loadAttempts++;
     if (widget.page == H5Page.partyBanners ||
         widget.page == H5Page.roomEventsBanners ||
-        widget.page == H5Page.roomEvents) {
+        widget.page == H5Page.roomEvents ||
+        H5Urls.isGCloudPage(widget.page)) {
       // Party banners + room events pages live in the public
       // shared-H5 bucket (GCloud), not R2 — no signed URL. The
       // carousel takes ?api= (Worker origin) so its /api/banners
       // fetch works cross-origin (the Worker allows CORS *), plus
       // ?token= like every other H5 page. The events page renders
       // from its URL params (?event=&name=&img=) and ignores these.
-      final String file = switch (widget.page) {
-        H5Page.partyBanners => 'party-banners.html',
-        H5Page.roomEventsBanners => 'room-events-banners.html',
-        H5Page.roomEvents => 'room-events.html',
-        _ => 'party-banners.html',
-      };
+      //
+      // The GCloud game pages (Chess/Ludo/Uno, 2026-12-11) live in
+      // the same bucket but take ?api= = the live GCloud API base
+      // (their game calls go there, not to the Worker), plus ?room=
+      // ?user= ?token= from the caller / logged-in state. The pages
+      // show an honest "Room se kholo" state without a room — never
+      // a fake game — so callers must always pass a room.
+      final bool isGame = H5Urls.isGCloudPage(widget.page);
       final String? token = BackendApi.sessionToken;
       final String t = DateTime.now().millisecondsSinceEpoch.toString();
+      final Map<String, String> extra = <String, String>{
+        ...?widget.queryParams,
+      };
+      // The game pages identify the player from ?user= / ?name=;
+      // fill them from the logged-in state when the caller did not
+      // pass them (the pages fall back to a guest id otherwise).
+      final AppState? state = widget.state;
+      if (isGame && state != null) {
+        if (!extra.containsKey('user') && state.userId.trim().isNotEmpty) {
+          extra['user'] = state.userId.trim();
+        }
+        if (!extra.containsKey('name') &&
+            state.displayName.trim().isNotEmpty) {
+          extra['name'] = state.displayName.trim();
+        }
+      }
       final Uri url = Uri.parse(
-        'https://storage.googleapis.com/darkvibex-h5/$file',
+        '${H5Urls.gcloudH5Base}/${H5Urls.keyFor(widget.page)}',
       ).replace(queryParameters: <String, String>{
         if (token != null && token.trim().isNotEmpty)
           'token': token.trim(),
-        'api': BackendApi.origin,
+        'api': isGame ? H5Urls.gcloudApiBase : BackendApi.origin,
         't': t,
-        ...?widget.queryParams,
+        ...extra,
       });
       controller.loadRequest(url);
       return;

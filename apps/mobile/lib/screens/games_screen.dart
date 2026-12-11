@@ -37,14 +37,71 @@ class GamesScreen extends StatefulWidget {
 }
 
 class _GamesScreenState extends State<GamesScreen> {
+  /// Room key for a GCloud game table. In a room it is the real room
+  /// id (everyone in the room joins the same table); outside a room
+  /// (Discover) it is the player's own table — the Chess/Ludo boards
+  /// need a room and show "Room se kholo" without one, never a fake
+  /// game — and an invitee joins with the same key.
+  String _tableRoom(String game) {
+    final roomId = widget.roomId?.trim() ?? '';
+    if (roomId.isNotEmpty) return roomId;
+    return '$game-${widget.state.userId.trim()}';
+  }
+
   Future<void> _openOnlineLudo({
     required int playerCount,
     String? colorPair,
   }) async {
+    // Ludo board (room ke andar sirf board, Mr. Wrong 2026-12-11):
+    // the shared-H5 board on the live GCloud API — room + players
+    // wired in now (they used to be picked and then dropped).
     await NavGuard.push<void>(
       context,
       MaterialPageRoute<void>(
-        builder: (_) => const H5WebViewScreen(page: H5Page.ludo),
+        builder: (_) => H5WebViewScreen(
+          page: H5Page.ludo,
+          state: widget.state,
+          queryParams: <String, String>{
+            'room': _tableRoom('ludo'),
+            'player_count': '$playerCount',
+            if (colorPair != null && colorPair.isNotEmpty)
+              'color_pair': colorPair,
+          },
+        ),
+      ),
+    );
+  }
+
+  /// Chess lobby (Game Center / room): the lobby forwards room + user
+  /// to the board on the live GCloud API. Points come from the API —
+  /// the lobby fetches the real total, so 0 here is only the first
+  /// paint, never a fake value.
+  Future<void> _openChess() async {
+    await NavGuard.push<void>(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => H5WebViewScreen(
+          page: H5Page.chessLobby,
+          state: widget.state,
+          queryParams: <String, String>{
+            'room': _tableRoom('chess'),
+            'points': '0',
+          },
+        ),
+      ),
+    );
+  }
+
+  /// Uno lobby: the lobby creates/joins a table by code and opens the
+  /// board on the live GCloud API (user + name come from state).
+  Future<void> _openUno() async {
+    await NavGuard.push<void>(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => H5WebViewScreen(
+          page: H5Page.unoLobby,
+          state: widget.state,
+        ),
       ),
     );
   }
@@ -252,6 +309,32 @@ class _GamesScreenState extends State<GamesScreen> {
               ),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: _openLudo,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Card(
+            child: ListTile(
+              key: const Key('open-chess'),
+              leading: const Text('♟️', style: TextStyle(fontSize: 32)),
+              title: const Text('Chess'),
+              subtitle: const Text(
+                'Classical, Blitz, Rapid + 6 variants • live server game',
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: _openChess,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Card(
+            child: ListTile(
+              key: const Key('open-uno'),
+              leading: const Text('🃏', style: TextStyle(fontSize: 32)),
+              title: const Text('Uno'),
+              subtitle: const Text(
+                'Create, random match or join by code • 3D cards',
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: _openUno,
             ),
           ),
         ],
