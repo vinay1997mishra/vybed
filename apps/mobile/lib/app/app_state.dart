@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../call/call_ringtone.dart';
 import '../i18n/vybed_localization.dart';
 import '../infra/backend_api.dart';
+import '../infra/display_cache.dart';
 import '../infra/local_message_cache.dart';
 import '../ui/tinni_style.dart';
 import '../vip/vip_policy.dart';
@@ -119,6 +120,7 @@ class AppState extends ChangeNotifier {
   static const String _deviceKeyPref = 'vybed.device_key';
 
   final BackendApi backend = const BackendApi();
+  final DisplayCache displayCache = DisplayCache();
 
   String userId = '91000001';
   String publicId = '9100001';
@@ -384,6 +386,20 @@ class AppState extends ChangeNotifier {
     final provider = prefs.getString(_sessionProviderKey)?.trim() ?? '';
     final savedUserId = prefs.getString(_sessionUserIdKey)?.trim() ?? '';
     if (savedUserId.isEmpty || provider.isEmpty) return false;
+
+    // Instant display from the permanent phone cache while the server
+    // session check runs; server fresh overwrites it in _applySession.
+    displayCache.bindSession(savedUserId);
+    final Map<String, dynamic>? cachedProfile =
+        await displayCache.read('profile');
+    if (cachedProfile != null) {
+      final String cachedName =
+          (cachedProfile['displayName'] ?? '').toString().trim();
+      if (cachedName.isNotEmpty) displayName = cachedName;
+      final String cachedDp =
+          (cachedProfile['dpMediaKey'] ?? '').toString().trim();
+      if (cachedDp.isNotEmpty) avatarKey = cachedDp;
+    }
 
     if (token.isNotEmpty) {
       BackendApi.sessionToken = token;
@@ -744,6 +760,16 @@ class AppState extends ChangeNotifier {
                 .contains(gender.trim().toLowerCase());
     coins = int.tryParse(user['coins']?.toString() ?? '') ?? coins;
     diamonds = int.tryParse(user['diamonds']?.toString() ?? '') ?? diamonds;
+    // Phone display cache (2026-12-12): DP/naam/settings permanent
+    // phone par, app delete tak. Coins/diamond/ID/token is cache me
+    // kabhi nahi — wo server par hi rehte hain, yahan sirf display.
+    displayCache.bindSession(userId);
+    unawaited(displayCache.saveFromServer(<String, dynamic>{
+      'displayName': displayName,
+      'dpMediaKey': avatarKey,
+      'bio': bio,
+      'settings': <String, dynamic>{'language': languagePreference.value},
+    }));
     vipLevel = int.tryParse(user['vip_level']?.toString() ?? '') ?? vipLevel;
     welcomePackSeen =
         (await SharedPreferences.getInstance())
@@ -967,6 +993,8 @@ class AppState extends ChangeNotifier {
     }
 
     await _clearPersistedSession();
+    // Logout par display cache delete NAHI hota — sirf access band.
+    displayCache.unbindSession();
     sessionToken = null;
     BackendApi.sessionToken = null;
     authProvider = null;

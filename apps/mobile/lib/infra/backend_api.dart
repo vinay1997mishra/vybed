@@ -5,19 +5,30 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../core/hidden_url.dart';
+import 'display_cache.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class BackendApi {
   const BackendApi();
 
+  /// This build serves exactly one app; every request carries it so the
+  /// backend can never mix one app's data into another (2026-12-12).
+  static const String appId = DisplayCache.appId;
+
   /// Idempotency key (Wallet audit H1, 2026-11-22): one key per money
   /// attempt, so a retried transfer / gift send returns the original
   /// result instead of moving the money twice. Generated per call;
   /// callers that add their own retry must pass the SAME key again.
-  static String _idempotencyKey() =>
+  static String idempotencyKey() =>
       '${DateTime.now().millisecondsSinceEpoch}-'
       '${math.Random().nextInt(1 << 32)}-${math.Random().nextInt(1 << 32)}';
+
+  static final RegExp _moneyPath = RegExp(
+    r'(gift|transfer|bet|purchase|claim|red-envelope|lucky-pouch|'
+    r'weekly-signin|daily-reward|withdraw|exchange|offer|play/verify|'
+    r'wallet|convert|lucky-game|rocket|lamp|tasks)',
+  );
 
   static String? sessionToken;
   static String? deviceKey;
@@ -99,6 +110,7 @@ class BackendApi {
     }
     final device = deviceKey?.trim() ?? '';
     if (device.isNotEmpty) headers['x-device-id'] = device;
+    headers['x-app-id'] = appId;
     return headers;
   }
 
@@ -109,7 +121,20 @@ class BackendApi {
     String? authToken,
     bool returnErrorBody = false,
     Duration? timeout,
+    String? idempotencyKeyOverride,
   }) async {
+    // Money requests always carry an idempotency_key (2026-12-12): a
+    // retried gift/bet/purchase/claim returns the original result
+    // instead of moving money twice. Callers retrying one user action
+    // pass the SAME key via idempotencyKeyOverride / body; otherwise
+    // one key per attempt is generated here, centrally.
+    if (method == 'POST' && body != null && body['idempotency_key'] == null
+        && _moneyPath.hasMatch(path)) {
+      body = <String, dynamic>{
+        ...body,
+        'idempotency_key': idempotencyKeyOverride ?? idempotencyKey(),
+      };
+    }
     if (!configured) return null;
     // Transport failures return null instead of throwing (full-app
     // audit 2026-11-20): every poller and action handler calls _json,
@@ -133,6 +158,7 @@ class BackendApi {
         _ => await client.openUrl(method, uri),
       };
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      request.headers.set('x-app-id', appId);
       final device = deviceKey?.trim() ?? '';
       if (device.isNotEmpty) request.headers.set('x-device-id', device);
       final bearer = authToken ?? sessionToken;
@@ -248,6 +274,7 @@ class BackendApi {
       request.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${sessionToken!.trim()}');
       final device = deviceKey?.trim() ?? '';
       if (device.isNotEmpty) request.headers.set('x-device-id', device);
+      request.headers.set('x-app-id', appId);
       request.headers.set('x-file-key', key);
       request.headers.contentType = ContentType.parse(contentType);
       request.add(bytes);
@@ -268,6 +295,7 @@ class BackendApi {
       request.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${sessionToken!.trim()}');
       final device = deviceKey?.trim() ?? '';
       if (device.isNotEmpty) request.headers.set('x-device-id', device);
+      request.headers.set('x-app-id', appId);
       request.headers.set('x-file-key', key);
       request.headers.contentType = ContentType.parse(contentType);
       request.add(bytes);
@@ -1387,7 +1415,7 @@ class BackendApi {
             'receiver_wallet_type': receiverWalletType,
           'coins': coins,
           'credential': credential,
-          'idempotency_key': _idempotencyKey(),
+          'idempotency_key': idempotencyKey(),
         },
         returnErrorBody: true,
       );
@@ -1541,7 +1569,7 @@ class BackendApi {
   Future<List<Map<String, dynamic>>> _readDiskCatalog(String userId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (prefs.getString(_diskCatalogUserKey) != userId) return const <Map<String, dynamic>>[];
+      if (prefs.getString(_diskCatalogUserKey) != DisplayCache.scopeFor(userId)) return const <Map<String, dynamic>>[];
       final raw = prefs.getString(_diskCatalogJsonKey);
       if (raw == null || raw.isEmpty) return const <Map<String, dynamic>>[];
       final decoded = jsonDecode(raw);
@@ -1558,7 +1586,7 @@ class BackendApi {
   Future<String?> _readDiskCatalogHash(String userId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (prefs.getString(_diskCatalogUserKey) != userId) return null;
+      if (prefs.getString(_diskCatalogUserKey) != DisplayCache.scopeFor(userId)) return null;
       return prefs.getString(_diskCatalogHashKey);
     } catch (_) {
       return null;
@@ -1572,7 +1600,7 @@ class BackendApi {
   ) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_diskCatalogUserKey, userId);
+      await prefs.setString(_diskCatalogUserKey, DisplayCache.scopeFor(userId));
       await prefs.setString(_diskCatalogJsonKey, jsonEncode(gifts));
       if (hash != null && hash.isNotEmpty) {
         await prefs.setString(_diskCatalogHashKey, hash);
@@ -1726,7 +1754,7 @@ class BackendApi {
           'gift_id': giftId,
           'coin_cost': coinCost,
           'count': count,
-          'idempotency_key': _idempotencyKey(),
+          'idempotency_key': idempotencyKey(),
         },
       );
 
@@ -1872,7 +1900,7 @@ class BackendApi {
           'receiver_user_id': receiverUserId,
           'coins': coins,
           'pin': pin,
-          'idempotency_key': _idempotencyKey(),
+          'idempotency_key': idempotencyKey(),
         },
       );
 
@@ -3363,7 +3391,7 @@ class BackendApi {
           'user_id': userId,
           'provider_user_id': providerUserId,
           'amount_usd_cents': amountUsdCents,
-          'idempotency_key': _idempotencyKey(),
+          'idempotency_key': idempotencyKey(),
         },
         returnErrorBody: true,
       );

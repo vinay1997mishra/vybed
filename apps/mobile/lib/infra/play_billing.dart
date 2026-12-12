@@ -59,6 +59,11 @@ class PlayBillingService {
     'coins_80000000',
   };
 
+  /// One Time Offer product (non-consumable, one time per user).
+  /// Created in Play Console by the owner; until it exists there,
+  /// [buyOffer] honestly reports unavailable — never a fake purchase.
+  static const String offerProductId = 'ludo_one_time_offer';
+
   final InAppPurchase? _storeOverride;
 
   /// Resolved lazily so constructing the service (including in widget
@@ -178,6 +183,42 @@ class PlayBillingService {
           // False on purpose: the purchase is completed only after the
           // server verifies the token and credits the coins.
           autoConsume: false,
+        ),
+        const Duration(seconds: 10),
+        () => false,
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Starts the One Time Offer purchase (non-consumable). Returns
+  /// false when billing is unavailable or the product does not exist
+  /// in Play yet — the caller shows "Payments are not available yet."
+  /// The purchase is NOT completed here: only after the server has
+  /// verified the token and credited everything does the H5 page call
+  /// back to complete (acknowledge) it. Never throws, never credits.
+  Future<bool> buyOffer() async {
+    try {
+      final bool storeAvailable = await _timeout(
+        _store.isAvailable(),
+        const Duration(seconds: 5),
+        () => false,
+      );
+      if (!storeAvailable) return false;
+      final ProductDetailsResponse response = await _timeout(
+        _store.queryProductDetails(<String>{offerProductId}),
+        const Duration(seconds: 10),
+        () => ProductDetailsResponse(
+          productDetails: const <ProductDetails>[],
+          notFoundIDs: const <String>[offerProductId],
+        ),
+      );
+      if (response.productDetails.isEmpty) return false;
+      return await _timeout(
+        _store.buyNonConsumable(
+          purchaseParam:
+              PurchaseParam(productDetails: response.productDetails.first),
         ),
         const Duration(seconds: 10),
         () => false,
