@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
@@ -7,6 +9,24 @@ import 'fruit_party_screen.dart';
 import 'greedy_girl_screen.dart';
 import 'local_ludo_screen.dart';
 import '../utils/nav_guard.dart';
+
+/// Room id from a Ludo board banner tap (DvxBanners channel): the H5
+/// popup already took the user's Confirm, so the message is exactly
+/// `{action:'open', target:'room', roomId}`. Anything else (bad JSON,
+/// another action/target, empty id) is not a room open — null.
+String? bannerRoomIdFromMessage(String raw) {
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(raw);
+  } catch (_) {
+    return null;
+  }
+  if (decoded is! Map) return null;
+  if ((decoded['action'] ?? '').toString() != 'open') return null;
+  if ((decoded['target'] ?? '').toString() != 'room') return null;
+  final String roomId = (decoded['roomId'] ?? '').toString().trim();
+  return roomId.isEmpty ? null : roomId;
+}
 
 class GamesScreen extends StatefulWidget {
   const GamesScreen({
@@ -20,6 +40,7 @@ class GamesScreen extends StatefulWidget {
     this.onToggleMic,
     this.micOn,
     this.hasMicSeat,
+    this.onOpenRoom,
   });
 
   final AppState state;
@@ -32,11 +53,35 @@ class GamesScreen extends StatefulWidget {
   final bool Function()? micOn;
   final bool Function()? hasMicSeat;
 
+  /// Ludo board banner Confirm for another room: the Ludo route is
+  /// already popped when this fires — the caller (room screen) closes
+  /// this sheet and leaves its room for [roomId]. No second dialog:
+  /// the H5 popup already confirmed.
+  final ValueChanged<String>? onOpenRoom;
+
   @override
   State<GamesScreen> createState() => _GamesScreenState();
 }
 
 class _GamesScreenState extends State<GamesScreen> {
+  /// One banner room-open per Ludo board: a repeated DvxBanners
+  /// message must not pop another route off the stack.
+  bool _bannerRoomOpening = false;
+
+  void _handleLudoBannersMessage(String raw) {
+    if (_bannerRoomOpening || !mounted) return;
+    final String? roomId = bannerRoomIdFromMessage(raw);
+    if (roomId == null) return;
+    _bannerRoomOpening = true;
+    // Close the Ludo board first, then hand the room to the caller.
+    // A banner for the room the user is already in just closes the
+    // board — they are already there, no leave/re-enter churn.
+    Navigator.of(context).pop();
+    if (roomId != (widget.roomId?.trim() ?? '')) {
+      widget.onOpenRoom?.call(roomId);
+    }
+  }
+
   /// Room key for a GCloud game table. In a room it is the real room
   /// id (everyone in the room joins the same table); outside a room
   /// (Discover) it is the player's own table — the Chess/Ludo boards
@@ -55,12 +100,14 @@ class _GamesScreenState extends State<GamesScreen> {
     // Ludo board (room ke andar sirf board, Mr. Wrong 2026-12-11):
     // the shared-H5 board on the live GCloud API — room + players
     // wired in now (they used to be picked and then dropped).
+    _bannerRoomOpening = false;
     await NavGuard.push<void>(
       context,
       MaterialPageRoute<void>(
         builder: (_) => H5WebViewScreen(
           page: H5Page.ludo,
           state: widget.state,
+          onBannersMessage: _handleLudoBannersMessage,
           queryParams: <String, String>{
             'room': _tableRoom('ludo'),
             'player_count': '$playerCount',

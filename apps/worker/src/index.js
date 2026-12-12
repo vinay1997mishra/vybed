@@ -6249,7 +6249,8 @@ async function handleApi(request, env, url) {
   // Internal service gateway first: service calls carry no device id,
   // so they must not hit the device gate below. Returns null for
   // every non-gateway path; fail-closed without the service key.
-  const gatewayResponse = await handleServiceGateway(request, env);
+  const gatewayResponse = await handleServiceGateway(request, env,
+    { globalBannerFeed });
   if (gatewayResponse) return gatewayResponse;
   const db = requireDb(env);
   const parts = url.pathname.split("/").filter(Boolean);

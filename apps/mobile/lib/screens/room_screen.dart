@@ -7864,12 +7864,17 @@ class _RoomScreenState extends State<RoomScreen>
     final selection = await NavGuard.showSheet<String>(
       context: context,
       isScrollControlled: true,
-      builder: (_) => SizedBox(
+      builder: (sheetContext) => SizedBox(
         height: MediaQuery.sizeOf(context).height * .6,
         child: GamesScreen(
           state: widget.state,
           roomId: widget.room.id,
           roomOwnerUserId: widget.room.ownerUserId,
+          // Ludo board banner Confirm (H5 popup me Confirm ho chuka
+          // hai): sheet band karke target room selection me do — neeche
+          // wahi top-banner teardown chalega, dobara dialog nahi.
+          onOpenRoom: (roomId) =>
+              Navigator.pop(sheetContext, 'banner-room:$roomId'),
           onGameRoom: () => Navigator.pop(context, 'convert-game-room'),
           onFruitParty: () => Navigator.pop(context, 'fruit-party'),
           onGreedyGirl: () => Navigator.pop(context, 'greedy-girl'),
@@ -7903,6 +7908,18 @@ class _RoomScreenState extends State<RoomScreen>
         });
         unawaited(_connectGameLive('fruit-party'));
       }
+    } else if (selection != null && selection.startsWith('banner-room:')) {
+      // Ludo banner room open: same leave teardown as a top-of-room
+      // banner tap (_onTopBannerTap) minus the dialog — the H5 popup
+      // already confirmed. Pop with the target id; the home shell
+      // opens that room on return.
+      final String targetRoomId =
+          selection.substring('banner-room:'.length).trim();
+      if (targetRoomId.isEmpty || targetRoomId == widget.room.id) return;
+      widget.state.clearMinimizedRoom(roomId: widget.room.id);
+      await _leaveServerMembership();
+      await _disconnectRoomRuntime();
+      if (mounted) Navigator.of(context).pop(targetRoomId);
     } else if (selection == 'greedy-girl') {
       if (mounted) {
         setState(() {
