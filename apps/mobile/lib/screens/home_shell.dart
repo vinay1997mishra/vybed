@@ -1031,6 +1031,8 @@ class _RoomsHomeState extends State<_RoomsHome> {
               row['party_mode']?.toString() ?? 'Friends-making Party',
           roomMode: row['room_mode']?.toString() ?? 'voice',
           vipOnlyLevel: int.tryParse(row['vip_only']?.toString() ?? '') ?? 0,
+          pinPosition: int.tryParse(row['pin_position']?.toString() ?? ''),
+          giftToday: int.tryParse(row['gift_today']?.toString() ?? '') ?? 0,
         );
       }).where((room) => room.id.isNotEmpty).toList(growable: false);
       if (!mounted) return;
@@ -1575,12 +1577,15 @@ class _RoomsHomeState extends State<_RoomsHome> {
                 ),
                 delegate: SliverChildBuilderDelegate(
                   (context, roomIndex) {
-                    final rooms = [...publicRooms];
-                    if (popular) {
-                      rooms.sort((a, b) => b.online.compareTo(a.online));
-                    } else {
-                      rooms.sort((a, b) => b.id.compareTo(a.id));
-                    }
+                    // Pin slots + gifting/online order; empty rooms
+                    // hidden (Mr. Wrong, 2026-12-12). The "new" tab
+                    // keeps its id order for unpinned rooms.
+                    final rooms = orderRoomsForDisplay(
+                      publicRooms,
+                      baseCompare: popular
+                          ? null
+                          : (a, b) => b.id.compareTo(a.id),
+                    );
                     final room = rooms[roomIndex];
                     return _RoomCard(
                       state: state,
@@ -1588,7 +1593,7 @@ class _RoomsHomeState extends State<_RoomsHome> {
                       onTap: () => _openRoom(room),
                     );
                   },
-                  childCount: publicRooms.length,
+                  childCount: orderRoomsForDisplay(publicRooms).length,
                 ),
               ),
             ),
@@ -2148,19 +2153,15 @@ class _DiscoverHomeState extends State<_DiscoverHome> {
     // B4 (2026-12-09): no online>0 filter on Discover search — a room
     // whose members are between polls briefly reads 0 online, and the
     // filter hid it from search results too.
-    final rooms = widget.state.rooms
-        .where(
-          (room) =>
-              q.isEmpty ||
-              room.name.toLowerCase().contains(q) ||
-              formatPublicUserId(room.roomNumber).toLowerCase().contains(q) ||
-              room.ownerName.toLowerCase().contains(q),
-        )
-        .toList()
-      // Liveliest rooms first, so the list opens on the rooms where
-      // people actually are (Mr. Wrong, 2026-11-24: main page, everything
-      // like the other app).
-      ..sort((a, b) => b.online.compareTo(a.online));
+    // Pin slots + gifting/online order; empty rooms hidden
+    // (Mr. Wrong, 2026-12-12).
+    final rooms = orderRoomsForDisplay(widget.state.rooms.where(
+      (room) =>
+          q.isEmpty ||
+          room.name.toLowerCase().contains(q) ||
+          formatPublicUserId(room.roomNumber).toLowerCase().contains(q) ||
+          room.ownerName.toLowerCase().contains(q),
+    ));
     // Trending now: the 5 liveliest rooms, as a horizontal strip.
     // Hidden while searching, so a search shows only its matches.
     final trending = q.isEmpty

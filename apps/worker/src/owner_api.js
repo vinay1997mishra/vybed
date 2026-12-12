@@ -6,6 +6,7 @@ import { BASE_UNIQUE_ID_CATALOG } from "./unique_id_store.js";
 import { VIP_LEVELS } from "./vip_policy.js";
 import { ensureVipSchema, getVipStatus, createVipGrant } from "./vip_store.js";
 import { deleteRoomRows } from "./room_cleanup.js";
+import { ensureRoomPinSchema, setRoomPin } from "./room_pin.js";
 import { feedbackListForOwner, crashListForOwner } from "./tinni_social.js";
 
 const corsHeaders = {
@@ -1110,16 +1111,19 @@ async function getUserDetails(db, userId) {
 }
 
 async function listRooms(db, query = "") {
+  await ensureRoomPinSchema(db);
   const q = String(query ?? "").trim();
   const pattern = `%${q}%`;
   const result = await db.prepare(
     `SELECT r.id, r.name, r.owner_user_id, r.seat_count, r.locked, r.created_at, r.updated_at,
             COALESCE(rc.banned,0) AS banned,
+            rp.position AS pin_position,
             COALESCE(u.display_name, '') AS owner_name,
             (SELECT COUNT(*) FROM room_members m WHERE m.room_id = r.id) AS online
        FROM rooms r
        LEFT JOIN users u ON u.id = r.owner_user_id
        LEFT JOIN owner_room_controls rc ON rc.room_id=r.id
+       LEFT JOIN room_pins rp ON rp.room_id=r.id
       WHERE (? = '' OR r.id LIKE ? OR r.name LIKE ? OR r.owner_user_id LIKE ? OR u.display_name LIKE ?)
       ORDER BY r.updated_at DESC LIMIT 200`
   ).bind(q, pattern, pattern, pattern, pattern).all();
@@ -2086,6 +2090,8 @@ async function handleRooms(request, db, actor, url, parts, env) {
     // stale platform ban behind for a later room with the same id.
     const { avatarKey } = await deleteRoomRows(db, roomId, env?.FILES ?? null);
     await db.prepare("DELETE FROM owner_room_controls WHERE room_id = ?").bind(roomId).run();
+    await ensureRoomPinSchema(db);
+    await db.prepare("DELETE FROM room_pins WHERE room_id = ?").bind(roomId).run();
     if (avatarKey) {
       try {
         if (env?.FILES) await env.FILES.delete(avatarKey);
@@ -2093,6 +2099,30 @@ async function handleRooms(request, db, actor, url, parts, env) {
     }
     await audit(db, actor, "room_delete", "room", roomId, "room removed");
     return json({ ok: true });
+  }
+
+  if (parts[4] === "pin" && request.method === "POST") {
+    // Room pin (Mr. Wrong, 2026-12-12): fixed list position 1..100,
+    // or {position:null} to unpin. Same rooms.edit permission as
+    // room name/seats edits.
+    requirePermission(actor,"rooms.edit");
+    const body=await bodyJson(request);
+    const exists=await db.prepare("SELECT id FROM rooms WHERE id=?").bind(roomId).first();
+    if(!exists)return json({ok:false,error:"not_found"},{status:404});
+    if(!Object.prototype.hasOwnProperty.call(body,"position")) {
+      return json({ok:false,error:"position_required"},{status:400});
+    }
+    try {
+      const result=await setRoomPin(db,roomId,body.position,now());
+      await audit(db,actor,result.pin_position==null?"room_unpin":"room_pin","room",roomId,
+        result.pin_position==null?"unpinned":`position=${result.pin_position}`);
+      return json({ok:true,...result});
+    } catch (error) {
+      if (error?.code === "invalid_pin_position") {
+        return json({ok:false,error:"invalid_pin_position"},{status:400});
+      }
+      throw error;
+    }
   }
 
   if (parts[4] === "ban" && request.method === "POST") {

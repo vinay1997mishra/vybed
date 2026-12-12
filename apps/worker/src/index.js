@@ -20,6 +20,7 @@ import { expireOldGameData } from "./game_data_retention.js";
 import { expireOldD1SpaceData } from "./d1_space_retention.js";
 import { vehicleVisualForVipLevel, setAssetBaseUrl } from "./vehicle_entry_animals.js";
 import { handleOwnerApi } from "./owner_api.js";
+import { ensureRoomPinSchema, orderPinnedRooms } from "./room_pin.js";
 import { awardSellerVipExp, ensureVipSchema, getVipStatus, grantWelcomePack } from "./vip_store.js";
 import { PLAY_PACKS, firstRechargeAvailable, handlePlayWebhook, verifyPlayPurchase } from "./play_billing.js";
 import { applyGiftDiscount, giftDiscountForVipLevel } from "./vip_policy.js";
@@ -3512,6 +3513,8 @@ async function wipeChatOfEmptyRooms(db, env) {
 // Public lists hide empty rooms; once created, an owner's permanent room always remains recoverable in My room.
 async function listRooms(db, viewerUserId, env = null) {
   await ensureOwnerControlSchema(db);
+  await ensureRoomPinSchema(db);
+  await ensureGiftEventsLuckyColumn(db);
   await ensureImageTables(db);
   await ensureRoomSettingsTable(db);
   await ensureVipSchema(db);
@@ -3520,6 +3523,7 @@ async function listRooms(db, viewerUserId, env = null) {
   ).bind(viewerUserId).first();
   const viewerCountry = String(viewer?.country_code ?? "").trim().toUpperCase();
   const presenceCutoff = await refreshRoomPresence(db, now(), env);
+  const giftDayWindow = istPeriodWindow("day", now());
   const result = await db.prepare(
     `SELECT r.id, r.name, r.owner_user_id, r.seat_count, r.locked, r.vip_only, r.country_code,
             CASE WHEN COALESCE(io.invisible_id,0)=1 THEN 'Hidden' ELSE u.public_id END AS display_id,
@@ -3531,7 +3535,15 @@ async function listRooms(db, viewerUserId, env = null) {
                        AND json_extract(ov.preferences_json, '$.anonymous_everywhere') = 1
                  THEN 'Anonymous' ELSE COALESCE(u.display_name, '') END AS owner_name,
             (SELECT COUNT(*) FROM room_members m
-              WHERE m.room_id = r.id AND m.updated_at >= ?) AS online
+              WHERE m.room_id = r.id AND m.updated_at >= ?) AS online,
+            rp.position AS pin_position,
+            -- Today's (IST day) gifting for list ordering; same total
+            -- as room gift ranking (Lucky counts 20%). Per-room
+            -- subquery rides idx_gifts_room_time (room_id, created_at).
+            (SELECT COALESCE(SUM(CASE WHEN COALESCE(g.is_lucky,0)=1
+                        THEN CAST(g.coin_cost/5 AS INTEGER) ELSE g.coin_cost END),0)
+               FROM gift_events g
+              WHERE g.room_id = r.id AND g.created_at >= ? AND g.created_at < ?) AS gift_today
        FROM rooms r
        LEFT JOIN users u ON u.id = r.owner_user_id
        LEFT JOIN owner_user_overrides io ON io.user_id = u.id
@@ -3539,6 +3551,7 @@ async function listRooms(db, viewerUserId, env = null) {
        LEFT JOIN user_vip ov ON ov.user_id = r.owner_user_id
        LEFT JOIN room_images ri ON ri.room_id = r.id
        LEFT JOIN room_settings rs ON rs.room_id = r.id
+       LEFT JOIN room_pins rp ON rp.room_id = r.id
       WHERE COALESCE(rc.banned,0)=0
         AND (
           r.owner_user_id = ?
@@ -3554,11 +3567,15 @@ async function listRooms(db, viewerUserId, env = null) {
             )
           )
         )
-      ORDER BY CASE WHEN r.owner_user_id = ? THEN 0 ELSE 1 END, r.updated_at DESC
+      ORDER BY CASE WHEN r.owner_user_id = ? THEN 0 ELSE 1 END,
+               CASE WHEN rp.position IS NOT NULL THEN 0 ELSE 1 END,
+               r.updated_at DESC
       LIMIT 100`
   ).bind(
     now(),
     presenceCutoff,
+    giftDayWindow.start,
+    giftDayWindow.end,
     viewerUserId,
     viewerCountry,
     viewerUserId,
@@ -3572,7 +3589,13 @@ async function listRooms(db, viewerUserId, env = null) {
     if (Number(row.owner_invisible_id ?? 0) !== 1) row.display_id = formatPublicIdForDisplay(row.display_id);
     delete row.owner_invisible_id;
   }
-  return rows;
+  // Pin slots + gifting/online order (Mr. Wrong, 2026-12-12). Any
+  // completely empty room leaves the public list until people
+  // return; the viewer's own room stays so My room remains
+  // recoverable.
+  return orderPinnedRooms(rows, {
+    keepEmptyRoom: (row) => String(row.owner_user_id ?? "") === String(viewerUserId),
+  });
 }
 
 const customGiftSchemaPromises = new WeakMap();
