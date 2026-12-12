@@ -29,6 +29,8 @@ class FakeDb {
     this.syncVersions = new Map();
     this.offers = new Map();
     this.inventory = [];
+    this.purchases = []; // {user_id, status}
+    this.guddaOverrides = new Map();
   }
   prepare(sql) {
     const db = this;
@@ -126,6 +128,22 @@ class FakeDb {
         return ok(0);
       }
       row.status = "granted";
+      return ok();
+    }
+    if (sql.includes("FROM sqlite_master") && sql.includes("play_purchases")) {
+      return { name: "play_purchases" };
+    }
+    if (sql.includes("FROM play_purchases")) {
+      const row = this.purchases.find(
+        (r) => r.user_id === b[0] && r.status === "granted");
+      return row ? { purchase_token: "tok" } : null;
+    }
+    if (sql.includes("FROM ludo_gudda_overrides")) {
+      return this.guddaOverrides.has(b[0])
+        ? { active: this.guddaOverrides.get(b[0]) } : null;
+    }
+    if (sql.startsWith("INSERT INTO ludo_gudda_overrides")) {
+      this.guddaOverrides.set(b[0], b[1]);
       return ok();
     }
     if (sql.includes("FROM users WHERE id=?")) {
@@ -351,9 +369,9 @@ test("ludo_exchange fixed rate, one way, duplicate-safe", async () => {
 test("op coverage lists are disjoint, exact counts, full contract", () => {
   const impl = new Set(IMPLEMENTED_OPS);
   for (const op of FAIL_CLOSED_OPS) assert.equal(impl.has(op), false, op);
-  assert.equal(IMPLEMENTED_OPS.length, 91);
+  assert.equal(IMPLEMENTED_OPS.length, 93);
   assert.equal(FAIL_CLOSED_OPS.length, 39);
-  assert.equal(impl.size + FAIL_CLOSED_OPS.length, 130);
+  assert.equal(impl.size + FAIL_CLOSED_OPS.length, 132);
 });
 
 test("tinni-only hierarchy and settlement ops hard-reject on vybed", async () => {
@@ -550,4 +568,45 @@ test("ludo offer rejects wrong amounts and unknown user, credits nothing", async
     idempotency_key: "offer-bad2" }), env(db));
   assert.equal(res.status, 404);
   assert.equal(db.offers.size, 0);
+});
+
+test("ludo gudda: granted purchase auto, owner activate/deactivate", async () => {
+  const db = new FakeDb();
+  let res = await handleServiceGateway(
+    req({ op: "ludo_gudda_status", user_id: "u1" }), env(db));
+  let body = await res.json();
+  assert.deepEqual(
+    { recharged: body.recharged, owner_override: body.owner_override, gudda: body.gudda },
+    { recharged: false, owner_override: null, gudda: false });
+  db.purchases.push({ user_id: "u1", status: "granted" });
+  res = await handleServiceGateway(
+    req({ op: "ludo_gudda_status", user_id: "u1" }), env(db));
+  body = await res.json();
+  assert.equal(body.recharged, true);
+  assert.equal(body.gudda, true);
+  // Refunded-only purchase gudda nahi deta.
+  db.purchases.push({ user_id: "u2", status: "refunded" });
+  res = await handleServiceGateway(
+    req({ op: "ludo_gudda_status", user_id: "u2" }), env(db));
+  body = await res.json();
+  assert.equal(body.gudda, false);
+  // Owner deactivate recharge wale ko bhi band karta hai.
+  res = await handleServiceGateway(req({
+    op: "owner_ludo_gudda_set", user_id: "u1", active: false, actor: "owner1",
+  }), env(db));
+  body = await res.json();
+  assert.equal(body.gudda, false);
+  assert.equal(body.owner_override, false);
+  // Owner activate bina recharge wale ko; balance untouched.
+  res = await handleServiceGateway(req({
+    op: "owner_ludo_gudda_set", user_id: "u2", active: true, actor: "owner1",
+  }), env(db));
+  body = await res.json();
+  assert.equal(body.gudda, true);
+  assert.equal(db.users.get("u2").coins, 0);
+  res = await handleServiceGateway(req({
+    op: "owner_ludo_gudda_set", user_id: "u2", active: "yes",
+  }), env(db));
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).error, "invalid_active");
 });
