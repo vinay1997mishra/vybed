@@ -101,9 +101,25 @@ class AppState extends ChangeNotifier {
       backendConnected = connected;
       notifyListeners();
     };
+    // Old session rejected by the server: clear it and route to
+    // Google login with a clear message (never a stuck session).
+    BackendApi.onReloginRequired = () {
+      if (_disposed || _reloginInFlight) return;
+      _reloginInFlight = true;
+      () async {
+        try {
+          if (isAuthenticated || sessionToken != null) await signOut();
+          authError = 'Please sign in again with Google.';
+          notifyListeners();
+        } finally {
+          _reloginInFlight = false;
+        }
+      }();
+    };
   }
 
   bool _disposed = false;
+  bool _reloginInFlight = false;
 
   @override
   void dispose() {
@@ -443,6 +459,7 @@ class AppState extends ChangeNotifier {
         'user_not_found',
         'invalid_session',
         'session_expired',
+        'session_relogin_required',
         'unauthorized',
         'forbidden',
         'user_banned',
@@ -454,6 +471,10 @@ class AppState extends ChangeNotifier {
           profile == null ||
           (!refreshIsTerminal && !profileIsTerminal)) {
         throw StateError('Session restore temporarily unavailable');
+      }
+      if (refreshError == 'session_relogin_required' ||
+          profileError == 'session_relogin_required') {
+        authError = 'Please sign in again with Google.';
       }
       // Only a confirmed invalid/revoked account or token is cleared.
       BackendApi.sessionToken = null;
