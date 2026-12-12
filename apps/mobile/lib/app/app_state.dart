@@ -28,6 +28,8 @@ class RoomSummary {
     this.partyMode = 'Friends-making Party',
     this.roomMode = 'voice',
     this.vipOnlyLevel = 0,
+    this.pinPosition,
+    this.giftToday = 0,
   });
 
   final String id;
@@ -46,6 +48,73 @@ class RoomSummary {
   /// VIP-only entry threshold: 0 = open to everyone, 1 = VIP1+,
   /// 5 = VIP5+ (Vinay, 2026-11-20).
   final int vipOnlyLevel;
+
+  /// Owner Panel pin: fixed room-list position (1..100), or null
+  /// when the room is not pinned (Mr. Wrong, 2026-12-12).
+  final int? pinPosition;
+
+  /// Today's room gifting total (Lucky counts 20%, same as room
+  /// gift ranking) — feeds the gifting + online list order.
+  final int giftToday;
+}
+
+/// Room list order (Mr. Wrong, 2026-12-12): a pinned room always
+/// sits at its fixed number; every other room fills the remaining
+/// slots by score = online + 5 * log10(1 + giftToday), so more
+/// gifting and more people both push a room up. A completely
+/// empty room (0 online, pinned or not) is hidden until people
+/// return; regular users alone keep a room visible. This is the
+/// public list order; Mine/My room reads state.rooms directly, so
+/// the owner still finds their own room there.
+/// [baseCompare] overrides the
+/// unpinned order (e.g. the Party "new" tab sorts by id) while pin
+/// slots and the empty-pin rule still apply. Mirrors
+/// orderPinnedRooms in the worker (room_pin.js).
+List<RoomSummary> orderRoomsForDisplay(
+  Iterable<RoomSummary> rooms, {
+  int Function(RoomSummary a, RoomSummary b)? baseCompare,
+}) {
+  final visible =
+      rooms.where((room) => room.online > 0).toList(growable: false);
+  final pinnedByPosition = <int, RoomSummary>{};
+  final rest = <RoomSummary>[];
+  for (final room in visible) {
+    final position = room.pinPosition;
+    if (position != null &&
+        position >= 1 &&
+        position <= 100 &&
+        !pinnedByPosition.containsKey(position)) {
+      pinnedByPosition[position] = room;
+    } else {
+      rest.add(room);
+    }
+  }
+  double score(RoomSummary room) =>
+      room.online + 5 * (log(1 + max(0, room.giftToday)) / ln10);
+  rest.sort(baseCompare ??
+      (a, b) {
+        final byScore = score(b).compareTo(score(a));
+        if (byScore != 0) return byScore;
+        final byOnline = b.online.compareTo(a.online);
+        if (byOnline != 0) return byOnline;
+        return b.giftToday.compareTo(a.giftToday);
+      });
+  final pinnedQueue = pinnedByPosition.entries.toList()
+    ..sort((a, b) => a.key.compareTo(b.key));
+  final ordered = <RoomSummary>[];
+  var restIndex = 0;
+  for (var slot = 1; ordered.length < visible.length; slot++) {
+    final pinned = pinnedByPosition[slot];
+    if (pinned != null) {
+      ordered.add(pinned);
+      pinnedQueue.removeWhere((entry) => entry.key == slot);
+    } else if (restIndex < rest.length) {
+      ordered.add(rest[restIndex++]);
+    } else {
+      ordered.add(pinnedQueue.removeAt(0).value);
+    }
+  }
+  return ordered;
 }
 
 class DirectMessage {
@@ -1675,6 +1744,7 @@ class AppState extends ChangeNotifier {
       ownerUserId: room.ownerUserId, online: room.online,
       seatCount: room.seatCount, avatarKey: key, partyMode: room.partyMode,
       roomMode: room.roomMode, vipOnlyLevel: room.vipOnlyLevel,
+      pinPosition: room.pinPosition, giftToday: room.giftToday,
     );
     notifyListeners();
   }
@@ -1703,6 +1773,8 @@ class AppState extends ChangeNotifier {
         partyMode: decoded['partyMode']?.toString() ?? 'Friends-making Party',
         roomMode: decoded['roomMode']?.toString() ?? 'voice',
         vipOnlyLevel: int.tryParse(decoded['vipOnlyLevel']?.toString() ?? '') ?? 0,
+        pinPosition: int.tryParse(decoded['pinPosition']?.toString() ?? ''),
+        giftToday: int.tryParse(decoded['giftToday']?.toString() ?? '') ?? 0,
       );
     } catch (_) {
       await preferences.remove(_ownedRoomCacheKey);
@@ -1727,6 +1799,8 @@ class AppState extends ChangeNotifier {
         'partyMode': room.partyMode,
         'roomMode': room.roomMode,
         'vipOnlyLevel': room.vipOnlyLevel,
+        'pinPosition': room.pinPosition,
+        'giftToday': room.giftToday,
       }),
     );
   }
@@ -1747,6 +1821,8 @@ class AppState extends ChangeNotifier {
         partyMode: row['party_mode']?.toString() ?? 'Friends-making Party',
         roomMode: row['room_mode']?.toString() ?? 'voice',
         vipOnlyLevel: int.tryParse(row['vip_only']?.toString() ?? '') ?? 0,
+        pinPosition: int.tryParse(row['pin_position']?.toString() ?? ''),
+        giftToday: int.tryParse(row['gift_today']?.toString() ?? '') ?? 0,
       );
       // B3 (2026-12-09): zero-online rows are kept, not dropped — the
       // server lists a room as long as it has any member, and its
