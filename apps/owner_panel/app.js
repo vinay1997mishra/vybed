@@ -2307,7 +2307,16 @@ $("#logout").onclick=()=>{
 $$('.nav-btn').forEach(b=>b.onclick=()=>{setView(b.dataset.view);});
 $$('[data-catalog-shortcut]').forEach(b=>b.onclick=()=>{$("#catalogKind").value=b.dataset.catalogShortcut;clearCatalogForm();loadCatalog().catch(e=>toast(e.message,false));});
 $("#refreshCurrent").onclick=()=>loadView(state.view).catch(e=>toast(e.message,false));
-$("#searchUsers").onclick=()=>loadUsers().catch(e=>toast(e.message,false));$("#grantVipById").onclick=()=>grantVipById().catch(e=>toast(e.message,false));$("#userSearch").addEventListener('keydown',e=>{if(e.key==='Enter')loadUsers().catch(x=>toast(x.message,false));});
+$("#searchUsers").onclick=()=>loadUsers().catch(e=>toast(e.message,false));$("#grantVipById").onclick=()=>grantVipById().catch(e=>toast(e.message,false));
+async function setLudoGudda(active){
+  const userId=$("#guddaUserId").value.trim().replace(/^0+(?=\d)/,"");
+  if(!userId){toast("Enter a user ID first",false);return;}
+  const d=await api("/api/owner/ludo-gudda",{method:"POST",body:JSON.stringify({user_id:userId,active})});
+  $("#guddaResult").textContent="User "+d.user_id+": gudda "+(d.gudda?"ON":"OFF")+" (recharged: "+(d.recharged?"yes":"no")+")";
+  toast("Ludo gudda "+(d.gudda?"activated":"deactivated")+" for "+d.user_id);
+}
+$("#guddaActivate").onclick=()=>setLudoGudda(true).catch(e=>toast(e.message,false));
+$("#guddaDeactivate").onclick=()=>setLudoGudda(false).catch(e=>toast(e.message,false));$("#userSearch").addEventListener('keydown',e=>{if(e.key==='Enter')loadUsers().catch(x=>toast(x.message,false));});
 $("#saveUserOverrides").onclick=()=>saveUserOverrides().catch(e=>toast(e.message,false));
 $("#loadOwnerMessageInbox").onclick=()=>loadOwnerMessageInbox().catch(e=>toast(e.message,false));
 $("#closeOwnerMessageThread").onclick=()=>{$("#ownerMessageThreadPanel").hidden=true;state.ownerMessageThreadOtherId=null;};

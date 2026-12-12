@@ -16,6 +16,7 @@ export const IMPLEMENTED_OPS = Object.freeze([
   "event_batch_sync",
   "ludo_bet_charge", "ludo_bet_refund", "ludo_settle", "ludo_exchange",
   "ludo_tasks_get", "ludo_task_claim",
+  "ludo_gudda_status", "owner_ludo_gudda_set",
   "ludo_offer_purchase", "ludo_offer_status",
   // auth / user / DM
   "auth_refresh_check", "auth_session_revoke",
@@ -171,6 +172,9 @@ async function ensureSchema(db) {
       user_id TEXT NOT NULL, item_kind TEXT NOT NULL, item_id TEXT NOT NULL,
       acquired_at INTEGER NOT NULL, expires_at INTEGER,
       PRIMARY KEY (user_id, item_kind, item_id))`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS ludo_gudda_overrides (
+      user_id TEXT PRIMARY KEY, active INTEGER NOT NULL DEFAULT 0,
+      actor TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS service_call_billing (
       call_id TEXT PRIMARY KEY, billed_minutes INTEGER NOT NULL DEFAULT 0,
       cost_coins_per_minute INTEGER NOT NULL DEFAULT 0,
@@ -694,6 +698,52 @@ HANDLERS.ludo_task_claim = async (db, p) => {
     .bind(def.reward_tokens, t, userId).run();
   return { claimed: true, reward_tokens: def.reward_tokens,
     game_tokens: Number(row.game_tokens) + def.reward_tokens };
+};
+
+// Ludo gudda (Mr. Wrong 2026-12-12): recharge auto + owner
+// activate. Asal recharge record = play_purchases status
+// 'granted' (refunded gudda nahi deta). Owner override D1 me
+// permanent; deactivate recharge wale ko bhi band karta hai
+// (owner final control). Balance kabhi nahi chhuta.
+async function guddaStatus(db, userId) {
+  const table = await db.prepare(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name='play_purchases'")
+    .first();
+  const purchase = table ? await db.prepare(
+    "SELECT purchase_token FROM play_purchases WHERE user_id=? AND status='granted' LIMIT 1")
+    .bind(userId).first() : null;
+  const row = await db.prepare(
+    "SELECT active FROM ludo_gudda_overrides WHERE user_id=? LIMIT 1")
+    .bind(userId).first();
+  const recharged = !!purchase;
+  const ownerOverride = row ? Number(row.active) === 1 : null;
+  return {
+    user_id: userId, recharged, owner_override: ownerOverride,
+    gudda: ownerOverride === false ? false
+      : ownerOverride === true ? true : recharged,
+  };
+}
+
+HANDLERS.ludo_gudda_status = async (db, p) => {
+  const userId = reqId(p.user_id, "invalid_user");
+  return guddaStatus(db, userId);
+};
+
+HANDLERS.owner_ludo_gudda_set = async (db, p) => {
+  const userId = reqId(p.user_id, "invalid_user");
+  if (typeof p.active !== "boolean") throw gwError("invalid_active", 400);
+  const user = await db.prepare("SELECT id FROM users WHERE id=? LIMIT 1")
+    .bind(userId).first();
+  if (!user) throw gwError("invalid_user", 404);
+  await db.prepare(
+    `INSERT INTO ludo_gudda_overrides (user_id, active, actor, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET
+       active=excluded.active, actor=excluded.actor,
+       updated_at=excluded.updated_at`)
+    .bind(userId, p.active ? 1 : 0, String(p.actor || "").slice(0, 100), nowMs())
+    .run();
+  return guddaStatus(db, userId);
 };
 
 HANDLERS.auth_refresh_check = async (db, p) => {

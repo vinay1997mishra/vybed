@@ -3382,6 +3382,53 @@ async function handleAudit(request, db, actor, url, parts) {
 // is a real vip_grants row (source owner_grant) and expires on its own.
 // One owner grant per user: a later grant replaces the earlier one, so
 // the owner can change the level or extend the days.
+// Ludo gudda (Mr. Wrong 2026-12-12): Owner Panel ID activate /
+// deactivate. Recharge users get the puppet token automatically;
+// deactivate switches it off for them too (owner final control).
+// Override row is permanent in D1 (same table the gateway op
+// owner_ludo_gudda_set writes); no balance is touched.
+async function handleOwnerLudoGudda(request, db, actor) {
+  if (request.method !== "POST") return null;
+  requirePermission(actor, "users.moderation");
+  const body = await bodyJson(request);
+  if (typeof body.active !== "boolean") {
+    return json({ ok: false, error: "invalid_active" }, { status: 400 });
+  }
+  const rawId = String(body.user_id ?? "").trim().replace(/^0+(?=\d)/, "");
+  if (!/^\d{1,12}$/.test(rawId)) {
+    return json({ ok: false, error: "invalid_user" }, { status: 400 });
+  }
+  const user = await db.prepare(
+    "SELECT id, public_id FROM users WHERE id = ? OR public_id = ? LIMIT 1"
+  ).bind(rawId, rawId).first();
+  if (!user) return json({ ok: false, error: "user_not_found" }, { status: 404 });
+  const userId = String(user.id);
+  await db.prepare(`CREATE TABLE IF NOT EXISTS ludo_gudda_overrides (
+    user_id TEXT PRIMARY KEY, active INTEGER NOT NULL DEFAULT 0,
+    actor TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL)`).run();
+  await db.prepare(
+    `INSERT INTO ludo_gudda_overrides (user_id, active, actor, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET
+       active=excluded.active, actor=excluded.actor,
+       updated_at=excluded.updated_at`)
+    .bind(userId, body.active ? 1 : 0, String(actor.id || "owner"), now()).run();
+  const table = await db.prepare(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name='play_purchases'")
+    .first();
+  const purchase = table ? await db.prepare(
+    "SELECT purchase_token FROM play_purchases WHERE user_id=? AND status='granted' LIMIT 1")
+    .bind(userId).first() : null;
+  const recharged = !!purchase;
+  const gudda = body.active === true;
+  await audit(db, actor, "ludo_gudda", "user", userId,
+    `gudda ${gudda ? "activated" : "deactivated"} (recharged=${recharged})`);
+  return json({
+    ok: true, user_id: userId, public_id: user.public_id ?? null,
+    recharged, owner_override: gudda, gudda,
+  });
+}
+
 async function handleOwnerVipGrant(request, db, actor) {
   if (request.method !== "POST") return null;
   requirePermission(actor, "users.vip.edit");
@@ -3555,6 +3602,7 @@ export async function handleOwnerApi(request, env, url) {
     else if (parts[2] === "users") response = await handleUsers(request, db, actor, url, parts);
     else if (parts[2] === "support-tickets") response = await handleSupportTickets(request, db, actor, url, parts);
     else if (parts[2] === "vip-grant") response = await handleOwnerVipGrant(request, db, actor);
+    else if (parts[2] === "ludo-gudda") response = await handleOwnerLudoGudda(request, db, actor);
     else if (parts[2] === "feedback") response = await handleFeedbackOwner(request, db, actor, url);
     else if (parts[2] === "crash-reports") response = await handleCrashReportsOwner(request, db, actor, url);
     else if (parts[2] === "feedback-screenshot") response = await handleFeedbackScreenshot(request, env, db, actor, url);
