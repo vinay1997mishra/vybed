@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 import {
   ensureRoomPinSchema,
@@ -188,4 +190,37 @@ test("pin, auto-unpin same position, unpin, validation", async () => {
   await assert.rejects(() => setRoomPin(db, "room-a", 2.5, 5000), {
     code: "invalid_pin_position",
   });
+});
+
+test("own empty room hides from Party list, stays in Mine", () => {
+  // Emulator check (2026-12-12): own 0-online room must not show in
+  // the Party list; Mine/My room is where the owner finds it.
+  const rows = [
+    room("a", 50),
+    room("mine", 0, { owner_user_id: "me" }),
+    room("mine-pinned", 0, { owner_user_id: "me", pin_position: 2 }),
+  ];
+  assert.deepEqual(ids(orderPinnedRooms(rows)), ["a"]);
+  const appState = readFileSync(
+    fileURLToPath(
+      new URL("../../mobile/lib/app/app_state.dart", import.meta.url)
+    ),
+    "utf8"
+  );
+  const home = readFileSync(
+    fileURLToPath(
+      new URL("../../mobile/lib/screens/home_shell.dart", import.meta.url)
+    ),
+    "utf8"
+  );
+  // Public-list helper hides every empty room, own included.
+  assert.ok(appState.includes("rooms.where((room) => room.online > 0)"));
+  // Party grid renders through that helper.
+  assert.ok(home.includes("orderRoomsForDisplay(\n                      publicRooms,"));
+  // Mine reads state.rooms directly (own room still recoverable).
+  assert.ok(
+    home.includes(
+      "final owned = state.rooms\n        .where((room) => room.ownerUserId == state.userId)"
+    )
+  );
 });
