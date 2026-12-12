@@ -143,6 +143,7 @@ import {
   sampleWellProgress,
 } from "./wishing_well.js";
 import { handleRocketRewardRoute } from "./rocket_rewards.js";
+import { handleServiceGateway } from "./service_gateway.js";
 import { deleteRoomRows } from "./room_cleanup.js";
 import {
   grantRocketMedalsOnLaunch,
@@ -6222,6 +6223,11 @@ async function sendMissedCallPush(env, db, { receiverUserId, callerUserId, callI
 }
 
 async function handleApi(request, env, url) {
+  // Internal service gateway first: service calls carry no device id,
+  // so they must not hit the device gate below. Returns null for
+  // every non-gateway path; fail-closed without the service key.
+  const gatewayResponse = await handleServiceGateway(request, env);
+  if (gatewayResponse) return gatewayResponse;
   const db = requireDb(env);
   const parts = url.pathname.split("/").filter(Boolean);
   try {
