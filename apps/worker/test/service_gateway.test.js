@@ -369,9 +369,9 @@ test("ludo_exchange fixed rate, one way, duplicate-safe", async () => {
 test("op coverage lists are disjoint, exact counts, full contract", () => {
   const impl = new Set(IMPLEMENTED_OPS);
   for (const op of FAIL_CLOSED_OPS) assert.equal(impl.has(op), false, op);
-  assert.equal(IMPLEMENTED_OPS.length, 93);
+  assert.equal(IMPLEMENTED_OPS.length, 94);
   assert.equal(FAIL_CLOSED_OPS.length, 39);
-  assert.equal(impl.size + FAIL_CLOSED_OPS.length, 132);
+  assert.equal(impl.size + FAIL_CLOSED_OPS.length, 133);
 });
 
 test("tinni-only hierarchy and settlement ops hard-reject on vybed", async () => {
@@ -421,6 +421,42 @@ test("data_batch aligns results, refuses money and nested batches", async () => 
     requests: Array.from({ length: 101 }, () => ({ op: "get_wallet" })) }),
     env(db));
   assert.equal(big.status, 400);
+});
+
+test("global_banners returns the injected banner feed items", async () => {
+  const db = new FakeDb();
+  const items = [
+    { kind: "rocket", text: "Rocket Lv.2 launched in Room Nine!",
+      room_id: "r9", room_name: "Room Nine", rocket_level: 2,
+      created_at: 123 },
+    { kind: "gift", text: "A sent Gift to B in Room Nine!",
+      room_id: "r9", room_name: "Room Nine", created_at: 122 },
+  ];
+  let feedDb = null;
+  const deps = { globalBannerFeed: async (feedDbArg) => {
+    feedDb = feedDbArg;
+    return { ok: true, items };
+  } };
+  const res = await handleServiceGateway(
+    req({ op: "global_banners", app_id: "vybed" }), env(db), deps);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.ok, true);
+  assert.deepEqual(body.items, items);
+  assert.equal(feedDb, db);
+  // Same op inside data_batch (non-money read) aligns its result.
+  const batch = await handleServiceGateway(req({ op: "data_batch",
+    requests: [{ op: "global_banners", params: {} }] }), env(db), deps);
+  assert.equal(batch.status, 200);
+  const batchBody = await batch.json();
+  assert.equal(batchBody.results[0].ok, true);
+  assert.deepEqual(batchBody.results[0].items, items);
+  // Without the injected feed it fails closed, never a fake empty feed
+  // from a duplicated implementation.
+  const bare = await handleServiceGateway(
+    req({ op: "global_banners" }), env(db));
+  assert.equal(bare.status, 503);
+  assert.equal((await bare.json()).error, "op_not_configured");
 });
 
 test("family_set_role enforces rank, owner-only manager, level cap", async () => {

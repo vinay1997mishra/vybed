@@ -164,10 +164,12 @@ class H5Urls {
 /// address or the session itself). The bridge answers through
 /// `window.__dvxStoreResult({...})` in the page.
 ///
-/// When the page is partyBanners, the page gets a `DvxBanners` JS bridge
-/// instead: banner taps arrive as raw JSON through [onBannersMessage]
-/// and the caller routes them to the native pages (same as the old
-/// native carousel did).
+/// When the page is partyBanners or ludo, the page gets a `DvxBanners`
+/// JS bridge instead: banner taps arrive as raw JSON through
+/// [onBannersMessage] and the caller routes them to the native pages
+/// (same as the old native carousel did). The Ludo board shows the
+/// cross-room top banner too — its Confirm tap arrives here as
+/// `{action:'open', target:'room', roomId}`.
 class H5WebView extends StatefulWidget {
   const H5WebView({
     super.key,
@@ -187,8 +189,8 @@ class H5WebView extends StatefulWidget {
   /// Extra query params for the page (e.g. rocket level for rocket-fly).
   final Map<String, String>? queryParams;
 
-  /// Raw JSON from the `DvxBanners` JS channel (party banners page
-  /// only): `{action:'open', target:...}` / `{action:'openUrl', url}`.
+  /// Raw JSON from the `DvxBanners` JS channel (party banners + Ludo
+  /// board): `{action:'open', target:...}` / `{action:'openUrl', url}`.
   final ValueChanged<String>? onBannersMessage;
 
   /// Raw JSON from the `DvxEventBanners` JS channel (room events
@@ -252,7 +254,8 @@ class H5WebViewState extends State<H5WebView> {
         },
       );
     }
-    if (widget.page == H5Page.partyBanners) {
+    if (widget.page == H5Page.partyBanners ||
+        widget.page == H5Page.ludo) {
       controller.addJavaScriptChannel(
         'DvxBanners',
         onMessageReceived: (JavaScriptMessage message) {
@@ -944,6 +947,7 @@ class H5WebViewScreen extends StatefulWidget {
     this.state,
     this.queryParams,
     this.onEventBannersMessage,
+    this.onBannersMessage,
   });
 
   final H5Page page;
@@ -952,6 +956,10 @@ class H5WebViewScreen extends StatefulWidget {
 
   /// Extra query params for the page (passed through to [H5WebView]).
   final Map<String, String>? queryParams;
+
+  /// Raw JSON from the `DvxBanners` JS channel (passed through to
+  /// [H5WebView]; Ludo board banner Confirm arrives here).
+  final ValueChanged<String>? onBannersMessage;
 
   /// Raw JSON from the `DvxEventBanners` JS channel (room events
   /// page only): `{action:'close'}` from the page's close button.
@@ -974,6 +982,7 @@ class _H5WebViewScreenState extends State<H5WebViewScreen> {
         state: widget.state,
         queryParams: widget.queryParams,
         onEventBannersMessage: widget.onEventBannersMessage,
+        onBannersMessage: widget.onBannersMessage,
       ),
     );
   }

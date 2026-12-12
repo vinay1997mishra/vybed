@@ -34,6 +34,7 @@ export const IMPLEMENTED_OPS = Object.freeze([
   "room_snapshot", "room_create", "room_delete", "room_join",
   "room_follow", "room_blacklist", "room_report", "room_seat_mutate",
   "room_kick", "room_unkick", "gift_catalog_overrides",
+  "global_banners",
   // social / commerce / owner (clear-schema subset)
   "cp_ranking", "cp_memories", "family_my", "family_list", "family_get",
   "family_set_role", "family_member_remove", "family_leave",
@@ -2015,12 +2016,26 @@ for (const op of [
   HANDLERS[op] = async () => { throw gwError("settlement_tinni_only", 400); };
 }
 
+// global_banners: the cross-room top-banner feed (rocket / big gift /
+// lucky / game win). The feed itself lives in index.js
+// (globalBannerFeed, shared with GET /api/banners/global) and is
+// injected by the caller — importing it here would be circular
+// (index.js imports this gateway) and copying it would duplicate
+// the thresholds/text. Without injection it fails closed.
+HANDLERS.global_banners = async (db, p, deps) => {
+  if (!deps || typeof deps.globalBannerFeed !== "function") {
+    throw gwError("op_not_configured", 503);
+  }
+  const feed = await deps.globalBannerFeed(db);
+  return { items: Array.isArray(feed?.items) ? feed.items : [] };
+};
+
 // data_batch: ONE transport call carrying many NON-money ops
 // (sync_upsert flushes, reads). Results align 1:1 with requests;
 // a failing item returns its own {ok:false,error} and does not
 // roll back siblings, which is exactly why money ops are refused
 // here — money write-through ack semantics stay single-call.
-HANDLERS.data_batch = async (db, p) => {
+HANDLERS.data_batch = async (db, p, deps) => {
   const requests = Array.isArray(p.requests) ? p.requests : null;
   if (!requests || requests.length > 100) throw gwError("invalid_batch", 400);
   const results = [];
@@ -2047,8 +2062,8 @@ HANDLERS.data_batch = async (db, p) => {
       }
       if (idemKey) params.idempotency_key = idemKey;
       const out = idemKey && IDEM_WRITE_OPS.has(op)
-        ? await idempotent(db, op, idemKey, () => handler(db, params))
-        : await handler(db, params);
+        ? await idempotent(db, op, idemKey, () => handler(db, params, deps))
+        : await handler(db, params, deps);
       results.push({ ok: true, ...out });
     } catch (e) {
       results.push({ ok: false, error: e.code || "gateway_error",
@@ -2061,7 +2076,7 @@ HANDLERS.data_batch = async (db, p) => {
 const EXPLICIT_503 = new Set([
 ]);
 
-export async function handleServiceGateway(request, env) {
+export async function handleServiceGateway(request, env, deps = {}) {
   const url = new URL(request.url);
   if (url.pathname !== "/api/internal/wallet-gateway"
       && url.pathname !== "/api/internal/data-gateway") {
@@ -2105,8 +2120,8 @@ export async function handleServiceGateway(request, env) {
   try {
     await ensureSchema(env.DB);
     const result = idemKey && IDEM_WRITE_OPS.has(op)
-      ? await idempotent(env.DB, op, idemKey, () => handler(env.DB, body))
-      : await handler(env.DB, body);
+      ? await idempotent(env.DB, op, idemKey, () => handler(env.DB, body, deps))
+      : await handler(env.DB, body, deps);
     return json({ ok: true, ...result });
   } catch (e) {
     return json({ ok: false, error: e.code || "gateway_error",
