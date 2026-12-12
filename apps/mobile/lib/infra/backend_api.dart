@@ -40,6 +40,16 @@ class BackendApi {
   /// the subscriber's job; this just reports what _json observed.
   static void Function(bool connected)? onConnectivityChanged;
 
+  /// Fired when the server rejects the saved session as an old
+  /// session (401 session_relogin_required): the user must sign
+  /// in again with Google. AppState clears the session and
+  /// routes to the Google login screen with a clear message.
+  static void Function()? onReloginRequired;
+
+  static bool isReloginBody(Map<String, dynamic> body) =>
+      body['error']?.toString() == 'session_relogin_required' ||
+      body['relogin_required'] == true;
+
   /// One shared client for every request (full-app audit 2026-11-20):
   /// a fresh HttpClient + TLS handshake per call churned a connection
   /// on every 4s/5s/8s poll. Created lazily so tests that never hit
@@ -219,6 +229,7 @@ class BackendApi {
           debugPrint(
               'BackendApi $method $path -> ${response.statusCode} $errorText');
         }
+        if (isReloginBody(value)) onReloginRequired?.call();
         return returnErrorBody ? value : null;
       }
       return value;
