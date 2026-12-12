@@ -1,0 +1,553 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  handleServiceGateway, IMPLEMENTED_OPS, FAIL_CLOSED_OPS,
+} from "../src/service_gateway.js";
+
+// Minimal in-memory D1 fake: pattern-matches only the SQL this gateway
+// issues for the paths under test. No real D1 quota is touched.
+class FakeDb {
+  constructor() {
+    this.users = new Map([
+      ["u1", { id: "u1", public_id: "91000001", display_name: "A",
+        avatar_key: null, coins: 1000, diamonds: 200, vip_level: 6,
+        role: "user", profile_setup_required: 0, bio: "", language: "English" }],
+      ["u2", { id: "u2", public_id: "91000002", display_name: "B",
+        avatar_key: null, coins: 0, diamonds: 0, vip_level: 0,
+        role: "user", profile_setup_required: 0, bio: "", language: "English" }],
+    ]);
+    this.idem = new Map();
+    this.tokens = new Map();
+    this.familyMembers = [
+      { user_id: "u1", family_id: "fam1", role: "owner" },
+      { user_id: "u2", family_id: "fam1", role: "member" },
+      { user_id: "u3", family_id: "fam1", role: "admin" },
+    ];
+    this.families = new Map([["fam1", { id: "fam1", level: 1 }]]);
+    this.ownerSettings = new Map();
+    this.vipPrefs = new Map();
+    this.syncVersions = new Map();
+    this.offers = new Map();
+    this.inventory = [];
+  }
+  prepare(sql) {
+    const db = this;
+    return {
+      sql, binds: [],
+      bind(...args) { this.binds = args; return this; },
+      async first() { return db.exec(this, "first"); },
+      async all() { return { results: db.exec(this, "all") || [] }; },
+      async run() { return db.exec(this, "run"); },
+    };
+  }
+  async batch(stmts) {
+    const out = [];
+    for (const s of stmts) out.push(await s.run());
+    return out;
+  }
+  exec(stmt, mode) {
+    const sql = stmt.sql.replace(/\s+/g, " ");
+    const b = stmt.binds;
+    const ok = (changes = 1) => ({ meta: { changes } });
+    if (sql.startsWith("CREATE TABLE")) return ok(0);
+    if (sql.startsWith("SELECT") && sql.includes("FROM service_gateway_idempotency")) {
+      const row = this.idem.get(`${b[0]}:${b[1]}`);
+      return row ? { ...row } : null;
+    }
+    if (sql.startsWith("INSERT INTO service_gateway_idempotency")) {
+      const k = `${b[0]}:${b[1]}`;
+      if (this.idem.has(k)) throw new Error("UNIQUE constraint failed");
+      this.idem.set(k, { status: "pending", result_json: null });
+      return ok();
+    }
+    if (sql.startsWith("UPDATE service_gateway_idempotency")) {
+      const row = this.idem.get(`${b[2]}:${b[3]}`);
+      if (row) { row.status = "done"; row.result_json = b[0]; }
+      return ok(row ? 1 : 0);
+    }
+    if (sql.startsWith("DELETE FROM service_gateway_idempotency")) {
+      return ok(this.idem.delete(`${b[0]}:${b[1]}`) ? 1 : 0);
+    }
+    if (sql.startsWith("SELECT") && sql.includes("FROM gateway_offer_purchases")) {
+      const row = this.offers.get(b[1]);
+      return row ? { ...row } : null;
+    }
+    if (sql.startsWith("SELECT") && sql.includes("FROM gateway_user_inventory")) {
+      return this.inventory.filter((r) => r.user_id === b[0])
+        .map((r) => ({ item_id: r.item_id }));
+    }
+    if (sql.startsWith("INSERT OR IGNORE INTO gateway_offer_purchases")) {
+      const [appId, userId, orderId, key, hash, product, tokens, coins,
+        skin, cents, createdAt] = b;
+      if (!this.offers.has(userId) && this.users.has(userId)
+          && ![...this.offers.values()].some(
+            (r) => r.order_id === orderId || r.idempotency_key === key)) {
+        this.offers.set(userId, { app_id: appId, user_id: userId,
+          order_id: orderId, idempotency_key: key,
+          purchase_token_hash: hash, product_id: product,
+          game_tokens: tokens, coins, dice_skin_id: skin,
+          price_usd_cents: cents, status: "pending",
+          created_at: createdAt });
+        return ok();
+      }
+      return ok(0);
+    }
+    const pendingOffer = (userId, orderId) => {
+      const row = this.offers.get(userId);
+      return row && row.order_id === orderId && row.status === "pending";
+    };
+    if (sql.startsWith("UPDATE users SET coins=coins+?")) {
+      const u = this.users.get(b[2]);
+      if (!u || !pendingOffer(b[2], b[5])) return ok(0);
+      u.coins += b[0];
+      return ok();
+    }
+    if (sql.startsWith("INSERT INTO wallet_ledger")) return ok();
+    if (sql.startsWith("INSERT INTO service_game_tokens")) {
+      if (!pendingOffer(b[0], b[5])) return ok(0);
+      const row = this.tokens.get(b[0]) || { user_id: b[0], game_tokens: 0,
+        games_played: 0 };
+      row.game_tokens += b[1];
+      this.tokens.set(b[0], row);
+      return ok();
+    }
+    if (sql.startsWith("INSERT OR IGNORE INTO gateway_user_inventory")) {
+      if (!pendingOffer(b[0], b[6])) return ok(0);
+      if (!this.inventory.some((r) => r.user_id === b[0]
+          && r.item_kind === b[1] && r.item_id === b[2])) {
+        this.inventory.push({ user_id: b[0], item_kind: b[1],
+          item_id: b[2], acquired_at: b[3], expires_at: null });
+      }
+      return ok();
+    }
+    if (sql.startsWith("UPDATE gateway_offer_purchases")) {
+      const row = this.offers.get(b[1]);
+      if (!row || row.order_id !== b[2] || row.status !== "pending") {
+        return ok(0);
+      }
+      row.status = "granted";
+      return ok();
+    }
+    if (sql.includes("FROM users WHERE id=?")) {
+      const u = this.users.get(b[0]);
+      return u ? { ...u } : null;
+    }
+    if (sql.includes("FROM owner_user_controls")) return null;
+    if (sql.includes("FROM role_wallets")) return [];
+    if (sql.startsWith("UPDATE users SET coins=coins-?+?")) {
+      const u = this.users.get(b[3]);
+      if (!u || u.coins < b[4]) return ok(0);
+      u.coins = u.coins - b[0] + b[1];
+      return ok();
+    }
+    if (sql.startsWith("UPDATE users SET diamonds=diamonds+?")) {
+      const u = this.users.get(b[2]);
+      if (u) u.diamonds += b[0];
+      return ok(u ? 1 : 0);
+    }
+    if (sql.startsWith("UPDATE users SET diamonds=diamonds-100")) {
+      const u = this.users.get(b[1]);
+      if (!u || u.diamonds < 100) return ok(0);
+      u.diamonds -= 100;
+      return ok();
+    }
+    if (sql.includes("INSERT OR IGNORE INTO service_game_tokens")) {
+      if (!this.tokens.has(b[0])) {
+        this.tokens.set(b[0], { user_id: b[0], game_tokens: 0,
+          games_played: 0, checkin_last_date: null, checkin_cycle_day: 0 });
+      }
+      return ok();
+    }
+    if (sql.includes("FROM service_game_tokens")) {
+      const r = this.tokens.get(b[0]);
+      return r ? { ...r } : null;
+    }
+    if (sql.startsWith("UPDATE service_game_tokens SET game_tokens=game_tokens+90")) {
+      const r = this.tokens.get(b[1]);
+      if (r) r.game_tokens += 90;
+      return ok(r ? 1 : 0);
+    }
+    if (sql.startsWith("INSERT OR IGNORE INTO gift_events")
+        || sql.startsWith("INSERT OR IGNORE INTO wallet_ledger")) return ok();
+    if (sql.startsWith("SELECT") && sql.includes("FROM family_members WHERE family_id=? AND user_id=?")) {
+      const r = this.familyMembers.find(
+        (m) => m.family_id === b[0] && m.user_id === b[1]);
+      return r ? { ...r } : null;
+    }
+    if (sql.startsWith("SELECT") && sql.includes("FROM family_members WHERE user_id=?")) {
+      const r = this.familyMembers.find((m) => m.user_id === b[0]);
+      return r ? { ...r } : null;
+    }
+    if (sql.includes("SELECT level FROM families")) {
+      const f = this.families.get(b[0]);
+      return f ? { level: f.level } : null;
+    }
+    if (sql.startsWith("UPDATE family_members SET role=?")) {
+      const [newRole, familyId, target, oldRole, , countRole, cap] = b;
+      const r = this.familyMembers.find(
+        (m) => m.family_id === familyId && m.user_id === target && m.role === oldRole);
+      if (!r) return ok(0);
+      const count = this.familyMembers.filter(
+        (m) => m.family_id === familyId && m.role === countRole).length;
+      if (!(count < cap)) return ok(0);
+      r.role = newRole;
+      return ok();
+    }
+    if (sql.startsWith("DELETE FROM family_members")) {
+      const i = this.familyMembers.findIndex(
+        (m) => m.family_id === b[0] && m.user_id === b[1] && m.role === b[2]);
+      if (i < 0) return ok(0);
+      this.familyMembers.splice(i, 1);
+      return ok();
+    }
+    if (sql.startsWith("INSERT INTO owner_settings")) {
+      this.ownerSettings.set(b[0], b[1]);
+      return ok();
+    }
+    if (sql.includes("FROM owner_settings")) {
+      return [...this.ownerSettings].map(([key, value_json]) => ({ key, value_json }));
+    }
+    if (sql.includes("FROM service_vip_preferences")) {
+      const v = this.vipPrefs.get(b[0]);
+      return v ? { preferences_json: v } : null;
+    }
+    if (sql.startsWith("INSERT INTO service_vip_preferences")) {
+      this.vipPrefs.set(b[0], b[1]);
+      return ok();
+    }
+    if (sql.includes("FROM service_sync_versions")) {
+      const v = this.syncVersions.get(b[0]);
+      return v === undefined ? null : { version: v };
+    }
+    if (sql.startsWith("INSERT INTO service_sync_versions")) {
+      this.syncVersions.set(b[0], b[1]);
+      return ok();
+    }
+
+    throw new Error(`unhandled fake SQL: ${sql}`);
+  }
+}
+
+function req(body, headers = {}) {
+  return new Request("https://worker.example/api/internal/wallet-gateway", {
+    method: "POST",
+    headers: { "content-type": "application/json",
+      "x-service-key": "test-key", "x-app-id": "vybed", ...headers },
+    body: JSON.stringify(body),
+  });
+}
+const env = (db) => ({ DB: db, SERVICE_GATEWAY_KEY: "test-key" });
+
+test("fails closed when service key env is unset", async () => {
+  const res = await handleServiceGateway(
+    req({ op: "get_wallet", user_id: "u1" }), { DB: new FakeDb() });
+  assert.equal(res.status, 503);
+  assert.equal((await res.json()).error, "service_gateway_not_configured");
+});
+
+test("rejects wrong service key", async () => {
+  const res = await handleServiceGateway(
+    req({ op: "get_wallet", user_id: "u1" }, { "x-service-key": "nope" }),
+    env(new FakeDb()));
+  assert.equal(res.status, 401);
+});
+
+test("rejects other app header and body/header app mismatch", async () => {
+  const db = new FakeDb();
+  let res = await handleServiceGateway(
+    req({ op: "get_wallet", user_id: "u1" }, { "x-app-id": "tinni" }), env(db));
+  assert.equal(res.status, 403);
+  assert.equal((await res.json()).error, "app_mismatch");
+  res = await handleServiceGateway(
+    req({ op: "get_wallet", app_id: "tinni", user_id: "u1" }), env(db));
+  assert.equal(res.status, 403);
+  assert.equal((await res.json()).error, "app_mismatch");
+});
+
+test("unknown op and fail-closed ops", async () => {
+  const db = new FakeDb();
+  let res = await handleServiceGateway(req({ op: "nope" }), env(db));
+  assert.equal(res.status, 400);
+  res = await handleServiceGateway(
+    req({ op: "treasury_transfer", idempotency_key: "k1" }), env(db));
+  assert.equal(res.status, 503);
+  assert.equal((await res.json()).error, "treasury_balance_pending");
+  res = await handleServiceGateway(req({ op: "store_purchase", idempotency_key: "k2" }), env(db));
+  assert.equal(res.status, 503);
+  assert.equal((await res.json()).error, "op_not_configured");
+});
+
+test("money op requires idempotency_key", async () => {
+  const res = await handleServiceGateway(
+    req({ op: "game_bet", user_id: "u1", amount: 10 }), env(new FakeDb()));
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).error, "idempotency_key_required");
+});
+
+test("get_wallet returns combined wallet", async () => {
+  const res = await handleServiceGateway(
+    req({ op: "get_wallet", app_id: "vybed", user_id: "u1" }), env(new FakeDb()));
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.wallet.normal, 1000);
+  assert.equal(body.wallet.diamonds, 200);
+});
+
+test("gift_send debits once; duplicate replay moves nothing", async () => {
+  const db = new FakeDb();
+  const payload = { op: "gift_send", app_id: "vybed", idempotency_key: "g1",
+    sender_user_id: "u1", room_id: "r1",
+    gift: { id: "gift1", count: 1 }, total_cost: 100, sender_debit: 100,
+    sender_win_credit: 0,
+    receiver_credits: [{ user_id: "u2", diamonds: 20 }],
+    event_summaries: [{ id: "ev1", receiver_user_id: "u2", total_cost: 100,
+      lucky_multiplier: 0, lucky_win_coins: 0, receiver_diamonds: 20 }],
+    ledger_ids: ["wh_1"], created_at: 1 };
+  let res = await handleServiceGateway(req(payload), env(db));
+  assert.equal(res.status, 200);
+  let body = await res.json();
+  assert.equal(body.sender.coins, 900);
+  assert.equal(body.receivers[0].diamonds, 20);
+  res = await handleServiceGateway(req(payload), env(db));
+  body = await res.json();
+  assert.equal(body.duplicate, true);
+  assert.equal(db.users.get("u1").coins, 900);
+  assert.equal(db.users.get("u2").diamonds, 20);
+});
+
+test("gift_send insufficient coins moves nothing and releases key", async () => {
+  const db = new FakeDb();
+  const payload = { op: "gift_send", idempotency_key: "g2",
+    sender_user_id: "u1", gift: { id: "gift1", count: 1 },
+    sender_debit: 5000, sender_win_credit: 0,
+    receiver_credits: [{ user_id: "u2", diamonds: 1000 }],
+    event_summaries: [], ledger_ids: [] };
+  const res = await handleServiceGateway(req(payload), env(db));
+  assert.equal(res.status, 409);
+  assert.equal(db.users.get("u1").coins, 1000);
+  assert.equal(db.idem.size, 0);
+});
+
+test("ludo_exchange fixed rate, one way, duplicate-safe", async () => {
+  const db = new FakeDb();
+  const payload = { op: "ludo_exchange", idempotency_key: "x1", user_id: "u1",
+    diamonds_debit: 100, game_tokens_credit: 90, ledger_id: "wh_x" };
+  let res = await handleServiceGateway(req(payload), env(db));
+  assert.equal(res.status, 200);
+  let body = await res.json();
+  assert.equal(body.diamonds, 100);
+  assert.equal(body.game_tokens, 90);
+  res = await handleServiceGateway(req(payload), env(db));
+  body = await res.json();
+  assert.equal(body.duplicate, true);
+  assert.equal(db.users.get("u1").diamonds, 100);
+  // Wrong rate is rejected, never converted at caller rate.
+  res = await handleServiceGateway(req({ ...payload,
+    idempotency_key: "x2", diamonds_debit: 90, game_tokens_credit: 100 }), env(db));
+  assert.equal(res.status, 400);
+});
+
+test("op coverage lists are disjoint, exact counts, full contract", () => {
+  const impl = new Set(IMPLEMENTED_OPS);
+  for (const op of FAIL_CLOSED_OPS) assert.equal(impl.has(op), false, op);
+  assert.equal(IMPLEMENTED_OPS.length, 91);
+  assert.equal(FAIL_CLOSED_OPS.length, 39);
+  assert.equal(impl.size + FAIL_CLOSED_OPS.length, 130);
+});
+
+test("tinni-only hierarchy and settlement ops hard-reject on vybed", async () => {
+  const db = new FakeDb();
+  for (const op of ["hierarchy_portal", "hierarchy_apply",
+    "hierarchy_application_respond", "hierarchy_invite",
+    "hierarchy_invite_respond", "hierarchy_host_remove",
+    "hierarchy_leave", "hierarchy_settlement_recipients"]) {
+    const res = await handleServiceGateway(req({ op, user_id: "u1" }), env(db));
+    assert.equal(res.status, 400, op);
+    assert.equal((await res.json()).error, "hierarchy_tinni_only", op);
+  }
+  for (const op of ["settle_host_diamonds", "settle_diamond_holds",
+    "settle_room_owner_shares", "settle_rocket_launches"]) {
+    const res = await handleServiceGateway(
+      req({ op, idempotency_key: "s1" }), env(db));
+    assert.equal(res.status, 400, op);
+    assert.equal((await res.json()).error, "settlement_tinni_only", op);
+  }
+});
+
+test("data_batch aligns results, refuses money and nested batches", async () => {
+  const db = new FakeDb();
+  const res = await handleServiceGateway(req({ op: "data_batch", requests: [
+    { op: "get_wallet", params: { user_id: "u1" } },
+    { op: "sync_upsert", params: { entity_key: "profile:u1", version: 1, data: {} } },
+    { op: "store_purchase", params: { user_id: "u1" } },
+    { op: "game_bet", params: { user_id: "u1", amount: 5 },
+      idempotency_key: "b1" },
+    { op: "data_batch", params: { requests: [] } },
+    { op: "get_wallet", params: { user_id: "u1", app_id: "tinni" } },
+  ] }), env(db));
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.results.length, 6);
+  assert.equal(body.results[0].ok, true);
+  assert.equal(body.results[0].wallet.normal, 1000);
+  assert.equal(body.results[1].accepted, true);
+  assert.deepEqual(
+    [body.results[2].ok, body.results[2].error], [false, "op_not_configured"]);
+  assert.deepEqual(
+    [body.results[3].ok, body.results[3].error], [false, "money_op_not_batched"]);
+  assert.equal(body.results[4].error, "nested_batch_not_allowed");
+  assert.equal(body.results[5].error, "app_mismatch");
+  assert.equal(db.users.get("u1").coins, 1000); // money item moved nothing
+  const big = await handleServiceGateway(req({ op: "data_batch",
+    requests: Array.from({ length: 101 }, () => ({ op: "get_wallet" })) }),
+    env(db));
+  assert.equal(big.status, 400);
+});
+
+test("family_set_role enforces rank, owner-only manager, level cap", async () => {
+  const db = new FakeDb();
+  // u2 (member) cannot promote self via rank rule (actor==target allowed
+  // by contract mirror, but manager needs owner) -> only_owner_sets_manager
+  let res = await handleServiceGateway(req({ op: "family_set_role",
+    actor_user_id: "u2", family_id: "fam1", target_user_id: "u2",
+    role: "manager" }), env(db));
+  assert.equal(res.status, 403);
+  assert.equal((await res.json()).error, "only_owner_sets_manager");
+  // Level 1 cap: admins max 1, u3 already admin -> promoting u2 fails cap.
+  res = await handleServiceGateway(req({ op: "family_set_role",
+    actor_user_id: "u1", family_id: "fam1", target_user_id: "u2",
+    role: "admin" }), env(db));
+  assert.equal(res.status, 409);
+  assert.equal((await res.json()).error, "family_role_cap_reached");
+  // Owner role is never a role-set target.
+  res = await handleServiceGateway(req({ op: "family_set_role",
+    actor_user_id: "u1", family_id: "fam1", target_user_id: "u2",
+    role: "owner" }), env(db));
+  assert.equal(res.status, 400);
+  // Demote admin -> member works; repeat is duplicate no-op.
+  res = await handleServiceGateway(req({ op: "family_set_role",
+    actor_user_id: "u1", family_id: "fam1", target_user_id: "u3",
+    role: "member" }), env(db));
+  assert.equal(res.status, 200);
+  assert.equal(db.familyMembers.find((m) => m.user_id === "u3").role, "member");
+  res = await handleServiceGateway(req({ op: "family_set_role",
+    actor_user_id: "u1", family_id: "fam1", target_user_id: "u3",
+    role: "member" }), env(db));
+  assert.equal((await res.json()).duplicate, true);
+});
+
+test("family_member_remove and family_leave protect the owner", async () => {
+  const db = new FakeDb();
+  let res = await handleServiceGateway(req({ op: "family_member_remove",
+    actor_user_id: "u3", family_id: "fam1", target_user_id: "u1" }), env(db));
+  assert.equal(res.status, 403);
+  assert.equal((await res.json()).error, "cannot_remove_owner");
+  // member cannot remove admin (rank)
+  res = await handleServiceGateway(req({ op: "family_member_remove",
+    actor_user_id: "u2", family_id: "fam1", target_user_id: "u3" }), env(db));
+  assert.equal((await res.json()).error, "insufficient_family_role");
+  // owner cannot leave
+  res = await handleServiceGateway(req({ op: "family_leave",
+    user_id: "u1", family_id: "fam1" }), env(db));
+  assert.equal(res.status, 409);
+  assert.equal((await res.json()).error, "owner_cannot_leave");
+  // member leaves (family resolved from membership when id omitted)
+  res = await handleServiceGateway(req({ op: "family_leave",
+    user_id: "u2" }), env(db));
+  assert.equal(res.status, 200);
+  assert.equal(db.familyMembers.some((m) => m.user_id === "u2"), false);
+  // leaving again fails, no silent success
+  res = await handleServiceGateway(req({ op: "family_leave",
+    user_id: "u2" }), env(db));
+  assert.equal(res.status, 403);
+});
+
+test("owner_settings_set round-trips through owner_settings_get", async () => {
+  const db = new FakeDb();
+  let res = await handleServiceGateway(req({ op: "owner_settings_set",
+    settings: { banner_text: "hi", limits: { daily: 5 } } }), env(db));
+  assert.equal(res.status, 200);
+  res = await handleServiceGateway(req({ op: "owner_settings_get" }), env(db));
+  const body = await res.json();
+  assert.equal(body.settings.banner_text, "hi");
+  assert.equal(body.settings.limits.daily, 5);
+  res = await handleServiceGateway(req({ op: "owner_settings_set",
+    settings: [1, 2] }), env(db));
+  assert.equal(res.status, 400);
+});
+
+test("vip_preferences merges, validates keys and level gates", async () => {
+  const db = new FakeDb(); // u1 vip_level 6, u2 vip_level 0
+  let res = await handleServiceGateway(req({ op: "vip_preferences",
+    user_id: "u1", preferences: { hide_last_online: true } }), env(db));
+  assert.equal(res.status, 200);
+  assert.deepEqual((await res.json()).preferences, { hide_last_online: true });
+  // partial update merges, does not wipe
+  res = await handleServiceGateway(req({ op: "vip_preferences",
+    user_id: "u1", preferences: { disable_say_hi: false } }), env(db));
+  assert.deepEqual((await res.json()).preferences,
+    { hide_last_online: true, disable_say_hi: false });
+  // level gate: hide_country needs 8 > 6
+  res = await handleServiceGateway(req({ op: "vip_preferences",
+    user_id: "u1", preferences: { hide_country: true } }), env(db));
+  assert.equal(res.status, 403);
+  assert.equal((await res.json()).error, "preference_level_required");
+  // unknown key rejected; stored prefs unchanged by failed writes
+  res = await handleServiceGateway(req({ op: "vip_preferences",
+    user_id: "u1", preferences: { bogus: true } }), env(db));
+  assert.equal(res.status, 400);
+  assert.deepEqual(JSON.parse(db.vipPrefs.get("u1")),
+    { hide_last_online: true, disable_say_hi: false });
+});
+
+test("ludo offer purchase credits once; replay and second order move nothing", async () => {
+  const db = new FakeDb();
+  const payload = { op: "ludo_offer_purchase", app_id: "vybed",
+    idempotency_key: "offer-k1", user_id: "u1", order_id: "GPA.1",
+    purchase_token_hash: "h", product_id: "ludo_one_time_offer",
+    game_tokens: 3000000, coins: 3000000,
+    dice_skin_id: "cow_face_dice", price_usd_cents: 20 };
+  let res = await handleServiceGateway(req(payload), env(db));
+  assert.equal(res.status, 200);
+  let body = await res.json();
+  assert.equal(body.purchased, true);
+  assert.equal(body.coins, 1000 + 3000000);
+  assert.equal(body.game_tokens, 3000000);
+  assert.deepEqual(body.dice_skins, ["cow_face_dice"]);
+  // exact replay (same idempotency key): original result, no double credit
+  res = await handleServiceGateway(req(payload), env(db));
+  body = await res.json();
+  assert.equal(body.duplicate, true);
+  assert.equal(db.users.get("u1").coins, 1000 + 3000000);
+  assert.equal(db.tokens.get("u1").game_tokens, 3000000);
+  // new key + new order: one-time already used, nothing credited again
+  res = await handleServiceGateway(req({ ...payload,
+    idempotency_key: "offer-k2", order_id: "GPA.2" }), env(db));
+  body = await res.json();
+  assert.equal(body.already_purchased, true);
+  assert.equal(db.users.get("u1").coins, 1000 + 3000000);
+  assert.equal(db.tokens.get("u1").game_tokens, 3000000);
+  // status reflects the single purchase
+  res = await handleServiceGateway(
+    req({ op: "ludo_offer_status", user_id: "u1" }), env(db));
+  body = await res.json();
+  assert.equal(body.purchased, true);
+  assert.equal(body.selected_dice_skin, "cow_face_dice");
+});
+
+test("ludo offer rejects wrong amounts and unknown user, credits nothing", async () => {
+  const db = new FakeDb();
+  const base = { op: "ludo_offer_purchase", idempotency_key: "offer-bad",
+    user_id: "u1", order_id: "GPA.9", game_tokens: 20000, coins: 20000,
+    dice_skin_id: "cow_face_dice", price_usd_cents: 20 };
+  let res = await handleServiceGateway(req(base), env(db));
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).error, "invalid_offer_amount");
+  assert.equal(db.users.get("u1").coins, 1000);
+  res = await handleServiceGateway(req({ ...base, user_id: "ghost",
+    game_tokens: 3000000, coins: 3000000,
+    idempotency_key: "offer-bad2" }), env(db));
+  assert.equal(res.status, 404);
+  assert.equal(db.offers.size, 0);
+});
