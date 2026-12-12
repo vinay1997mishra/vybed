@@ -66,7 +66,8 @@ class LiveSocket {
         : channel.startsWith('user:')
             ? 'users/${Uri.encodeComponent(channel.substring(5))}'
             : 'games/${Uri.encodeComponent(channel.substring(5))}';
-    final url = '$wsOrigin/ws/$path?token=${Uri.encodeComponent(token)}';
+    final url = '$wsOrigin/ws/$path?app=${BackendApi.appId}'
+        '&token=${Uri.encodeQueryComponent(token)}';
     try {
       final socket = await WebSocket.connect(url);
       conn.socket = socket;

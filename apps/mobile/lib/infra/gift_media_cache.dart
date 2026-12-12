@@ -16,6 +16,8 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'display_cache.dart';
+
 /// One disk-cache area = one dir under the app documents dir.
 enum MediaCacheArea {
   gift('gift_media'),
@@ -87,6 +89,7 @@ class MediaDiskCache {
       final dir = await _dirFor(area);
       final request = await _client.getUrl(Uri.parse(fileUrl));
       headers.forEach(request.headers.set);
+      request.headers.set('x-app-id', DisplayCache.appId);
       final response = await request.close();
       if (response.statusCode < 200 || response.statusCode >= 300) return null;
       final bytes = await response.fold<List<int>>(
@@ -181,6 +184,7 @@ class MediaDiskCache {
     try {
       final request = await _client.getUrl(Uri.parse(pageUrl));
       headers.forEach(request.headers.set);
+      request.headers.set('x-app-id', DisplayCache.appId);
       final response = await request.close();
       if (response.statusCode < 200 || response.statusCode >= 300) return;
       final html = await response.transform(utf8.decoder).join();

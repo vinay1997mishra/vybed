@@ -12,7 +12,10 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../app/app_state.dart';
 import '../core/hidden_url.dart';
+import 'package:in_app_purchase/in_app_purchase.dart';
+
 import '../infra/backend_api.dart';
+import '../infra/play_billing.dart';
 import '../utils/nav_guard.dart';
 
 /// H5 pages the app can open.
@@ -214,6 +217,19 @@ class H5WebViewState extends State<H5WebView> {
   bool _failed = false;
   int _loadAttempts = 0;
 
+  // One Time Offer bridge (Ludo lobby, 2026-12-12): the page calls
+  // window.VybeD.buyOffer / offerComplete; results return through
+  // window.__vybeDOfferResult. The app never credits anything — it
+  // only runs Play Billing and hands the purchase token to the page,
+  // which asks the server to verify + credit. No Play product yet =>
+  // honest offer_error/unavailable, never a fake purchase.
+  PlayBillingService? _offerBilling;
+  StreamSubscription<List<PurchaseDetails>>? _offerSub;
+  final Map<String, PurchaseDetails> _offerPurchases =
+      <String, PurchaseDetails>{};
+  bool get _isOfferPage =>
+      widget.page == H5Page.ludoLobby || widget.page == H5Page.ludo;
+
   @override
   void initState() {
     super.initState();
@@ -267,7 +283,99 @@ class H5WebViewState extends State<H5WebView> {
         },
       );
     }
+    if (_isOfferPage) {
+      controller.addJavaScriptChannel(
+        'DvxOffer',
+        onMessageReceived: (JavaScriptMessage message) {
+          unawaited(_handleOfferMessage(message.message));
+        },
+      );
+      _startOfferBridge();
+    }
     unawaited(_loadPage());
+  }
+
+  void _startOfferBridge() {
+    final PlayBillingService billing = PlayBillingService();
+    _offerBilling = billing;
+    _offerSub = billing.purchaseStream.listen(
+      (List<PurchaseDetails> purchases) {
+        for (final PurchaseDetails purchase in purchases) {
+          if (purchase.productID != PlayBillingService.offerProductId) {
+            continue;
+          }
+          final String orderId = purchase.purchaseID ?? '';
+          if (orderId.isNotEmpty) _offerPurchases[orderId] = purchase;
+          switch (purchase.status) {
+            case PurchaseStatus.purchased:
+            case PurchaseStatus.restored:
+              _offerResult(<String, dynamic>{
+                'type': 'offer_purchase',
+                'purchase_token':
+                    purchase.verificationData.serverVerificationData,
+                'product_id': purchase.productID,
+                'order_id': orderId,
+              });
+            case PurchaseStatus.canceled:
+              _offerResult(<String, dynamic>{
+                'type': 'offer_error',
+                'code': 'cancelled',
+              });
+            case PurchaseStatus.pending:
+              _offerResult(<String, dynamic>{
+                'type': 'offer_error',
+                'code': 'pending',
+              });
+            case PurchaseStatus.error:
+              _offerResult(<String, dynamic>{
+                'type': 'offer_error',
+                'code': 'unavailable',
+              });
+          }
+        }
+      },
+      onError: (_) {},
+    );
+    // Replay an unfinished purchase (bought, app closed before the
+    // server verified) so it still reaches the server; the server
+    // dedupes by order id + idempotency key.
+    unawaited(billing.restore());
+  }
+
+  void _offerResult(Map<String, dynamic> result) {
+    final WebViewController? controller = _controller;
+    if (!mounted || controller == null) return;
+    final String payload = jsonEncode(result);
+    unawaited(controller.runJavaScript(
+      'window.__vybeDOfferResult && window.__vybeDOfferResult($payload);',
+    ));
+  }
+
+  Future<void> _handleOfferMessage(String raw) async {
+    Map<String, dynamic> msg;
+    try {
+      msg = jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {
+      return;
+    }
+    final String action = (msg['action'] ?? '').toString();
+    if (action == 'buy') {
+      final bool started = await (_offerBilling?.buyOffer() ??
+          Future<bool>.value(false));
+      if (!started) {
+        _offerResult(<String, dynamic>{
+          'type': 'offer_error',
+          'code': 'unavailable',
+        });
+      }
+    } else if (action == 'complete') {
+      // Server credited everything; acknowledge the non-consumable.
+      final PurchaseDetails? purchase =
+          _offerPurchases[(msg['order_id'] ?? '').toString()];
+      if (purchase != null) {
+        await _offerBilling?.complete(purchase);
+      }
+    }
   }
 
   /// Builds the WebView controller. Returns null when no WebView
@@ -281,6 +389,16 @@ class H5WebViewState extends State<H5WebView> {
         ..setNavigationDelegate(
           NavigationDelegate(
             onPageFinished: (_) {
+              if (_isOfferPage) {
+                unawaited(_controller?.runJavaScript(
+                  'window.VybeD = window.VybeD || {'
+                  'buyOffer: function(p) { DvxOffer.postMessage('
+                  'JSON.stringify({action: "buy", product_id: p})); },'
+                  'offerComplete: function(o) { DvxOffer.postMessage('
+                  'JSON.stringify({action: "complete", order_id: o})); }'
+                  '};',
+                ));
+              }
               unawaited(_reportContentTop());
               // Layout settles once images/fonts arrive — measure again
               // so the reported top is the final one.
@@ -358,6 +476,10 @@ class H5WebViewState extends State<H5WebView> {
         'api': isGame ? H5Urls.gcloudApiBase : BackendApi.origin,
         't': t,
         ...extra,
+        // H5 fail-closed rule (2026-12-12): missing/invalid ?app= par
+        // page koi request nahi bhejta. App hamesha apna sahi app
+        // bhejta hai, caller override nahi kar sakta.
+        'app': BackendApi.appId,
       });
       controller.loadRequest(url);
       return;
@@ -384,6 +506,7 @@ class H5WebViewState extends State<H5WebView> {
         'token': token.trim(),
       't': t,
       ...?widget.queryParams,
+      'app': BackendApi.appId,
     });
     controller.loadRequest(url);
   }
@@ -404,6 +527,13 @@ class H5WebViewState extends State<H5WebView> {
     } catch (_) {
       // Measurement is best-effort; the caller falls back to the top.
     }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_offerSub?.cancel() ?? Future<void>.value());
+    _offerBilling?.dispose();
+    super.dispose();
   }
 
   @override
