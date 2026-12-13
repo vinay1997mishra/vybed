@@ -11730,37 +11730,39 @@ class _RoomScreenState extends State<RoomScreen>
       context: context,
       barrierDismissible: true,
       builder: (dialogContext) => Center(
-        child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 36),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 26),
-          decoration: BoxDecoration(
-            color: const Color(0xFF0B0620).withValues(alpha: .94),
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                locked ? Icons.lock_rounded : Icons.lock_open_rounded,
-                color: Colors.white,
-                size: 54,
-              ),
-              const SizedBox(height: 16),
-              Text(
-                locked
-                    ? 'Has been set as a password room\n'
-                        'Entering the room requires a password: '
-                        '${roomLockCode ?? ''}'
-                    : 'No password required to enter the room\n'
-                        'All unbanned users have access to the room',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: .72),
-                  fontSize: 16,
-                  height: 1.45,
+        child: FractionallySizedBox(
+          widthFactor: .64,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 21),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: .5),
+              borderRadius: BorderRadius.circular(11),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  locked ? Icons.lock_rounded : Icons.lock_open_rounded,
+                  color: Colors.white,
+                  size: 43,
                 ),
-              ),
-            ],
+                const SizedBox(height: 13),
+                Text(
+                  locked
+                      ? 'Has been set as a password room\n'
+                          'Entering the room requires a password: '
+                          '${roomLockCode ?? ''}'
+                      : 'No password required to enter the room\n'
+                          'All unbanned users have access to the room',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: .72),
+                    fontSize: 12.8,
+                    height: 1.45,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
