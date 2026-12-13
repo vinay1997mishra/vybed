@@ -38,7 +38,7 @@ class _CosmeticsShopScreenState extends State<CosmeticsShopScreen> {
     _StoreCategory('Ring', 'ring', Icons.diamond_rounded),
     _StoreCategory('Entrance', 'entry', Icons.auto_awesome_rounded),
     _StoreCategory('Vehicles', 'vehicle', Icons.directions_car_filled_rounded),
-    _StoreCategory('VIP Banner', 'banner', Icons.flag_rounded),
+    _StoreCategory('Banner', 'banner', Icons.flag_rounded),
     _StoreCategory('Chat Box', 'bubble', Icons.chat_bubble_rounded),
     _StoreCategory('Profile Background', 'profile_background', Icons.wallpaper_rounded),
     _StoreCategory('Frame', 'frame', Icons.account_box_rounded),
@@ -178,7 +178,7 @@ class _CosmeticsShopScreenState extends State<CosmeticsShopScreen> {
       _notice(
         switch (error) {
           'vip_level_required' =>
-            'Active VIP${result?['required_level'] ?? item['min_vip_level']} is required.',
+            'Level ${result?['required_level'] ?? item['min_vip_level']} is required.',
           'insufficient_coins' => 'Not enough coins.',
           'already_owned' => 'You already own this item.',
           _ => 'Purchase could not be completed.',
@@ -263,7 +263,7 @@ class _CosmeticsShopScreenState extends State<CosmeticsShopScreen> {
       _notice(
         switch (error) {
           'vip_level_required' =>
-            'The recipient needs active VIP${result?['required_level'] ?? item['min_vip_level']}.',
+            'The recipient needs Level ${result?['required_level'] ?? item['min_vip_level']}.',
           'insufficient_coins' => 'Not enough coins.',
           'already_owned' => 'The recipient already owns this item.',
           'recipient_not_found' => 'Recipient ID was not found.',
@@ -290,7 +290,7 @@ class _CosmeticsShopScreenState extends State<CosmeticsShopScreen> {
       final error = result?['error']?.toString();
       _notice(
         error == 'vip_level_required'
-            ? 'Required active VIP is not available.'
+            ? 'Required level is not available.'
             : 'Could not equip this item.',
       );
     }
@@ -682,7 +682,7 @@ class _CosmeticsShopScreenState extends State<CosmeticsShopScreen> {
                   rewardOnly
                       ? 'Rocket reward • limited time'
                       : requiredLevel > 0
-                          ? 'VIP$requiredLevel • ${durationDays <= 0 ? 'Permanent' : '$durationDays days'}'
+                          ? 'Level $requiredLevel • ${durationDays <= 0 ? 'Permanent' : '$durationDays days'}'
                           : (durationDays <= 0 ? 'Permanent' : '$durationDays days'),
                   style: const TextStyle(
                     fontSize: 10,
@@ -762,7 +762,7 @@ class _CosmeticsShopScreenState extends State<CosmeticsShopScreen> {
                                   child: FittedBox(
                                     fit: BoxFit.scaleDown,
                                     child: Text(
-                                      'VIP$requiredLevel',
+                                      'Level $requiredLevel',
                                       maxLines: 1,
                                       softWrap: false,
                                     ),
