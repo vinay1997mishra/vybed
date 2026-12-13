@@ -2366,6 +2366,65 @@ $("#saveMaintenance").onclick=()=>saveMaintenance().catch(e=>toast(e.message,fal
 $("#clearPermissions").onclick=()=>{$$("#staffPermissions input").forEach(x=>x.checked=false);};$("#cancelStaffEdit").onclick=cancelStaffEdit;
 $("#supportStatus").onchange=()=>loadSupport().catch(e=>toast(e.message,false));$("#sendSupportReply").onclick=()=>sendSupportReply().catch(e=>toast(e.message,false));$("#closeSupportTicket").onclick=()=>closeSupportTicket().catch(e=>toast(e.message,false));
 
+// Room Speaker — Live Voice (Mr. Wrong, 2026-12-13): user jis room
+// me hai waha jo jo bolega sabki voice live sunai degi.
+// Subscribe-only token hai — owner bol nahi sakta, aur kuch
+// record/store nahi hota.
+let speakerRoom = null;
+async function toggleSpeaker() {
+  const btn = $("#speakerBtn");
+  const status = $("#speakerStatus");
+  if (speakerRoom) {
+    await speakerRoom.disconnect().catch(() => {});
+    speakerRoom = null;
+    $("#speakerAudio").innerHTML = "";
+    btn.textContent = "🔊 Speaker on";
+    status.textContent = "Speaker band hai.";
+    return;
+  }
+  const userId = ($("#speakerUserId").value || state.selectedUser?.public_id || state.selectedUser?.id || "")
+    .toString().trim().replace(/^0+(?=\d)/, "");
+  if (!userId) { status.textContent = "Pehle User ID likho."; return; }
+  if (!window.LivekitClient) { status.textContent = "Speaker load nahi hua, page refresh karo."; return; }
+  btn.disabled = true;
+  status.textContent = "Room dhundh raha hai…";
+  try {
+    const data = await api("/api/owner/listen-token", {
+      method: "POST",
+      body: JSON.stringify({ user_id: userId }),
+    });
+    const room = new window.LivekitClient.Room();
+    room.on(window.LivekitClient.RoomEvent.TrackSubscribed, (track) => {
+      if (track.kind === "audio") $("#speakerAudio").appendChild(track.attach());
+    });
+    room.on(window.LivekitClient.RoomEvent.TrackUnsubscribed, (track) => {
+      track.detach().forEach((el) => el.remove());
+    });
+    room.on(window.LivekitClient.RoomEvent.ActiveSpeakersChanged, (speakers) => {
+      status.textContent = speakers.length
+        ? "Live sunai de raha hai — bol raha hai: "
+          + speakers.map((sp) => sp.name || sp.identity).join(", ")
+        : "Live hai — abhi koi bol nahi raha.";
+    });
+    room.on(window.LivekitClient.RoomEvent.Disconnected, () => {
+      speakerRoom = null;
+      btn.textContent = "🔊 Speaker on";
+      status.textContent = "Speaker band hai.";
+    });
+    await room.connect(data.server_url, data.token);
+    speakerRoom = room;
+    btn.textContent = "🔇 Speaker off";
+    status.textContent = "Live hai — room me jo jo bolega sab sunai dega.";
+  } catch (e) {
+    status.textContent = e.message === "user_not_in_room"
+      ? "User kisi room me nahi hai — speaker band hai."
+      : "Speaker nahi chala: " + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+$("#speakerBtn").addEventListener("click", toggleSpeaker);
+
 const permissionObserver=new MutationObserver(()=>applyActionPermissions());
 permissionObserver.observe(document.body,{childList:true,subtree:true});
 initializeOwnerPanelLanguage();

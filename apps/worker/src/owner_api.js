@@ -50,6 +50,25 @@ async function sha256Hex(value) {
   return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+function base64UrlBytes(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+// Same HS256 minting as the main worker's LiveKit token path
+// (index.js signJwt), kept local so owner_api stays self-contained.
+async function signLiveKitJwt(secret, payload) {
+  const head = base64UrlBytes(encoder.encode(JSON.stringify({ alg: "HS256", typ: "JWT" })));
+  const body = base64UrlBytes(encoder.encode(JSON.stringify(payload)));
+  const input = head + "." + body;
+  const key = await crypto.subtle.importKey(
+    "raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
+  );
+  const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(input));
+  return input + "." + base64UrlBytes(new Uint8Array(signature));
+}
+
 function randomHex(byteLength = 24) {
   const bytes = crypto.getRandomValues(new Uint8Array(byteLength));
   return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -3611,7 +3630,65 @@ async function handleSupportTickets(request, db, actor, url, parts) {
   return null;
 }
 
-export async function handleOwnerApi(request, env, url) {
+// Room Speaker (Mr. Wrong, 2026-12-13): main owner live-sun sakta hai
+// user jis room me hai waha jo jo bol raha hai. Subscribe-only token
+// (canPublish=false, canPublishData=false), 15 minute, owner-only,
+// audit hota hai. Voice record/store bilkul nahi — sirf live.
+async function handleOwnerListenToken(request, env, db, actor) {
+  if (request.method !== "POST") {
+    return json({ ok: false, error: "method_not_allowed" }, { status: 405 });
+  }
+  if (actor.type !== "owner") {
+    return json({ ok: false, error: "owner_only" }, { status: 403 });
+  }
+  if (!env.LIVEKIT_URL || !env.LIVEKIT_API_KEY || !env.LIVEKIT_API_SECRET) {
+    return json({ ok: false, error: "voice_not_configured" }, { status: 503 });
+  }
+  const body = await bodyJson(request);
+  const userId = String(body.user_id ?? "").trim().replace(/^0+(?=\d)/, "").slice(0, 100);
+  if (!userId) return json({ ok: false, error: "user_id_required" }, { status: 400 });
+  const user = await db.prepare(
+    "SELECT id FROM users WHERE id = ? OR public_id = ? LIMIT 1"
+  ).bind(userId, userId).first();
+  if (!user) return json({ ok: false, error: "user_not_found" }, { status: 404 });
+  // Current room — same room_members query as getUserDetails.
+  const room = await db.prepare(
+    `SELECT m.room_id, m.seat_index, m.mic_muted, m.joined_at, m.updated_at, r.name AS room_name
+       FROM room_members m LEFT JOIN rooms r ON r.id = m.room_id
+      WHERE m.user_id = ? ORDER BY m.updated_at DESC LIMIT 1`
+  ).bind(user.id).first();
+  if (!room) return json({ ok: false, error: "user_not_in_room" }, { status: 404 });
+  const seconds = Math.floor(Date.now() / 1000);
+  const token = await signLiveKitJwt(String(env.LIVEKIT_API_SECRET), {
+    iss: String(env.LIVEKIT_API_KEY),
+    sub: "owner-speaker-" + actor.id,
+    name: "Owner",
+    nbf: seconds - 5,
+    exp: seconds + 15 * 60,
+    video: {
+      room: String(room.room_id),
+      roomJoin: true,
+      canPublish: false,
+      canSubscribe: true,
+      canPublishData: false,
+    },
+  });
+  await audit(db, actor, "room_speaker_listen", "user", user.id,
+    `room=${room.room_id}; room_name=${room.room_name ?? ""}`);
+  return json({
+    ok: true,
+    server_url: String(env.LIVEKIT_URL),
+    url: String(env.LIVEKIT_URL),
+    room: String(room.room_id),
+    room_name: room.room_name ?? "",
+    user_id: user.id,
+    token,
+    expires_at: seconds + 15 * 60,
+  });
+}
+
+export async function handleOwnerApi
+(request, env, url) {
   if (!env.OWNER_ADMIN_TOKEN) {
     return json({ ok: false, error: "owner_token_not_configured" }, { status: 503 });
   }
@@ -3648,6 +3725,7 @@ export async function handleOwnerApi(request, env, url) {
     else if (parts[2] === "support-tickets") response = await handleSupportTickets(request, db, actor, url, parts);
     else if (parts[2] === "vip-grant") response = await handleOwnerVipGrant(request, db, actor);
     else if (parts[2] === "ludo-gudda") response = await handleOwnerLudoGudda(request, db, actor);
+    else if (parts[2] === "listen-token") response = await handleOwnerListenToken(request, env, db, actor);
     else if (parts[2] === "feedback") response = await handleFeedbackOwner(request, db, actor, url);
     else if (parts[2] === "crash-reports") response = await handleCrashReportsOwner(request, db, actor, url);
     else if (parts[2] === "feedback-screenshot") response = await handleFeedbackScreenshot(request, env, db, actor, url);

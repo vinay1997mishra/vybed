@@ -13,7 +13,7 @@ export const IMPLEMENTED_OPS = Object.freeze([
   // wallet / money
   "get_wallet", "get_history", "set_position", "sync_user_data", "sync_upsert",
   "gift_send", "game_bet", "game_payouts", "gift_history",
-  "event_batch_sync",
+  "event_batch_sync", "diamond_convert", "role_coins_transfer",
   "ludo_bet_charge", "ludo_bet_refund", "ludo_settle", "ludo_exchange",
   "ludo_tasks_get", "ludo_task_claim",
   "ludo_gudda_status", "owner_ludo_gudda_set",
@@ -74,6 +74,7 @@ export const FAIL_CLOSED_OPS = Object.freeze([
 
 const MONEY_OPS = new Set([
   "gift_send", "game_bet", "game_payouts",
+  "diamond_convert", "role_coins_transfer",
   "ludo_bet_charge", "ludo_bet_refund", "ludo_settle", "ludo_exchange",
   "ludo_task_claim", "ludo_offer_purchase", "red_envelope_send", "red_envelope_claim",
   "call_start", "call_charge", "room_theme_purchase",
@@ -215,6 +216,13 @@ async function ensureSchema(db) {
       balance_after INTEGER NOT NULL CHECK (balance_after >= 0),
       kind TEXT NOT NULL, target_user_id TEXT,
       actor_id TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS diamond_conversions (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      diamonds INTEGER NOT NULL CHECK(diamonds>0),
+      coins INTEGER NOT NULL CHECK(coins>=0),
+      rate REAL NOT NULL,
       created_at INTEGER NOT NULL)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS service_call_billing (
       call_id TEXT PRIMARY KEY, billed_minutes INTEGER NOT NULL DEFAULT 0,
@@ -834,6 +842,180 @@ HANDLERS.ludo_exchange = async (db, p) => {
   if (!results[0]?.meta?.changes) throw gwError("insufficient_diamonds", 409);
   return { diamonds: Number(user.diamonds) - 100,
     game_tokens: Number(row.game_tokens) + 90 };
+};
+
+// diamond_convert + role_coins_transfer (2026-12-13, Task G).
+// Same money rules as the direct Worker routes, one place:
+// - diamond_convert: multiple of 5, 60% (5 = 3), Worker recomputes
+//   and rejects a mismatched coins_expected. Legs + conversion row
+//   + ledger + idempotency record commit in ONE D1 batch (the
+//   direct route's gated-batch pattern); a replay returns the
+//   stored result and moves nothing. Self-idempotent: the generic
+//   claim wrapper is bypassed for these two ops (see entry).
+// - role_coins_transfer: coin_seller -> normal, merchant ->
+//   normal/coin_seller. The whole orchestration (credential hash
+//   verify, PIN throttle, atomic legs, transfer idempotency, VIP
+//   EXP + invite commission extras) is the direct route's
+//   runRoleTransfer, injected via deps from index.js — never a
+//   copy here. Without injection it fails closed.
+async function assertWalletUsable(db, userId) {
+  const row = await assertActive(db, userId);
+  const ovr = await db.prepare(
+    "SELECT wallet_frozen, wallet_banned FROM owner_user_overrides WHERE user_id=?")
+    .bind(userId).first().catch(() => null);
+  if (ovr && Number(ovr.wallet_banned) === 1) {
+    throw gwError("wallet_banned", 403);
+  }
+  if (ovr && Number(ovr.wallet_frozen) === 1) {
+    throw gwError("wallet_frozen", 403);
+  }
+  return row;
+}
+
+HANDLERS.diamond_convert = async (db, p) => {
+  const userId = reqId(p.user_id, "invalid_user");
+  const key = reqId(p.idempotency_key, "idempotency_key_required");
+  const diamonds = reqInt(p.diamonds, "invalid_diamond_amount", 1);
+  if (diamonds % 5 !== 0) {
+    throw gwError("diamonds_must_be_multiple_of_5", 400);
+  }
+  const coins = (diamonds / 5) * 3;
+  if (Number(p.coins_expected) !== coins) {
+    throw gwError("invalid_diamond_amount", 400);
+  }
+  const scopedKey = userId + ":" + key;
+  const existing = await db.prepare(
+    "SELECT status, result_json FROM service_gateway_idempotency WHERE op=? AND idempotency_key=?")
+    .bind("diamond_convert", scopedKey).first();
+  if (existing && existing.status === "done" && existing.result_json) {
+    return { ...JSON.parse(existing.result_json), duplicate: true };
+  }
+  if (existing) throw gwError("outcome_unknown", 409);
+  const user = await assertWalletUsable(db, userId);
+  if (Number(user.diamonds) < diamonds) {
+    throw gwError("insufficient_diamonds", 409);
+  }
+  const conversionId = crypto.randomUUID();
+  const ts = nowMs();
+  const rate = 0.6;
+  try {
+    await db.batch([
+      db.prepare(
+        `INSERT INTO diamond_conversions(id,user_id,diamonds,coins,rate,created_at)
+         SELECT ?,?,?,?,?,?
+          WHERE EXISTS(SELECT 1 FROM users WHERE id=? AND diamonds>=?)`)
+        .bind(conversionId, userId, diamonds, coins, rate, ts,
+          userId, diamonds),
+      db.prepare(
+        `UPDATE users SET diamonds=diamonds-?,coins=coins+?,updated_at=?
+          WHERE id=? AND diamonds>=?
+            AND EXISTS(SELECT 1 FROM diamond_conversions WHERE id=? AND user_id=?)`)
+        .bind(diamonds, coins, ts, userId, diamonds,
+          conversionId, userId),
+      db.prepare(
+        `INSERT INTO wallet_ledger(id,user_id,kind,amount,balance_after,reference_id,created_at)
+         SELECT ?,u.id,'diamond_conversion',?,u.coins,?,?
+           FROM users u WHERE u.id=?
+            AND EXISTS(SELECT 1 FROM diamond_conversions WHERE id=? AND user_id=?)`)
+        .bind(crypto.randomUUID(), coins, conversionId, ts,
+          userId, conversionId, userId),
+      // Idempotency record rides the same batch, gated on the
+      // ledger leg: insufficient diamonds => no record, no legs.
+      db.prepare(
+        `INSERT INTO service_gateway_idempotency
+           (op,idempotency_key,status,result_json,created_at,updated_at)
+         SELECT ?,?,'done',
+           json_object('conversion_id',?,'transaction_id',?,
+             'diamonds',?,'coins',?,
+             'current_diamonds',(SELECT diamonds FROM users WHERE id=?),
+             'current_coins',(SELECT coins FROM users WHERE id=?),
+             'rate',0.6),
+           ?,? WHERE changes()=1`)
+        .bind("diamond_convert", scopedKey, conversionId, conversionId,
+          diamonds, coins, userId, userId, ts, ts),
+    ]);
+  } catch (e) {
+    // Concurrent same-key race: the batch rolled back whole; the
+    // winner's stored result is the answer.
+    const winner = await db.prepare(
+      "SELECT status, result_json FROM service_gateway_idempotency WHERE op=? AND idempotency_key=?")
+      .bind("diamond_convert", scopedKey).first().catch(() => null);
+    if (winner && winner.status === "done" && winner.result_json) {
+      return { ...JSON.parse(winner.result_json), duplicate: true };
+    }
+    throw e;
+  }
+  const done = await db.prepare(
+    "SELECT status, result_json FROM service_gateway_idempotency WHERE op=? AND idempotency_key=?")
+    .bind("diamond_convert", scopedKey).first();
+  if (!done || !done.result_json) {
+    throw gwError("insufficient_diamonds", 409);
+  }
+  return { ...JSON.parse(done.result_json), duplicate: false };
+};
+
+HANDLERS.role_coins_transfer = async (db, p, deps) => {
+  if (!deps || typeof deps.runRoleTransfer !== "function") {
+    throw gwError("op_not_configured", 503);
+  }
+  const senderId = reqId(p.sender_user_id || p.user_id, "invalid_sender");
+  const receiverId = reqId(p.receiver_user_id, "invalid_receiver");
+  if (receiverId === senderId) throw gwError("invalid_receiver", 400);
+  const walletType = String(p.wallet_type || "").trim().toLowerCase();
+  if (walletType !== "coin_seller" && walletType !== "merchant") {
+    throw gwError("invalid_wallet_type", 400);
+  }
+  const receiverWalletType = String(
+    p.receiver_wallet_type || "normal").trim().toLowerCase();
+  if (receiverWalletType !== "normal"
+    && receiverWalletType !== "coin_seller") {
+    throw gwError("invalid_receiver_wallet_type", 400);
+  }
+  if (walletType === "coin_seller" && receiverWalletType !== "normal") {
+    throw gwError("invalid_receiver_wallet_type", 400);
+  }
+  const coins = reqInt(p.coins, "invalid_coin_amount", 1);
+  const credential = String(p.credential ?? p.pin ?? "");
+  if (!credential || credential.length > 64) {
+    throw gwError("wallet_credential_required", 403);
+  }
+  const key = reqId(p.idempotency_key, "idempotency_key_required");
+  await assertWalletUsable(db, senderId);
+  await assertWalletUsable(db, receiverId);
+  // Same hash the direct route computes; the stored hash is
+  // verified inside runRoleTransfer/transferRoleCoins.
+  const credentialHash = await sha256Hex(
+    String(deps.sessionSecret ?? "") + "|" + senderId + "|"
+    + walletType + "|" + credential);
+  let out;
+  try {
+    out = await deps.runRoleTransfer({
+      senderId, receiverId, walletType, receiverWalletType,
+      credentialHash, amount: coins, idempotencyKey: key, ts: nowMs(),
+    });
+  } catch (e) {
+    const code = String(e?.message ?? e);
+    const status = code === "duplicate_transfer_in_progress" ? 409
+      : ["invalid_wallet_credential", "wallet_credential_not_set",
+        "pin_locked", "wallet_credential_locked",
+        "role_wallet_banned"].includes(code) ? 403
+      : code === "insufficient_role_wallet_coins" ? 409
+      : code === "receiver_not_found" || code === "user_not_found" ? 404
+      : code.endsWith("_role_required") ? 403 : 400;
+    throw gwError(code, status);
+  }
+  const { ok, ...rest } = out || {};
+  return {
+    ...rest,
+    duplicate: !!out.duplicate,
+    wallet_type: walletType,
+    receiver_wallet_type: receiverWalletType,
+    coins,
+    sender_balance: Number(out.sender_role_coin_balance ?? 0),
+    receiver_balance: Number(
+      out.receiver_coin_balance ?? out.receiver_role_coin_balance ?? 0),
+    coins_bonus: Number(out.coins_bonus || 0),
+  };
 };
 
 // Ludo tasks: rewards decided by Mr. Wrong (tasks.js catalog). Recharge
@@ -1918,8 +2100,14 @@ HANDLERS.owner_audit_write = async (db, p) => {
 HANDLERS.owner_search_users = async (db, p) => {
   const q = `%${String(p.query || "").slice(0, 100)}%`;
   const limit = optLimit(p.limit, 50, 200);
+  // current_room: latest room_members room (Room Speaker presence,
+  // 2026-12-13) so the GCloud listen-token can resolve where the
+  // user currently is; null when the user is in no room.
   const page = await db.prepare(
-    `SELECT id, public_id, display_name, avatar_key, coins, diamonds, vip_level, role
+    `SELECT id, public_id, display_name, avatar_key, coins, diamonds, vip_level, role,
+            (SELECT m.room_id FROM room_members m
+              WHERE m.user_id = users.id
+              ORDER BY m.updated_at DESC LIMIT 1) AS current_room
      FROM users WHERE id LIKE ? OR public_id LIKE ? OR display_name LIKE ? LIMIT ?`)
     .bind(q, q, q, limit).all();
   return { users: page.results || [] };
@@ -2353,9 +2541,17 @@ export async function handleServiceGateway(request, env, deps = {}) {
   }
   try {
     await ensureSchema(env.DB);
-    const result = idemKey && IDEM_WRITE_OPS.has(op)
-      ? await idempotent(env.DB, op, idemKey, () => handler(env.DB, body, deps))
-      : await handler(env.DB, body, deps);
+    const fullDeps = { ...deps, sessionSecret: env.SESSION_SECRET ?? "" };
+    // diamond_convert / role_coins_transfer carry their own atomic
+    // idempotency (legs + record in one batch / the transfer claim
+    // table); the generic pending-claim wrapper would only add a
+    // crash window on top, so they run direct.
+    const selfIdempotent = op === "diamond_convert"
+      || op === "role_coins_transfer";
+    const result = idemKey && IDEM_WRITE_OPS.has(op) && !selfIdempotent
+      ? await idempotent(env.DB, op, idemKey,
+        () => handler(env.DB, body, fullDeps))
+      : await handler(env.DB, body, fullDeps);
     return json({ ok: true, ...result });
   } catch (e) {
     return json({ ok: false, error: e.code || "gateway_error",

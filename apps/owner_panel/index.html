@@ -128,6 +128,17 @@
             </div>
             <p id="guddaResult" class="muted"></p>
           </article>
+          <article class="panel">
+            <div class="panel-head"><div><h2>Room Speaker — Live Voice</h2><p>User jis room me hoga, waha jo jo bolega sabki voice live sunai degi. Sirf live sunna hai — kuch record ya store nahi hota. User kisi room me nahi hai to speaker band rahega.</p></div></div>
+            <div class="form-grid">
+              <label>User ID<input id="speakerUserId" inputmode="numeric" maxlength="12" placeholder="e.g. 7 or 12345678" /></label>
+            </div>
+            <div class="action-row">
+              <button class="primary" id="speakerBtn" type="button">🔊 Speaker on</button>
+            </div>
+            <p class="muted" id="speakerStatus">Speaker band hai.</p>
+            <div id="speakerAudio"></div>
+          </article>
           <article id="userEditor" class="panel" hidden>
             <div class="panel-head"><div><h2 id="userEditorTitle">Manage user</h2><p id="userMeta" class="muted"></p></div><button id="closeUser" class="secondary">Close</button></div>
             <h3>Live User Investigation</h3>
@@ -694,6 +705,7 @@
     </main>
   </div>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/livekit-client@2/dist/livekit-client.umd.min.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>

@@ -6249,10 +6249,15 @@ async function handleApi(request, env, url) {
   // Internal service gateway first: service calls carry no device id,
   // so they must not hit the device gate below. Returns null for
   // every non-gateway path; fail-closed without the service key.
+  // db pehle: gateway role_coins_transfer deps me wahi
+  // runRoleTransfer (credential + PIN throttle + extras, ek hi
+  // jagah) jata hai; function declaration hoisted hai, db yahan
+  // initialized hona chahiye warna closure TDZ me jayega.
+  const db = env.DB || null;
   const gatewayResponse = await handleServiceGateway(request, env,
-    { globalBannerFeed });
+    { globalBannerFeed, runRoleTransfer: db ? runRoleTransfer : undefined });
   if (gatewayResponse) return gatewayResponse;
-  const db = requireDb(env);
+  if (!db) throw new Error("database_not_bound");
   const parts = url.pathname.split("/").filter(Boolean);
   try {
     await ensureDeviceAllowed(db, request.headers.get("x-device-id"));
