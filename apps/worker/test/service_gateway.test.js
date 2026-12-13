@@ -498,9 +498,9 @@ test("ludo_exchange fixed rate, one way, duplicate-safe", async () => {
 test("op coverage lists are disjoint, exact counts, full contract", () => {
   const impl = new Set(IMPLEMENTED_OPS);
   for (const op of FAIL_CLOSED_OPS) assert.equal(impl.has(op), false, op);
-  assert.equal(IMPLEMENTED_OPS.length, 101);
+  assert.equal(IMPLEMENTED_OPS.length, 102);
   assert.equal(FAIL_CLOSED_OPS.length, 35);
-  assert.equal(impl.size + FAIL_CLOSED_OPS.length, 136);
+  assert.equal(impl.size + FAIL_CLOSED_OPS.length, 137);
 });
 
 test("tinni-only hierarchy and settlement ops hard-reject on vybed", async () => {
