@@ -104,6 +104,34 @@ export const COSMETIC_CATALOG = [
 
 const legacyKinds = new Set(["frame", "vehicle"]);
 
+// Default VIP chat bubble (privilege from VIP2): when the Owner has
+// not configured a chat_box for the level and the user has no equipped
+// bubble, the level band's bubble shows automatically — same fallback
+// pattern as the animal frame/entry/vehicle. asset_key stays empty so
+// the app paints the restyled VipChatBubble for the style id.
+const VIP_BUBBLE_BY_LEVEL = [
+  null, null,
+  "bubble-heart", "bubble-heart", "bubble-dream",
+  "bubble-sakura", "bubble-ice", "bubble-nature",
+  "bubble-dragon", "bubble-dragon",
+  "bubble-king", "bubble-king", "bubble-king", "bubble-king",
+  "bubble-king", "bubble-king", "bubble-king", "bubble-king",
+  "bubble-king",
+];
+
+export function bubbleVisualForVipLevel(level) {
+  const vipLevel = Number(level) || 0;
+  if (vipLevel < 2 || vipLevel > 18) return null;
+  const id = VIP_BUBBLE_BY_LEVEL[vipLevel];
+  const item = COSMETIC_CATALOG.find((entry) => entry.id === id && entry.kind === "bubble");
+  if (!item) return null;
+  return {
+    id: item.id, kind: "bubble", name: item.name,
+    asset_key: "", video_key: "", glb_key: "",
+    media_type: "", animation_type: "", animation_ms: 0,
+  };
+}
+
 export async function ensureCosmeticsSchema(db) {
   if (readyDatabases.has(db)) return;
   await db.prepare(`CREATE TABLE IF NOT EXISTS user_cosmetics (

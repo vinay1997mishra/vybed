@@ -1,6 +1,6 @@
 import { normalizeRole } from "./role_policy.js";
 import { awardIdLevelDaily, awardIdLevelGift, claimIdLevelReward, getIdLevelStatus } from "./id_level.js";
-import { COSMETIC_CATALOG, ensureCosmeticsSchema, cosmeticUsesLegacyTable, ownedCosmetics } from "./cosmetics.js";
+import { COSMETIC_CATALOG, ensureCosmeticsSchema, cosmeticUsesLegacyTable, ownedCosmetics, bubbleVisualForVipLevel } from "./cosmetics.js";
 import { frameVisualForVipLevel, frameVisualById } from "./vip_frame_catalog.js";
 import { entryEffectVisualForVipLevel } from "./vip_entry_effect_catalog.js";
 import { tagVisualForVipLevel } from "./vip_tag_catalog.js";
@@ -157,6 +157,22 @@ const corsHeaders = {
   "access-control-allow-methods": "GET,POST,PUT,DELETE,OPTIONS",
   "access-control-allow-headers": "authorization,content-type,x-file-key,x-device-id",
 };
+
+// Stored R2 content-type metadata is wrong on some objects (the VIP17
+// entry WebP and the store bubble PNGs serve as video/mp4), which
+// breaks web/H5 rendering even though the bytes are correct. The key
+// extension is the truth for the media types the app serves.
+function assetContentTypeForKey(key) {
+  const lower = String(key ?? "").toLowerCase();
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".gif")) return "image/gif";
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  if (lower.endsWith(".mp4")) return "video/mp4";
+  if (lower.endsWith(".webm")) return "video/webm";
+  if (lower.endsWith(".svga")) return "application/octet-stream";
+  return null;
+}
 
 const json = (data, init = {}) =>
   new Response(JSON.stringify(data), {
@@ -1596,7 +1612,7 @@ async function vipVisualsForLevel(db, level, catalogSnapshot = null) {
     // second frame, id "vip-frame-13-second") can be selected by the
     // Owner's vip_rule. Otherwise the level's animal frame is the default.
     frame: find(config.frame_id, "frame") ?? frameVisualById(config.frame_id) ?? frameVisualForVipLevel(vipLevel),
-    chat_box: find(config.chat_box_id, "bubble"),
+    chat_box: find(config.chat_box_id, "bubble") ?? bubbleVisualForVipLevel(vipLevel),
     entry_effect: find(config.entry_effect_id || config.entry_id, "entry") ?? entryEffectVisualForVipLevel(vipLevel),
     vip_banner: find(config.vip_banner_id, "banner"),
     vehicle_entry: find(config.vehicle_entry_id, "vehicle") ?? vehicleVisualForVipLevel(vipLevel),
@@ -8206,9 +8222,9 @@ async function handleApi(request, env, url) {
       userIdFileKeyBelongsTo(imageKey, userId) &&
       imageKey.split("/")[2] === "dp";
     const isPublicAvatarKey = imageKey.startsWith(`users/${userId}/avatar-`) &&
-      /\.(jpg|jpeg|png|webp)$/i.test(imageKey);
+      /\.(jpg|jpeg|png|webp|gif)$/i.test(imageKey);
     if ((!isPrivateDpKey && !isPublicAvatarKey) ||
-        !/\.(jpg|jpeg|png|webp)$/i.test(imageKey)) {
+        !/\.(jpg|jpeg|png|webp|gif)$/i.test(imageKey)) {
       return json({ ok: false, error: "invalid_avatar_key" }, { status: 400 });
     }
     // Read the CURRENT DP first: when the user changes their DP, the
@@ -14636,6 +14652,8 @@ small{display:block;color:#ffd7b0;margin-top:16px;line-height:1.45}
           if (!assetObject) return json({ ok: false, error: "file_not_found" }, { status: 404 });
           const assetHeaders = new Headers(corsHeaders);
           assetObject.writeHttpMetadata(assetHeaders);
+          const assetType = assetContentTypeForKey(rest);
+          if (assetType) assetHeaders.set("content-type", assetType);
           assetHeaders.set("etag", assetObject.httpEtag);
           assetHeaders.set("cache-control", "public, max-age=3600");
           assetHeaders.set("x-content-type-options", "nosniff");
@@ -14648,6 +14666,8 @@ small{display:block;color:#ffd7b0;margin-top:16px;line-height:1.45}
         if (!object) return json({ ok: false, error: "file_not_found" }, { status: 404 });
         const headers = new Headers(corsHeaders);
         object.writeHttpMetadata(headers);
+        const directType = assetContentTypeForKey(key);
+        if (directType) headers.set("content-type", directType);
         headers.set("etag", object.httpEtag);
         headers.set("cache-control", "public, max-age=3600");
         headers.set("x-content-type-options", "nosniff");

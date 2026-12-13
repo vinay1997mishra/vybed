@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vybed/vip/vip_visual_assets.dart';
 
 void main() {
   test('custom vehicle entry stays visible long enough for remote media', () {
@@ -32,5 +33,34 @@ void main() {
     expect(playback, contains('directVideoUrl'));
     expect(playback, contains('prefetchDirectVideoUrl'));
     expect(playback, contains('fit: BoxFit.cover'));
+  });
+
+  test('entry banner shows for every VIP level 1-18, vehicle only VIP5+', () {
+    for (var level = 1; level <= 18; level++) {
+      expect(shouldShowVipEntryBanner(level), isTrue, reason: 'VIP$level');
+    }
+    expect(shouldShowVipEntryBanner(0), isFalse);
+    expect(shouldShowVipEntryBanner(19), isFalse);
+    // VIP1-4: banner only, no drawn fallback vehicle.
+    for (var level = 1; level <= 4; level++) {
+      expect(
+        shouldShowVehicleEntryOverlay(level: level, entryId: 'vip-entry-$level'),
+        isFalse,
+        reason: 'VIP$level',
+      );
+    }
+    for (var level = 5; level <= 18; level++) {
+      expect(shouldShowVehicleEntryOverlay(level: level), isTrue);
+    }
+    // Equipped vehicle / custom entry / nameplate still show below VIP5.
+    expect(shouldShowVehicleEntryOverlay(level: 2, vehicleId: 'vehicle_x'), isTrue);
+    expect(shouldShowVehicleEntryOverlay(level: 2, entryId: 'entry-angel-wings'), isTrue);
+    expect(shouldShowVehicleEntryOverlay(level: 2, entryId: 'entrance-vip-2'), isTrue);
+    expect(shouldShowVehicleEntryOverlay(level: 0), isFalse);
+    final room = File('lib/screens/room_screen.dart').readAsStringSync();
+    expect(room, contains('shouldShowVipEntryBanner('));
+    expect(room, contains('shouldShowVehicleEntryOverlay('));
+    // Live join event must not play a blank arrival effect.
+    expect(room, contains('must NOT play an arrival'));
   });
 }

@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../vip/vip_visual_assets.dart';
 
-/// Wide VIP entry banner for a room arrival (VIP5-18).
+/// Wide VIP entry banner for a room arrival (VIP1-18).
 ///
 /// Full-width banner with the arriving user's DP composited into the
 /// banner's transparent circle (left) and the level animal on the right.
@@ -11,7 +11,7 @@ import '../vip/vip_visual_assets.dart';
 /// and the DP circle is placed from the per-level measured geometry
 /// (vipEntryEffectCircles) — the circle is NOT in the same place on
 /// every banner, so the position is never guessed.
-/// VIP1-4 (or a missing URL) render nothing.
+/// Out-of-range levels (or a missing URL) render nothing.
 class VipEntryEffectBanner extends StatelessWidget {
   const VipEntryEffectBanner({
     super.key,
