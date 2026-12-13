@@ -15,6 +15,8 @@ import 'package:in_app_purchase/in_app_purchase.dart';
 
 import '../infra/backend_api.dart';
 import '../infra/play_billing.dart';
+import '../screens/recharge_screen.dart';
+import '../ui/tinni_style.dart';
 import '../utils/nav_guard.dart';
 
 /// H5 pages the app can open.
@@ -25,6 +27,7 @@ enum H5Page {
   girlsParty,
   greedyGirl,
   aviator,
+  lucky777,
   rocketFly,
   partyBanners,
   roomEventsBanners,
@@ -88,6 +91,7 @@ class H5Urls {
       H5Page.girlsParty => 'girls-party.html',
       H5Page.greedyGirl => 'greedy-girl.html',
       H5Page.aviator => 'aviator.html',
+      H5Page.lucky777 => 'lucky777.html',
       H5Page.rocketFly => 'rocket-fly.html',
       H5Page.partyBanners => 'party-banners.html',
       H5Page.roomEventsBanners => 'room-events-banners.html',
@@ -107,6 +111,11 @@ class H5Urls {
     // 2026-12-13 raat — app direct Cloudflare se connect na rahe).
     // Version-based URL (2026-12-13 perf): same URL every open, so
     // the WebView cache works; bump h5Version when the page changes.
+    // Lucky 777 identifies the app in the URL itself
+    // (lucky777.html?app=vybed), same version cache as Aviator.
+    if (page == H5Page.lucky777) {
+      return '$gcloudH5Base/${keyFor(page)}?app=${BackendApi.appId}&v=$h5Version';
+    }
     return '$gcloudH5Base/${keyFor(page)}?v=$h5Version';
   }
 
@@ -118,6 +127,7 @@ class H5Urls {
       H5Page.girlsParty => 'Girls Party',
       H5Page.greedyGirl => 'Greedy Girl',
       H5Page.aviator => 'Aviator',
+      H5Page.lucky777 => 'Lucky 777',
       H5Page.rocketFly => 'Rocket',
       H5Page.partyBanners => 'Party',
       H5Page.roomEventsBanners => 'Events',
@@ -266,7 +276,8 @@ class H5WebViewState extends State<H5WebView> {
     }
     if ((widget.page == H5Page.girlsParty ||
             widget.page == H5Page.greedyGirl ||
-            widget.page == H5Page.aviator) &&
+            widget.page == H5Page.aviator ||
+            widget.page == H5Page.lucky777) &&
         widget.state != null) {
       final platformController = controller.platform;
       if (platformController is AndroidWebViewController) {
@@ -677,7 +688,8 @@ class H5WebViewState extends State<H5WebView> {
     final bool girls = widget.page == H5Page.girlsParty;
     final bool greedy = widget.page == H5Page.greedyGirl;
     final bool aviator = widget.page == H5Page.aviator;
-    if (!girls && !greedy && !aviator) return;
+    final bool lucky = widget.page == H5Page.lucky777;
+    if (!girls && !greedy && !aviator && !lucky) return;
     try {
       Map<String, dynamic>? result;
       switch (action) {
@@ -803,18 +815,129 @@ class H5WebViewState extends State<H5WebView> {
             result = <String, dynamic>{...result!, 'coins': state.coins};
           }
           break;
+        case 'state':
+          if (!lucky) {
+            result = <String, dynamic>{
+              'ok': false,
+              'error': 'unsupported_action',
+            };
+            break;
+          }
+          result = await state.backend.lucky777State();
+          break;
+        case 'my_spins':
+          if (!lucky) {
+            result = <String, dynamic>{
+              'ok': false,
+              'error': 'unsupported_action',
+            };
+            break;
+          }
+          result = await state.backend.lucky777MySpins();
+          break;
+        case 'spin':
+          if (!lucky) {
+            result = <String, dynamic>{
+              'ok': false,
+              'error': 'unsupported_action',
+            };
+            break;
+          }
+          // Lucky 777 spin: coins only. The server is the authority
+          // on the allowed amounts; the app only rejects a missing /
+          // non-positive amount or request id (same as Aviator bet).
+          final Object? rawAmount = msg['amount'];
+          final num? amountNum = rawAmount is num
+              ? rawAmount
+              : num.tryParse((rawAmount ?? '').toString());
+          final int? amount = (amountNum != null &&
+                  amountNum > 0 &&
+                  amountNum == amountNum.roundToDouble())
+              ? amountNum.toInt()
+              : null;
+          final String requestId = (msg['request_id'] ?? '').toString();
+          if (amount == null ||
+              requestId.isEmpty ||
+              requestId.length > 80) {
+            result = <String, dynamic>{'ok': false, 'error': 'invalid_spin'};
+            break;
+          }
+          result = await state.backend.lucky777Spin(
+            amount: amount,
+            requestId: requestId,
+          );
+          if (result?['ok'] == true) {
+            // Wallet coins update live in the app; the backend reply
+            // itself goes to the page as-is (no coins merged in).
+            await state.refreshWallet(notify: false);
+          }
+          break;
+        case 'open_recharge':
+          if (!lucky) {
+            result = <String, dynamic>{
+              'ok': false,
+              'error': 'unsupported_action',
+            };
+            break;
+          }
+          // Recharge opens DIRECTLY as a bottom sheet from below —
+          // no full page, no popup/confirm in between (Mr. Wrong).
+          result = await _openRechargeSheet(state);
+          break;
         default:
           result = <String, dynamic>{'ok': false, 'error': 'unsupported_action'};
       }
-      _gameResult(<String, dynamic>{
-        'req': req,
-        if (result != null) ...result,
-        'ok': result != null && result['ok'] != false,
-        if (result == null) 'error': 'server_unavailable',
-      });
+      if (lucky && result != null) {
+        // Backend reply as-is to the page; only the bridge req id is
+        // added so the page can match its pending call.
+        _gameResult(<String, dynamic>{'req': req, ...result});
+      } else {
+        _gameResult(<String, dynamic>{
+          'req': req,
+          if (result != null) ...result,
+          'ok': result != null && result['ok'] != false,
+          if (result == null) 'error': 'server_unavailable',
+        });
+      }
     } catch (_) {
       _gameResult(<String, dynamic>{'req': req, 'ok': false, 'error': 'request_failed'});
     }
+  }
+
+  /// One recharge sheet at a time: a repeated open_recharge while
+  /// the sheet is up must not stack a second one.
+  bool _rechargeSheetOpen = false;
+
+  /// Lucky 777 open_recharge: the recharge page opens DIRECTLY as a
+  /// bottom sheet sliding up from below (not a full page, and no
+  /// popup/confirm before it). Resolves after the sheet closes with
+  /// the fresh wallet coins, so the page balance updates at once.
+  Future<Map<String, dynamic>> _openRechargeSheet(AppState state) async {
+    if (_rechargeSheetOpen || !mounted) {
+      return <String, dynamic>{'ok': false, 'error': 'already_open'};
+    }
+    _rechargeSheetOpen = true;
+    try {
+      await NavGuard.showSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        showDragHandle: true,
+        builder: (sheetContext) => Container(
+          height: MediaQuery.sizeOf(sheetContext).height * 0.85,
+          decoration: TinniPalette.sheetDecoration,
+          child: ClipRRect(
+            borderRadius:
+                const BorderRadius.vertical(top: Radius.circular(16)),
+            child: RechargeScreen(state: state),
+          ),
+        ),
+      );
+    } finally {
+      _rechargeSheetOpen = false;
+    }
+    await state.refreshWallet(notify: false);
+    return <String, dynamic>{'ok': true, 'coins': state.coins};
   }
 
   Future<String?> _askStoreRecipient(String itemName) async {
