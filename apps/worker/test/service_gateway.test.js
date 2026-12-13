@@ -31,6 +31,11 @@ class FakeDb {
     this.inventory = [];
     this.purchases = []; // {user_id, status}
     this.guddaOverrides = new Map();
+    this.roleWallets = new Map(); // "user:type" -> {balance_coins,status}
+    this.tags = []; // {user_id,tag_id,kind,updated_at}
+    this.overrides = new Map();
+    this.treasury = null; // {balance} | null = row missing
+    this.lastChanges = 0;
   }
   prepare(sql) {
     const db = this;
@@ -50,7 +55,7 @@ class FakeDb {
   exec(stmt, mode) {
     const sql = stmt.sql.replace(/\s+/g, " ");
     const b = stmt.binds;
-    const ok = (changes = 1) => ({ meta: { changes } });
+    const ok = (changes = 1) => { this.lastChanges = changes; return { meta: { changes } }; };
     if (sql.startsWith("CREATE TABLE")) return ok(0);
     if (sql.startsWith("SELECT") && sql.includes("FROM service_gateway_idempotency")) {
       const row = this.idem.get(`${b[0]}:${b[1]}`);
@@ -151,7 +156,71 @@ class FakeDb {
       return u ? { ...u } : null;
     }
     if (sql.includes("FROM owner_user_controls")) return null;
-    if (sql.includes("FROM role_wallets")) return [];
+    if (sql.includes("changes()=1") && this.lastChanges !== 1
+        && !sql.startsWith("SELECT")) return ok(0);
+    if (sql.startsWith("SELECT") && sql.includes("FROM owner_user_tags")) {
+      const t = this.tags.filter((x) => x.user_id === b[0] && x.kind === "role_tag")
+        .sort((a, c) => c.updated_at - a.updated_at)[0];
+      return t ? { tag_id: t.tag_id } : null;
+    }
+    if (sql.startsWith("SELECT") && sql.includes("FROM owner_user_overrides")) {
+      const o = this.overrides.get(b[0]);
+      return o ? { ...o } : null;
+    }
+    if (sql.startsWith("SELECT") && sql.includes("FROM owner_treasury")) {
+      return this.treasury ? { balance: this.treasury.balance } : null;
+    }
+    if (sql.startsWith("UPDATE role_wallets SET balance_coins=0")) {
+      const w = this.roleWallets.get(`${b[1]}:${b[2]}`);
+      if (!w || w.balance_coins !== b[3]) return ok(0);
+      w.balance_coins = 0; return ok();
+    }
+    if (sql.startsWith("UPDATE owner_treasury SET balance=balance+?")) {
+      if (!this.treasury || !(this.treasury.balance < b[2])) return ok(0);
+      this.treasury.balance += b[0]; return ok();
+    }
+    if (sql.startsWith("INSERT INTO owner_treasury_ledger")
+        || sql.startsWith("INSERT INTO role_wallet_ledger")) return ok();
+    if (sql.startsWith("UPDATE users SET role=?")) {
+      const u = this.users.get(b[2]);
+      if (!u || u.role !== b[3]) return ok(0);
+      u.role = b[0]; return ok();
+    }
+    if (sql.startsWith("INSERT INTO role_wallets")) {
+      const k = `${b[0]}:${b[1]}`;
+      if (!this.roleWallets.has(k)) {
+        this.roleWallets.set(k, { balance_coins: 0, status: "active" });
+      }
+      return ok();
+    }
+    if (sql.startsWith("INSERT INTO owner_user_overrides")) {
+      this.overrides.set(b[0], { wallet_frozen: b[1], wallet_banned: b[2] });
+      return ok();
+    }
+    if (sql.startsWith("INSERT INTO owner_user_tags")) {
+      const t = this.tags.find((x) => x.user_id === b[0] && x.tag_id === b[1]);
+      if (t) { t.kind = "role_tag"; t.updated_at = b[4]; }
+      else this.tags.push({ user_id: b[0], tag_id: b[1], kind: "role_tag", updated_at: b[4] });
+      return ok();
+    }
+    if (sql.startsWith("DELETE FROM owner_user_tags")) {
+      const before = this.tags.length;
+      this.tags = this.tags.filter((x) => !(x.user_id === b[0]
+        && x.kind === "role_tag"
+        && (b[1] ? x.tag_id !== b[1]
+          : ["role-coin-seller", "role-merchant"].includes(x.tag_id))));
+      return ok(before - this.tags.length);
+    }
+    if (sql.includes("balance_coins, status FROM role_wallets")) {
+      const w = this.roleWallets.get(`${b[0]}:${b[1]}`);
+      return w ? { ...w } : null;
+    }
+    if (sql.includes("FROM role_wallets")) {
+      return [...this.roleWallets.entries()]
+        .filter(([k]) => k.startsWith(`${b[0]}:`))
+        .map(([k, w]) => ({ wallet_type: k.split(":")[1],
+          balance: w.balance_coins, status: w.status }));
+    }
     if (sql.startsWith("UPDATE users SET coins=coins-?+?")) {
       const u = this.users.get(b[3]);
       if (!u || u.coins < b[4]) return ok(0);
@@ -369,8 +438,8 @@ test("ludo_exchange fixed rate, one way, duplicate-safe", async () => {
 test("op coverage lists are disjoint, exact counts, full contract", () => {
   const impl = new Set(IMPLEMENTED_OPS);
   for (const op of FAIL_CLOSED_OPS) assert.equal(impl.has(op), false, op);
-  assert.equal(IMPLEMENTED_OPS.length, 94);
-  assert.equal(FAIL_CLOSED_OPS.length, 39);
+  assert.equal(IMPLEMENTED_OPS.length, 95);
+  assert.equal(FAIL_CLOSED_OPS.length, 38);
   assert.equal(impl.size + FAIL_CLOSED_OPS.length, 133);
 });
 
@@ -645,4 +714,64 @@ test("ludo gudda: granted purchase auto, owner activate/deactivate", async () =>
   }), env(db));
   assert.equal(res.status, 400);
   assert.equal((await res.json()).error, "invalid_active");
+});
+
+test("set_position syncs old tag, sweeps old wallet, profile role_tag", async () => {
+  const db = new FakeDb();
+  let res = await handleServiceGateway(req({
+    op: "set_position", user_id: "u1", position: "coinseller", actor: "owner",
+  }), env(db));
+  let body = await res.json();
+  assert.equal(body.role_tag, "coin-seller");
+  assert.equal(db.users.get("u1").role, "coin_seller");
+  assert.deepEqual(db.tags.map((t) => t.tag_id), ["role-coin-seller"]);
+  res = await handleServiceGateway(req({
+    op: "profile_get", viewer_id: "u2", target_id: "u1",
+  }), env(db));
+  assert.equal((await res.json()).user.role_tag, "coin-seller");
+  // Switch: purane seller wallet ke coins Treasury, tag merchant.
+  db.roleWallets.get("u1:coin_seller").balance_coins = 5000;
+  db.treasury = { balance: 100000 };
+  res = await handleServiceGateway(req({
+    op: "set_position", user_id: "u1", position: "merchant", actor: "owner",
+  }), env(db));
+  body = await res.json();
+  assert.equal(body.swept_to_treasury, 5000);
+  assert.equal(body.treasury_balance, 105000);
+  assert.equal(body.wallets.coinseller, 0);
+  assert.deepEqual(db.tags.map((t) => t.tag_id), ["role-merchant"]);
+  // Replay same position: dobara sweep nahi.
+  res = await handleServiceGateway(req({
+    op: "set_position", user_id: "u1", position: "merchant",
+  }), env(db));
+  assert.equal((await res.json()).swept_to_treasury, 0);
+  assert.equal(db.treasury.balance, 105000);
+});
+
+test("set_position frozen exception + sentinel treasury fail-closed", async () => {
+  const db = new FakeDb();
+  db.users.get("u1").role = "merchant";
+  db.roleWallets.set("u1:merchant", { balance_coins: 7000, status: "active" });
+  db.treasury = { balance: 9e36 }; // sentinel, asal balance nahi
+  let res = await handleServiceGateway(req({
+    op: "set_position", user_id: "u1", position: "coinseller",
+  }), env(db));
+  assert.equal(res.status, 503);
+  assert.equal((await res.json()).error, "treasury_balance_pending");
+  assert.equal(db.users.get("u1").role, "merchant"); // kuch nahi badla
+  assert.equal(db.roleWallets.get("u1:merchant").balance_coins, 7000);
+  // Frozen: sweep nahi, coins purane wallet me atke, tag sync hota hai.
+  res = await handleServiceGateway(req({
+    op: "set_position", user_id: "u1", position: "coinseller", frozen: true,
+  }), env(db));
+  const body = await res.json();
+  assert.equal(body.swept_to_treasury, 0);
+  assert.equal(body.wallets.merchant, 7000);
+  assert.equal(body.role_tag, "coin-seller");
+  // None: seller/merchant tag hat jata hai.
+  res = await handleServiceGateway(req({
+    op: "set_position", user_id: "u1", position: "none", frozen: true,
+  }), env(db));
+  assert.equal((await res.json()).role_tag, null);
+  assert.equal(db.tags.length, 0);
 });

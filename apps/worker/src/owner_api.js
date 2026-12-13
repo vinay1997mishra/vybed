@@ -1,6 +1,7 @@
 import { normalizeRole } from "./role_policy.js";
 import { ensureSupportSchema } from "./support_store.js";
 import { adjustRoleWallet, ensureRoleWallet, roleWalletDetail } from "./role_wallets.js";
+import { setUserPosition } from "./service_gateway.js";
 import { COSMETIC_CATALOG } from "./cosmetics.js";
 import { BASE_UNIQUE_ID_CATALOG } from "./unique_id_store.js";
 import { VIP_LEVELS } from "./vip_policy.js";
@@ -1799,6 +1800,24 @@ async function handleUsers(request, db, actor, url, parts) {
         activeUntil=changedAt+Number(rule.days ?? 30)*24*60*60*1000;
       }
     }
+    // Position/tag sync (2026-12-13): coin_seller/merchant me aana ya
+    // wahan se hatna setUserPosition se hoga — purana role wallet
+    // Treasury sweep (frozen exception) + purana tag sync, warna
+    // profile se role badalne par tag/wallet atka reh jata tha.
+    const touchesPosition = body.role != null && role !== current.role
+      && role !== "platform_owner" && current.role !== "platform_owner"
+      && (role === "coin_seller" || role === "merchant"
+        || current.role === "coin_seller" || current.role === "merchant");
+    if (touchesPosition) {
+      try {
+        await setUserPosition(db, { user_id: userId, actor: actor.id,
+          position: role === "coin_seller" ? "coinseller"
+            : role === "merchant" ? "merchant" : "none" });
+      } catch (e) {
+        return json({ ok: false, error: e.code || "position_conflict" },
+          { status: e.status || 409 });
+      }
+    }
     const statements=[
       db.prepare("UPDATE users SET display_name = ?, role = ?, vip_level = ?, updated_at = ? WHERE id = ?")
         .bind(name || current.display_name, role, vip, changedAt, userId),
@@ -2430,6 +2449,20 @@ async function handleMessaging(request, db, actor, url, parts) {
       return json({ok:false,error:"users_role_edit_required"},{status:403});
     }
     for(const userId of ids){
+      if(walletRole){
+        // Coinseller/merchant tag = position (2026-12-13): ek hi core
+        // role + wallet + purana tag sync karta hai, purane role
+        // wallet ke coins Treasury sweep (frozen exception). Treasury
+        // asal balance confirm bina sweep wala switch fail-closed.
+        try {
+          await setUserPosition(db,{user_id:userId,actor:actor.id,
+            position:walletRole==="coin_seller" ? "coinseller" : "merchant"});
+        } catch(e){
+          return json({ok:false,error:e.code || "position_conflict"},
+            {status:e.status || 409});
+        }
+        continue;
+      }
       // One role tag per ID: applying a new one replaces the old.
       await db.prepare("DELETE FROM owner_user_tags WHERE user_id=? AND kind='role_tag'").bind(userId).run();
       await db.prepare(
@@ -2437,12 +2470,6 @@ async function handleMessaging(request, db, actor, url, parts) {
          VALUES(?,?,?,?, 'role_tag','','',?,?)
          ON CONFLICT(user_id,tag_id) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at`
       ).bind(userId,tagId,name,"#FFD54F",ts,ts).run();
-      if(walletRole){
-        const updated=await db.prepare("UPDATE users SET role=?, updated_at=? WHERE id=?").bind(walletRole,ts,userId).run();
-        if(Number(updated.meta?.changes ?? 0) > 0){
-          await ensureRoleWallet(db,userId,walletRole,ts);
-        }
-      }
     }
     await audit(db,actor,"tag_apply","users",String(ids.length),name+(walletRole ? " + "+walletRole+" wallet" : ""));
     return json({ok:true,tagged:ids.length,name,tag_id:tagId,role_tag:roleTag,wallet_added:Boolean(walletRole),role:walletRole});
@@ -2462,6 +2489,24 @@ async function handleMessaging(request, db, actor, url, parts) {
   const tagId=decodeURIComponent(parts[4] ?? "");
   if(parts[2]==="tags" && userId && tagId && request.method==="DELETE"){
     requirePermission(actor,"tags.remove");
+    // Coinseller/merchant tag hatana = position hatana (2026-12-13):
+    // role/wallet/tag sync rahe, purane wallet coins Treasury sweep
+    // (frozen exception). Baaki tags sirf tag row hat ti hai.
+    const posRole=tagId==="role-coin-seller" ? "coin_seller"
+      : tagId==="role-merchant" ? "merchant" : null;
+    if(posRole){
+      const u=await db.prepare("SELECT role FROM users WHERE id=?").bind(userId).first();
+      if(u && String(u.role)===posRole){
+        try {
+          await setUserPosition(db,{user_id:userId,actor:actor.id,position:"none"});
+        } catch(e){
+          return json({ok:false,error:e.code || "position_conflict"},
+            {status:e.status || 409});
+        }
+        await audit(db,actor,"tag_remove","user",userId,tagId);
+        return json({ok:true});
+      }
+    }
     await db.prepare("DELETE FROM owner_user_tags WHERE user_id=? AND tag_id=?").bind(userId,tagId).run();
     await audit(db,actor,"tag_remove","user",userId,tagId);
     return json({ok:true});
