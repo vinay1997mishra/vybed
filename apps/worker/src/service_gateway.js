@@ -11,7 +11,7 @@ const APP_ID = "vybed";
 
 export const IMPLEMENTED_OPS = Object.freeze([
   // wallet / money
-  "get_wallet", "get_history", "sync_user_data", "sync_upsert",
+  "get_wallet", "get_history", "set_position", "sync_user_data", "sync_upsert",
   "gift_send", "game_bet", "game_payouts", "gift_history",
   "event_batch_sync",
   "ludo_bet_charge", "ludo_bet_refund", "ludo_settle", "ludo_exchange",
@@ -57,7 +57,7 @@ export const IMPLEMENTED_OPS = Object.freeze([
 // ambiguous or the amount/rate is undecided, so they fail closed with
 // 503 op_not_configured instead of guessing money behaviour.
 export const FAIL_CLOSED_OPS = Object.freeze([
-  "get_treasury", "treasury_transfer", "treasury_withdraw", "set_position",
+  "get_treasury", "treasury_transfer", "treasury_withdraw",
   "auth_google_upsert", "inbox_activity", "inbox_activity_read",
   "room_themes", "rocket_reward_claim",
   "room_theme_purchase", "lucky_pouch_create", "lucky_pouch_claim",
@@ -176,6 +176,46 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS ludo_gudda_overrides (
       user_id TEXT PRIMARY KEY, active INTEGER NOT NULL DEFAULT 0,
       actor TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS owner_user_tags (
+      user_id TEXT NOT NULL, tag_id TEXT NOT NULL, name TEXT NOT NULL,
+      color TEXT NOT NULL DEFAULT '#FFD54F',
+      kind TEXT NOT NULL DEFAULT 'custom',
+      designation TEXT NOT NULL DEFAULT '',
+      background_color TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+      PRIMARY KEY(user_id,tag_id))`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS owner_user_overrides (
+      user_id TEXT PRIMARY KEY,
+      invisible_id INTEGER NOT NULL DEFAULT 0,
+      locked_room_bypass INTEGER NOT NULL DEFAULT 0,
+      wallet_frozen INTEGER NOT NULL DEFAULT 0,
+      wallet_banned INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS role_wallets (
+      user_id TEXT NOT NULL,
+      wallet_type TEXT NOT NULL CHECK(wallet_type IN ('coin_seller','merchant')),
+      balance_coins INTEGER NOT NULL DEFAULT 0 CHECK(balance_coins>=0),
+      status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','banned')),
+      credential_hash TEXT,
+      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+      PRIMARY KEY(user_id,wallet_type))`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS role_wallet_ledger (
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL,
+      wallet_type TEXT NOT NULL CHECK(wallet_type IN ('coin_seller','merchant')),
+      kind TEXT NOT NULL, coin_amount INTEGER NOT NULL DEFAULT 0,
+      coin_balance_after INTEGER NOT NULL DEFAULT 0,
+      counterparty_user_id TEXT, reference_id TEXT,
+      created_at INTEGER NOT NULL)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS owner_treasury (
+      id TEXT PRIMARY KEY,
+      balance INTEGER NOT NULL DEFAULT 0 CHECK (balance >= 0),
+      updated_at INTEGER NOT NULL)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS owner_treasury_ledger (
+      id TEXT PRIMARY KEY, amount INTEGER NOT NULL,
+      balance_after INTEGER NOT NULL CHECK (balance_after >= 0),
+      kind TEXT NOT NULL, target_user_id TEXT,
+      actor_id TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS service_call_billing (
       call_id TEXT PRIMARY KEY, billed_minutes INTEGER NOT NULL DEFAULT 0,
       cost_coins_per_minute INTEGER NOT NULL DEFAULT 0,
@@ -246,6 +286,21 @@ async function assertActive(db, userId) {
   if (ctl && ctl.status === "suspended") throw gwError("user_suspended", 403);
   return row;
 }
+const ROLE_TAG_BY_ROLE = { coin_seller: "coin-seller", merchant: "merchant" };
+async function roleTagFor(db, row) {
+  if (!row) return null;
+  const tag = await db.prepare(
+    "SELECT tag_id FROM owner_user_tags WHERE user_id=? AND kind='role_tag' ORDER BY updated_at DESC LIMIT 1")
+    .bind(row.id).first().catch(() => null);
+  if (tag && tag.tag_id) return String(tag.tag_id).replace(/^role-/, "");
+  // Self-heal read: position hai par tag row missing hai to wahi purana
+  // tag slug do (coin-seller gold / merchant purple PNG, app side).
+  return ROLE_TAG_BY_ROLE[row.role] || null;
+}
+async function publicUserWithTag(db, row) {
+  if (!row) return null;
+  return { ...publicUser(row), role_tag: await roleTagFor(db, row) };
+}
 function publicUser(row) {
   if (!row) return null;
   return {
@@ -256,6 +311,175 @@ function publicUser(row) {
     bio: row.bio || "", language: row.language || "English",
     country_code: row.country_code || null, country_name: row.country_name || null,
     flag_emoji: row.flag_emoji || null, gender: row.gender || null,
+    role_tag: ROLE_TAG_BY_ROLE[row.role] || null,
+  };
+}
+
+// set_position (Mr. Wrong, 2026-12-13): kisi ID ko coinseller/merchant
+// do to ID par wahi purana TAG dikhna chahiye (coin-seller gold coin
+// pill / merchant purple bag pill — build_role_tags.py wale PNG,
+// role-coin-seller / role-merchant). Position aur tag hamesha sync:
+// ek hi position ek time par (mutually exclusive), purane role wallet
+// ke coins Treasury sweep, frozen/banned wallet exception (coins wahi
+// atke rehte hain, sweep nahi). Treasury asal balance confirm bina
+// (sentinel/missing) sweep wala switch fail-closed 503 — koi paisa
+// nahi hilta, position bhi nahi badalti. Replay safe hai: same
+// position dobara = swept 0, tag wahi.
+const POSITION_ROLE = { coinseller: "coin_seller", merchant: "merchant", none: "user" };
+const POSITION_TAG = {
+  coinseller: ["role-coin-seller", "Coin Seller"],
+  merchant: ["role-merchant", "Merchant"],
+};
+const TREASURY_SENTINEL_MIN = 9e35;
+export async function setUserPosition(db, p) {
+  const userId = reqId(p.user_id, "invalid_user");
+  const rawPos = String(p.position ?? "").trim().toLowerCase().replace(/[-_]/g, "");
+  const position = rawPos === "coinseller" || rawPos === "seller" ? "coinseller"
+    : rawPos === "merchant" ? "merchant"
+    : rawPos === "none" || rawPos === "user" ? "none" : null;
+  if (!position) throw gwError("position_conflict", 400);
+  await ensureSchema(db);
+  // Minimal columns only: owner-panel schema me users ka subset hota
+  // hai, profile columns yahan nahi chahiye.
+  const row = await db.prepare(
+    "SELECT id, role, coins, diamonds FROM users WHERE id=?")
+    .bind(userId).first();
+  if (!row) throw gwError("user_not_found", 404);
+  const prevRole = String(row.role || "user");
+  if (prevRole === "platform_owner") throw gwError("position_conflict", 409);
+  const previousPosition = prevRole === "coin_seller" ? "coinseller"
+    : prevRole === "merchant" ? "merchant" : "none";
+  const newRole = POSITION_ROLE[position];
+  const ovr = await db.prepare(
+    "SELECT wallet_frozen, wallet_banned FROM owner_user_overrides WHERE user_id=?")
+    .bind(userId).first().catch(() => null);
+  const ctl = await db.prepare(
+    "SELECT status FROM owner_user_controls WHERE user_id=?").bind(userId).first()
+    .catch(() => null);
+  const frozen = p.frozen !== undefined ? !!p.frozen
+    : !!(ovr && Number(ovr.wallet_frozen) === 1);
+  const banned = p.banned !== undefined ? !!p.banned
+    : !!(ovr && Number(ovr.wallet_banned) === 1)
+      || !!(ctl && ctl.status === "banned");
+  // Purana role wallet (jo ab hat raha hai) — sweep amount.
+  const oldType = (prevRole === "coin_seller" || prevRole === "merchant")
+    && prevRole !== newRole ? prevRole : null;
+  let swept = 0;
+  if (oldType) {
+    const w = await db.prepare(
+      "SELECT balance_coins, status FROM role_wallets WHERE user_id=? AND wallet_type=?")
+      .bind(userId, oldType).first().catch(() => null);
+    const bal = Number(w?.balance_coins || 0);
+    if (bal > 0 && !frozen && String(w?.status || "active") !== "banned") swept = bal;
+  }
+  let treasuryBalance = null;
+  if (swept > 0) {
+    const t = await db.prepare(
+      "SELECT balance FROM owner_treasury WHERE id='main'").first().catch(() => null);
+    const tb = Number(t?.balance);
+    if (!t || !Number.isSafeInteger(tb) || tb < 0 || tb >= TREASURY_SENTINEL_MIN) {
+      throw gwError("treasury_balance_pending", 503);
+    }
+    treasuryBalance = tb + swept;
+  }
+  const ts = nowMs();
+  const actor = String(p.actor || "gateway").slice(0, 100);
+  const ref = crypto.randomUUID();
+  const stmts = [];
+  const gate = () => (stmts.length ? " AND changes()=1" : "");
+  if (swept > 0) {
+    stmts.push(db.prepare(
+      `UPDATE role_wallets SET balance_coins=0, updated_at=?
+       WHERE user_id=? AND wallet_type=? AND balance_coins=?`)
+      .bind(ts, userId, oldType, swept));
+    stmts.push(db.prepare(
+      `UPDATE owner_treasury SET balance=balance+?, updated_at=?
+       WHERE id='main' AND balance<?${gate()}`)
+      .bind(swept, ts, TREASURY_SENTINEL_MIN));
+    stmts.push(db.prepare(
+      `INSERT INTO owner_treasury_ledger
+         (id,amount,balance_after,kind,target_user_id,actor_id,note,created_at)
+       SELECT ?,?,(SELECT balance FROM owner_treasury WHERE id='main'),
+         'position_sweep',?,?,?,? WHERE changes()=1`)
+      .bind(ref, swept, userId, actor, oldType + "->" + position, ts));
+    stmts.push(db.prepare(
+      `INSERT INTO role_wallet_ledger
+         (id,user_id,wallet_type,kind,coin_amount,coin_balance_after,
+          counterparty_user_id,reference_id,created_at)
+       SELECT ?,?,?,'position_sweep',?,0,NULL,?,? WHERE changes()=1`)
+      .bind(crypto.randomUUID(), userId, oldType, -swept, ref, ts));
+  }
+  stmts.push(db.prepare(
+    `UPDATE users SET role=?, updated_at=? WHERE id=? AND role=?${gate()}`)
+    .bind(newRole, ts, userId, prevRole));
+  if (position !== "none") {
+    // Naya role wallet row (balance jo hai wahi; frozen purana wala
+    // apni jagah rehta hai, wapas aane par milega).
+    stmts.push(db.prepare(
+      `INSERT INTO role_wallets
+         (user_id,wallet_type,balance_coins,status,credential_hash,created_at,updated_at)
+       SELECT ?,?,0,'active',NULL,?,? WHERE changes()=1
+       ON CONFLICT(user_id,wallet_type) DO UPDATE SET updated_at=excluded.updated_at`)
+      .bind(userId, newRole, ts, ts));
+  }
+  if (p.frozen !== undefined || p.banned !== undefined) {
+    stmts.push(db.prepare(
+      `INSERT INTO owner_user_overrides
+         (user_id,invisible_id,locked_room_bypass,wallet_frozen,wallet_banned,updated_at)
+       SELECT ?,0,0,?,?,? WHERE changes()=1
+       ON CONFLICT(user_id) DO UPDATE SET
+         wallet_frozen=excluded.wallet_frozen,
+         wallet_banned=excluded.wallet_banned,
+         updated_at=excluded.updated_at`)
+      .bind(userId, frozen ? 1 : 0, banned ? 1 : 0, ts));
+  }
+  // Tag sync — purana design, ek hi role tag per ID.
+  if (position !== "none") {
+    const [tagId, tagName] = POSITION_TAG[position];
+    stmts.push(db.prepare(
+      `INSERT INTO owner_user_tags
+         (user_id,tag_id,name,color,kind,designation,background_color,created_at,updated_at)
+       SELECT ?,?,?,'#FFD54F','role_tag','','',?,? WHERE changes()=1
+       ON CONFLICT(user_id,tag_id) DO UPDATE SET
+         name=excluded.name, kind='role_tag', updated_at=excluded.updated_at`)
+      .bind(userId, tagId, tagName, ts, ts));
+    stmts.push(db.prepare(
+      `DELETE FROM owner_user_tags WHERE user_id=? AND kind='role_tag'
+         AND tag_id<>? AND changes()=1`).bind(userId, tagId));
+  } else {
+    stmts.push(db.prepare(
+      `DELETE FROM owner_user_tags WHERE user_id=? AND kind='role_tag'
+         AND tag_id IN ('role-coin-seller','role-merchant') AND changes()=1`)
+      .bind(userId));
+  }
+  const results = await db.batch(stmts);
+  const roleIdx = swept > 0 ? 4 : 0;
+  if (Number(results?.[roleIdx]?.meta?.changes ?? 0) !== 1) {
+    throw gwError("position_conflict", 409);
+  }
+  const roles = await db.prepare(
+    "SELECT wallet_type, balance_coins AS balance, status FROM role_wallets WHERE user_id=?")
+    .bind(userId).all().catch(() => ({ results: [] }));
+  const byType = (t) => {
+    const r = (roles.results || []).find((x) => x.wallet_type === t);
+    return r ? Number(r.balance || 0) : 0;
+  };
+  if (treasuryBalance === null) {
+    const t = await db.prepare(
+      "SELECT balance FROM owner_treasury WHERE id='main'").first().catch(() => null);
+    const tb = Number(t?.balance);
+    treasuryBalance = t && Number.isSafeInteger(tb) && tb >= 0
+      && tb < TREASURY_SENTINEL_MIN ? tb : null;
+  }
+  return {
+    position, previous_position: previousPosition, frozen, banned,
+    role_tag: position === "coinseller" ? "coin-seller"
+      : position === "merchant" ? "merchant" : null,
+    swept_to_treasury: swept, treasury_balance: treasuryBalance,
+    wallets: { normal: Number(row.coins || 0),
+      coinseller: byType("coin_seller"), merchant: byType("merchant") },
+    diamonds: Number(row.diamonds || 0),
+    history_id: swept > 0 ? ref : null,
   };
 }
 
@@ -265,7 +489,7 @@ const HANDLERS = {
     const row = await userRow(db, userId);
     if (!row) return { wallet: null };
     const roles = await db.prepare(
-      "SELECT wallet_type, balance, status FROM role_wallets WHERE user_id=?")
+      "SELECT wallet_type, balance_coins AS balance, status FROM role_wallets WHERE user_id=?")
       .bind(userId).all().catch(() => ({ results: [] }));
     const roleRows = roles.results || [];
     const byType = (t) => {
@@ -275,17 +499,26 @@ const HANDLERS = {
     const ctl = await db.prepare(
       "SELECT status FROM owner_user_controls WHERE user_id=?").bind(userId).first()
       .catch(() => null);
+    const ovr = await db.prepare(
+      "SELECT wallet_frozen, wallet_banned FROM owner_user_overrides WHERE user_id=?")
+      .bind(userId).first().catch(() => null);
     return { wallet: {
       user_id: row.id, normal: Number(row.coins || 0),
-      coinseller: byType("coinseller"), merchant: byType("merchant"),
-      diamonds: Number(row.diamonds || 0), position: row.role || "user",
-      frozen: false, banned: !!(ctl && ctl.status === "banned"),
+      coinseller: byType("coin_seller"), merchant: byType("merchant"),
+      diamonds: Number(row.diamonds || 0),
+      position: row.role === "coin_seller" ? "coinseller"
+        : row.role === "merchant" ? "merchant" : "none",
+      role_tag: await roleTagFor(db, row),
+      frozen: !!(ovr && Number(ovr.wallet_frozen) === 1),
+      banned: !!(ctl && ctl.status === "banned")
+        || !!(ovr && Number(ovr.wallet_banned) === 1),
       orphan: false, updated_at: nowMs(),
       role_wallets: roleRows.map((r) => ({
         wallet_type: r.wallet_type, balance: Number(r.balance || 0),
         status: r.status || "active" })),
     } };
   },
+
 
   async get_history(db, p) {
     const userId = reqId(p.user_id, "invalid_user");
@@ -756,7 +989,7 @@ HANDLERS.auth_refresh_check = async (db, p) => {
   if (!identity && !String(userId).startsWith("g_")) {
     throw gwError("unauthorized", 401);
   }
-  return { user: publicUser(row) };
+  return { user: await publicUserWithTag(db, row) };
 };
 HANDLERS.auth_session_revoke = async (db, p) => {
   const userId = reqId(p.user_id, "invalid_user");
@@ -765,6 +998,7 @@ HANDLERS.auth_session_revoke = async (db, p) => {
     (user_id,token_hash,created_at) VALUES (?,?,?)`).bind(userId, hash, nowMs()).run();
   return { revoked: true };
 };
+HANDLERS.set_position = async (db, p) => setUserPosition(db, p);
 HANDLERS.profile_get = async (db, p) => {
   const target = reqId(p.target_id, "invalid_user");
   let row = await userRow(db, target);
@@ -773,7 +1007,7 @@ HANDLERS.profile_get = async (db, p) => {
       "SELECT id, public_id, display_name, avatar_key, coins, diamonds, vip_level, role, profile_setup_required, bio, language, country_code, country_name, flag_emoji, gender FROM users WHERE public_id=?")
       .bind(target).first();
   }
-  return { user: publicUser(row) };
+  return { user: await publicUserWithTag(db, row) };
 };
 HANDLERS.profile_update = async (db, p) => {
   const userId = reqId(p.user_id, "invalid_user");
@@ -800,7 +1034,7 @@ HANDLERS.profile_update = async (db, p) => {
       .bind(...vals, nowMs(), userId).run();
   }
   const after = await userRow(db, userId);
-  return { user: publicUser(after), change_limits: {
+  return { user: await publicUserWithTag(db, after), change_limits: {
     age: Number(after.age_change_count || 0),
     country: Number(after.country_change_count || 0),
     gender: Number(after.gender_change_count || 0) } };
@@ -2049,7 +2283,7 @@ HANDLERS.data_batch = async (db, p, deps) => {
       }
       const handler = HANDLERS[op];
       if (!handler) throw gwError("invalid_gateway_op", 400);
-      if (MONEY_OPS.has(op)) throw gwError("money_op_not_batched", 400);
+      if (MONEY_OPS.has(op) || op === "set_position") throw gwError("money_op_not_batched", 400);
       const params = { ...((r && r.params) || {}) };
       if (params.app_id !== undefined
           && String(params.app_id).trim().toLowerCase() !== APP_ID) {
