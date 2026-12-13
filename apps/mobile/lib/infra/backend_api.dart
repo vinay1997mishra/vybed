@@ -2148,6 +2148,40 @@ class BackendApi {
         },
       );
 
+  /// Lucky 777 (slot game, Mr. Wrong 2026-12-14): same separate-call
+  /// pattern as Aviator — the H5 page asks [lucky777State] for the
+  /// game config/state, [lucky777MySpins] for its own spins, and
+  /// [lucky777Spin] spins for coins. The spin carries the page's
+  /// request_id so a retry never moves money twice. Replies go to
+  /// the page as-is.
+  Future<Map<String, dynamic>?> lucky777State() =>
+      _json(
+        'GET',
+        '/api/games/lucky777/state',
+        returnErrorBody: true,
+      );
+
+  Future<Map<String, dynamic>?> lucky777MySpins() =>
+      _json(
+        'GET',
+        '/api/games/lucky777/my-spins',
+        returnErrorBody: true,
+      );
+
+  Future<Map<String, dynamic>?> lucky777Spin({
+    required int amount,
+    required String requestId,
+  }) =>
+      _json(
+        'POST',
+        '/api/games/lucky777/spin',
+        returnErrorBody: true,
+        body: <String, dynamic>{
+          'amount': amount,
+          'request_id': requestId,
+        },
+      );
+
   Future<List<Map<String, dynamic>>> roomMembers({
     required String roomId,
   }) async {

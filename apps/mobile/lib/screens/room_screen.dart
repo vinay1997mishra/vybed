@@ -7849,6 +7849,7 @@ class _RoomScreenState extends State<RoomScreen>
           onFruitParty: () => Navigator.pop(context, 'fruit-party'),
           onGreedyGirl: () => Navigator.pop(context, 'greedy-girl'),
           onAviator: () => Navigator.pop(context, 'aviator'),
+          onLucky777: () => Navigator.pop(context, 'lucky777'),
           onToggleMic: _toggleMic,
           micOn: () => mySeat != null && !muted,
           hasMicSeat: () => mySeat != null,
@@ -7906,6 +7907,15 @@ class _RoomScreenState extends State<RoomScreen>
           _overlayGameTop = null;
         });
         unawaited(_connectGameLive('aviator'));
+      }
+    } else if (selection == 'lucky777') {
+      // Solo slot: result comes back on the bridge reply itself,
+      // no live game channel needed.
+      if (mounted) {
+        setState(() {
+          _overlayGamePage = H5Page.lucky777;
+          _overlayGameTop = null;
+        });
       }
     }
   }
