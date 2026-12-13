@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       api_origin:
-        description: "VybeD Worker public origin"
+        description: "VybeD API public origin"
         required: false
-        default: "https://darkvibex-api.mishrajii7991.workers.dev"
+        default: "https://vybed-api-iooovy5e7q-uc.a.run.app"
         type: string
       no_impeller:
         description: "Also build the Skia debug APK (debug manifest) for emulator testing; APKs are uploaded as CI artifacts only and never published to vybed-latest. NOTE: --no-enable-impeller does not exist in Flutter 3.50.1, so Skia comes from the manifests, not a flag."
@@ -62,7 +62,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || contains(github.event.head_commit.message, '[apk]')
     runs-on: ubuntu-latest
     env:
-      DVX_API_ORIGIN: ${{ inputs.api_origin || 'https://darkvibex-api.mishrajii7991.workers.dev' }}
+      DVX_API_ORIGIN: ${{ inputs.api_origin || 'https://vybed-api-iooovy5e7q-uc.a.run.app' }}
       ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -271,7 +271,7 @@ jobs:
       - name: Build debug APK
         if: env.ANDROID_KEYSTORE_PATH == ''
         working-directory: apps/mobile
-        run: flutter build apk --debug --build-number "$GITHUB_RUN_NUMBER" --dart-define=DARKVIBEX_API_ORIGIN="$DVX_API_ORIGIN" --dart-define=DARKVIBEX_PUSH_CONFIGURED="$DVX_PUSH_CONFIGURED"
+        run: flutter build apk --debug --build-number "$GITHUB_RUN_NUMBER" --dart-define=VYBED_API_ORIGIN="$DVX_API_ORIGIN" --dart-define=DARKVIBEX_PUSH_CONFIGURED="$DVX_PUSH_CONFIGURED"
 
       - name: Build signed release APKs and Play Store bundle
         if: env.ANDROID_KEYSTORE_PATH != ''
@@ -280,7 +280,7 @@ jobs:
           set -euo pipefail
           flutter clean
           flutter pub get
-          BUILD_ARGS=(--release --build-number "$GITHUB_RUN_NUMBER" --dart-define=DARKVIBEX_API_ORIGIN="$DVX_API_ORIGIN" --dart-define=DARKVIBEX_PUSH_CONFIGURED="$DVX_PUSH_CONFIGURED")
+          BUILD_ARGS=(--release --build-number "$GITHUB_RUN_NUMBER" --dart-define=VYBED_API_ORIGIN="$DVX_API_ORIGIN" --dart-define=DARKVIBEX_PUSH_CONFIGURED="$DVX_PUSH_CONFIGURED")
           # NOTE: no --no-enable-impeller flag — it does not exist in Flutter
           # 3.50.1 (dispatch run 2088 failed on it). Skia comes from the main
           # manifest meta-data, which is already in the release build.
@@ -300,7 +300,7 @@ jobs:
         # plain "Build debug APK" step above is skipped — build it here.
         if: inputs.no_impeller == true
         working-directory: apps/mobile
-        run: flutter build apk --debug --build-number "$GITHUB_RUN_NUMBER" --dart-define=DARKVIBEX_API_ORIGIN="$DVX_API_ORIGIN" --dart-define=DARKVIBEX_PUSH_CONFIGURED="$DVX_PUSH_CONFIGURED"
+        run: flutter build apk --debug --build-number "$GITHUB_RUN_NUMBER" --dart-define=VYBED_API_ORIGIN="$DVX_API_ORIGIN" --dart-define=DARKVIBEX_PUSH_CONFIGURED="$DVX_PUSH_CONFIGURED"
 
       - name: Report APK and AAB sizes
         if: env.ANDROID_KEYSTORE_PATH != ''

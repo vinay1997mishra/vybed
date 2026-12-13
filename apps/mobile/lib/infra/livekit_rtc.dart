@@ -300,6 +300,7 @@ class LiveKitRtcAdapter implements RtcAdapter {
     );
     request.headers.contentType = ContentType.json;
     request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_authToken');
+    request.headers.set('x-app-id', 'vybed');
     final device = deviceKey.trim();
     if (device.isNotEmpty) request.headers.set('x-device-id', device);
     request.write(jsonEncode(<String, dynamic>{

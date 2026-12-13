@@ -6277,6 +6277,126 @@ async function sendMissedCallPush(env, db, { receiverUserId, callerUserId, callI
   });
 }
 
+// Google identity -> user row (ek hi jagah): Worker login route aur
+// GCloud gateway op auth_google_upsert dono yahi chalate hain, taaki
+// dono raste se wahi ID, wahi identity link, wahi banned check ho.
+// claims verified hone chahiye (id_token verify caller karta hai;
+// gateway par GCloud pehle verify karke subject bhejta hai).
+// Error par e.code/e.status wahi jo login route pehle deta tha.
+async function googleUpsertUser(db, claims) {
+  await ensureUsersSchema(db);
+  await ensureAuthIdentityTable(db);
+  const subject = String(claims.sub);
+  const linkedIdentity = await db.prepare(
+    "SELECT user_id FROM user_auth_identities WHERE provider='google' AND subject=? LIMIT 1"
+  ).bind(subject).first();
+
+  // A legacy Google user row may predate the identity-link table entry.
+  // Treat that row as an existing account rather than asking for onboarding.
+  let legacyGoogleUser = null;
+  let userId = String(linkedIdentity?.user_id ?? "");
+  if (!userId) {
+    legacyGoogleUser = await db.prepare(
+      "SELECT id FROM users WHERE id=? LIMIT 1"
+    ).bind("g_" + subject).first();
+    if (legacyGoogleUser?.id) userId = String(legacyGoogleUser.id);
+  }
+
+  // If this Google account was not linked before, reuse an existing verified
+  // email/password account with the same verified email instead of silently
+  // creating a second VybeD ID. Google email verification is enforced by
+  // verifyGoogleIdToken() above.
+  let matchedExistingEmailAccount = false;
+  const verifiedEmail = normalizeEmail(claims.email ?? "");
+  if (!userId && verifiedEmail) {
+    const existingEmailIdentity = await db.prepare(
+      "SELECT user_id FROM user_auth_identities WHERE provider='email' AND (email=? OR subject=?) LIMIT 1"
+    ).bind(verifiedEmail, verifiedEmail).first();
+    if (existingEmailIdentity?.user_id) {
+      userId = String(existingEmailIdentity.user_id);
+      matchedExistingEmailAccount = true;
+    }
+  }
+  if (!userId && verifiedEmail) {
+    try {
+      await ensureEmailAuthSchema(db);
+      const emailAccount = await db.prepare(
+        "SELECT user_id FROM email_credentials WHERE email=? LIMIT 1"
+      ).bind(verifiedEmail).first();
+      if (emailAccount?.user_id) {
+        userId = String(emailAccount.user_id);
+        matchedExistingEmailAccount = true;
+        const otherGoogleIdentity = await db.prepare(
+          "SELECT subject FROM user_auth_identities WHERE provider='google' AND user_id=? AND subject<>? LIMIT 1"
+        ).bind(userId, subject).first();
+        if (otherGoogleIdentity) {
+          const e = new Error("google_identity_conflict");
+          e.code = "google_identity_conflict"; e.status = 409;
+          throw e;
+        }
+      }
+    } catch (error) {
+      if (error?.code === "google_identity_conflict") throw error;
+      console.error("Google session email account lookup failed", error);
+      const e = new Error("google_session_storage_failed");
+      e.code = "google_session_storage_failed"; e.status = 503;
+      throw e;
+    }
+  }
+  const isNewGoogleAccount =
+    !linkedIdentity && !legacyGoogleUser && !matchedExistingEmailAccount;
+  if (!userId) userId = "g_" + subject;
+
+  const displayName = String(
+    claims.name ?? claims.given_name ?? claims.email ?? "VybeD User"
+  ).trim().slice(0, 60);
+
+  let user;
+  try {
+    // When attaching Google to an existing email ID, preserve its current
+    // VybeD name/profile instead of replacing it with Google's display name.
+    user = await ensureUser(
+      db,
+      userId,
+      matchedExistingEmailAccount ? "" : displayName,
+      isNewGoogleAccount,
+    );
+    await db.prepare(
+      `INSERT INTO user_auth_identities(provider,subject,user_id,email,created_at,updated_at)
+       VALUES('google',?,?,?,?,?)
+       ON CONFLICT(provider,subject)
+       DO UPDATE SET email=excluded.email,updated_at=excluded.updated_at`
+    ).bind(
+      subject,
+      userId,
+      String(claims.email ?? "").trim() || null,
+      now(),
+      now(),
+    ).run();
+  } catch (error) {
+    console.error("Google session user storage failed", error);
+    const e = new Error("google_session_storage_failed");
+    e.code = "google_session_storage_failed"; e.status = 503;
+    throw e;
+  }
+
+  try {
+    await ensureUserAllowed(db, userId);
+  } catch (error) {
+    const code = String(error?.message ?? error);
+    if (code === "user_banned" || code === "user_suspended") {
+      const e = new Error(code);
+      e.code = code; e.status = 403;
+      throw e;
+    }
+    console.error("Google session user policy failed", error);
+    const e = new Error("google_session_policy_failed");
+    e.code = "google_session_policy_failed"; e.status = 503;
+    throw e;
+  }
+  return { user, userId, isNewGoogleAccount };
+}
+
 async function handleApi(request, env, url) {
   // Internal service gateway first: service calls carry no device id,
   // so they must not hit the device gate below. Returns null for
@@ -6286,8 +6406,19 @@ async function handleApi(request, env, url) {
   // jagah) jata hai; function declaration hoisted hai, db yahan
   // initialized hona chahiye warna closure TDZ me jayega.
   const db = env.DB || null;
-  const gatewayResponse = await handleServiceGateway(request, env,
-    { globalBannerFeed, runRoleTransfer: db ? runRoleTransfer : undefined });
+  const gatewayResponse = await handleServiceGateway(request, env, {
+    globalBannerFeed,
+    runRoleTransfer: db ? runRoleTransfer : undefined,
+    // GCloud login (auth_google_upsert): GCloud Google id_token
+    // verify karke subject bhejta hai; user/identity wahi login
+    // wala logic (googleUpsertUser) banata hai.
+    googleUpsert: db
+      ? (claims) => googleUpsertUser(db, claims) : undefined,
+    // Token bridge (worker_session_mint): valid GCloud session ke
+    // liye Worker session; checks gateway handler me hain.
+    mintWorkerSession: (userId, displayName) =>
+      createSessionToken(env, userId, displayName, "google"),
+  });
   if (gatewayResponse) return gatewayResponse;
   if (!db) throw new Error("database_not_bound");
   const parts = url.pathname.split("/").filter(Boolean);
@@ -7802,111 +7933,17 @@ async function handleApi(request, env, url) {
       return json({ ok: false, error: code }, { status });
     }
 
-    await ensureUsersSchema(db);
-    await ensureAuthIdentityTable(db);
-    const subject = String(claims.sub);
-    const linkedIdentity = await db.prepare(
-      "SELECT user_id FROM user_auth_identities WHERE provider='google' AND subject=? LIMIT 1"
-    ).bind(subject).first();
-
-    // A legacy Google user row may predate the identity-link table entry.
-    // Treat that row as an existing account rather than asking for onboarding.
-    let legacyGoogleUser = null;
-    let userId = String(linkedIdentity?.user_id ?? "");
-    if (!userId) {
-      legacyGoogleUser = await db.prepare(
-        "SELECT id FROM users WHERE id=? LIMIT 1"
-      ).bind("g_" + subject).first();
-      if (legacyGoogleUser?.id) userId = String(legacyGoogleUser.id);
-    }
-
-    // If this Google account was not linked before, reuse an existing verified
-    // email/password account with the same verified email instead of silently
-    // creating a second VybeD ID. Google email verification is enforced by
-    // verifyGoogleIdToken() above.
-    let matchedExistingEmailAccount = false;
-    const verifiedEmail = normalizeEmail(claims.email ?? "");
-    if (!userId && verifiedEmail) {
-      const existingEmailIdentity = await db.prepare(
-        "SELECT user_id FROM user_auth_identities WHERE provider='email' AND (email=? OR subject=?) LIMIT 1"
-      ).bind(verifiedEmail, verifiedEmail).first();
-      if (existingEmailIdentity?.user_id) {
-        userId = String(existingEmailIdentity.user_id);
-        matchedExistingEmailAccount = true;
-      }
-    }
-    if (!userId && verifiedEmail) {
-      try {
-        await ensureEmailAuthSchema(db);
-        const emailAccount = await db.prepare(
-          "SELECT user_id FROM email_credentials WHERE email=? LIMIT 1"
-        ).bind(verifiedEmail).first();
-        if (emailAccount?.user_id) {
-          userId = String(emailAccount.user_id);
-          matchedExistingEmailAccount = true;
-          const otherGoogleIdentity = await db.prepare(
-            "SELECT subject FROM user_auth_identities WHERE provider='google' AND user_id=? AND subject<>? LIMIT 1"
-          ).bind(userId, subject).first();
-          if (otherGoogleIdentity) {
-            return json(
-              { ok: false, error: "google_identity_conflict" },
-              { status: 409 },
-            );
-          }
-        }
-      } catch (error) {
-        console.error("Google session email account lookup failed", error);
-        return json(
-          { ok: false, error: "google_session_storage_failed" },
-          { status: 503 },
-        );
-      }
-    }
-    const isNewGoogleAccount =
-      !linkedIdentity && !legacyGoogleUser && !matchedExistingEmailAccount;
-    if (!userId) userId = "g_" + subject;
-
-    const displayName = String(
-      claims.name ?? claims.given_name ?? claims.email ?? "VybeD User"
-    ).trim().slice(0, 60);
-
-    let user;
+    let upserted;
     try {
-      // When attaching Google to an existing email ID, preserve its current
-      // VybeD name/profile instead of replacing it with Google's display name.
-      user = await ensureUser(
-        db,
-        userId,
-        matchedExistingEmailAccount ? "" : displayName,
-        isNewGoogleAccount,
+      upserted = await googleUpsertUser(db, claims);
+    } catch (error) {
+      const code = String(error?.code ?? error?.message ?? error);
+      return json(
+        { ok: false, error: code },
+        { status: Number(error?.status) || 503 },
       );
-      await db.prepare(
-        `INSERT INTO user_auth_identities(provider,subject,user_id,email,created_at,updated_at)
-         VALUES('google',?,?,?,?,?)
-         ON CONFLICT(provider,subject)
-         DO UPDATE SET email=excluded.email,updated_at=excluded.updated_at`
-      ).bind(
-        subject,
-        userId,
-        String(claims.email ?? "").trim() || null,
-        now(),
-        now(),
-      ).run();
-    } catch (error) {
-      console.error("Google session user storage failed", error);
-      return json({ ok: false, error: "google_session_storage_failed" }, { status: 503 });
     }
-
-    try {
-      await ensureUserAllowed(db, userId);
-    } catch (error) {
-      const code = String(error?.message ?? error);
-      if (code === "user_banned" || code === "user_suspended") {
-        return json({ ok: false, error: code }, { status: 403 });
-      }
-      console.error("Google session user policy failed", error);
-      return json({ ok: false, error: "google_session_policy_failed" }, { status: 503 });
-    }
+    const { user, userId, isNewGoogleAccount } = upserted;
 
     let token;
     try {

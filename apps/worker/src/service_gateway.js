@@ -20,6 +20,7 @@ export const IMPLEMENTED_OPS = Object.freeze([
   "ludo_gudda_status", "owner_ludo_gudda_set",
   "ludo_offer_purchase", "ludo_offer_status",
   // auth / user / DM
+  "auth_google_upsert", "worker_session_mint",
   "auth_refresh_check", "auth_session_revoke",
   "profile_get", "profile_update", "profile_avatar", "profile_visitors",
   "social_stats", "social_list", "social_follow", "social_block",
@@ -59,7 +60,7 @@ export const IMPLEMENTED_OPS = Object.freeze([
 // ambiguous or the amount/rate is undecided, so they fail closed with
 // 503 op_not_configured instead of guessing money behaviour.
 export const FAIL_CLOSED_OPS = Object.freeze([
-  "auth_google_upsert", "inbox_activity", "inbox_activity_read",
+  "inbox_activity", "inbox_activity_read",
   "room_themes", "rocket_reward_claim",
   "room_theme_purchase", "lucky_pouch_create", "lucky_pouch_claim",
   "ludo_escrow_retry", "retention_cleanup",
@@ -1343,6 +1344,77 @@ HANDLERS.owner_ludo_gudda_set = async (db, p) => {
     .bind(userId, p.active ? 1 : 0, String(p.actor || "").slice(0, 100), nowMs())
     .run();
   return guddaStatus(db, userId);
+};
+
+// auth_google_upsert (2026-12-13, VybeD GCloud front-door): GCloud
+// Google id_token verify karke subject/email/name bhejta hai; user
+// row + identity link wahi googleUpsertUser banata hai jo Worker
+// login route chalata hai (index.js se injected — ek hi jagah).
+// Bina injection fail-closed, kabhi aadha login nahi.
+HANDLERS.auth_google_upsert = async (db, p, deps) => {
+  if (!deps || typeof deps.googleUpsert !== "function") {
+    throw gwError("op_not_configured", 503);
+  }
+  const subject = reqId(p.google_sub, "invalid_google_subject");
+  const out = await deps.googleUpsert({
+    sub: subject,
+    email: String(p.email || ""),
+    name: String(p.name || ""),
+    picture: p.picture || null,
+  });
+  const user = out && out.user ? out.user : null;
+  if (!user || !(user.id || user.user_id)) {
+    throw gwError("google_session_storage_failed", 503);
+  }
+  return {
+    user: { ...user, user_id: String(user.user_id || user.id) },
+    is_new_user: Boolean(out.isNewGoogleAccount),
+  };
+};
+
+// worker_session_mint (2026-12-13 token bridge): GCloud front door
+// pehle apna JWT verify karta hai (app=vybed hi — dusre app ka
+// token wahi reject), phir service-key gateway se is verified
+// user ke liye Worker session mint karke proxied request par
+// lagata hai. Mint se pehle wahi checks: GCloud logout ka token
+// hash revoked na ho, user maujood + banned/suspended na ho,
+// google identity is user se linked ho. Sab fail ek hi 401
+// unauthorized — koi hint nahi. Minted token server se bahar
+// kabhi nahi jata (front door use header me lagata hai).
+HANDLERS.worker_session_mint = async (db, p, deps) => {
+  if (!deps || typeof deps.mintWorkerSession !== "function"
+      || !deps.sessionSecret) {
+    throw gwError("op_not_configured", 503);
+  }
+  const userId = String(p.user_id || "").trim();
+  const tokenHash = String(p.token_hash || "").trim().toLowerCase();
+  if (!userId || userId.length > 100
+      || !/^[a-f0-9]{64}$/.test(tokenHash)) {
+    throw gwError("unauthorized", 401);
+  }
+  const revoked = await db.prepare(
+    "SELECT 1 AS x FROM service_session_revocations WHERE token_hash=? LIMIT 1")
+    .bind(tokenHash).first().catch(() => null);
+  if (revoked) throw gwError("unauthorized", 401);
+  let row;
+  try {
+    row = await assertActive(db, userId);
+  } catch (_) {
+    throw gwError("unauthorized", 401);
+  }
+  const identity = await db.prepare(
+    "SELECT subject FROM user_auth_identities WHERE provider='google' AND user_id=? LIMIT 1")
+    .bind(userId).first().catch(() => null);
+  if (!identity && !userId.startsWith("g_")) {
+    throw gwError("unauthorized", 401);
+  }
+  const token = await deps.mintWorkerSession(
+    userId, row.display_name || userId);
+  if (!token) throw gwError("unauthorized", 401);
+  return {
+    token: String(token),
+    expires_at: Date.now() + 7 * 24 * 60 * 60 * 1000,
+  };
 };
 
 HANDLERS.auth_refresh_check = async (db, p) => {
