@@ -94,10 +94,20 @@ class _GiftMediaPreviewState extends State<GiftMediaPreview> {
     final key = widget.assetKey.trim().isNotEmpty ? '' : widget.videoKey.trim();
     if (key.isEmpty) return;
 
-    final controller = VideoPlayerController.networkUrl(
-      Uri.parse(widget.backend.fileUrl(key)),
-      httpHeaders: widget.backend.fileHeaders,
+    // Video from disk cache (2026-12-13 perf): downloaded once, then
+    // played from the phone. Network only as the fallback.
+    final cachedVideo = await MediaDiskCache.download(
+      area: MediaCacheArea.gift,
+      fileUrl: widget.backend.fileUrl(key),
+      headers: widget.backend.fileHeaders,
     );
+    if (!mounted) return;
+    final controller = cachedVideo != null
+        ? VideoPlayerController.file(cachedVideo)
+        : VideoPlayerController.networkUrl(
+            Uri.parse(widget.backend.fileUrl(key)),
+            httpHeaders: widget.backend.fileHeaders,
+          );
     _controller = controller;
     try {
       await controller.initialize();
@@ -146,6 +156,7 @@ class _GiftMediaPreviewState extends State<GiftMediaPreview> {
         return Image.file(
           cachedTile,
           fit: widget.fit,
+          cacheWidth: 256,
           errorBuilder: (_, __, ___) => _emojiFallback(),
         );
       }

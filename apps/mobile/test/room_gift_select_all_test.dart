@@ -86,7 +86,7 @@ void main() {
     final consumerEnd = source.indexOf('Future<void> _openRoomUserProfile', consumerStart);
     final consumer = source.substring(consumerStart, consumerEnd);
     // One round-trip for the whole batch, not one send per recipient.
-    expect(consumer, contains('final results = await Future.wait<bool>(['));
+    expect(consumer, contains('final resultsFuture = Future.wait<bool>(['));
     expect(
       consumer,
       contains('_sendGiftByDefinition(\n            gift,\n            id,\n            count: comboCount,\n            playEffect: false,\n            silent: true,\n            batchMode: true,'),

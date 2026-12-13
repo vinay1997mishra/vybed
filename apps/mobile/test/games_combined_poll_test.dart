@@ -234,15 +234,15 @@ void main() {
         File('lib/screens/greedy_girl_screen.dart').readAsStringSync();
     expect(
       greedyGirl,
-      contains('try {\n      round = await widget.state.backend.greedyGirlRound();'),
+      contains('try {\n          round = await widget.state.backend.greedyGirlRound();'),
     );
     expect(
       greedyGirl,
-      contains('try {\n      bets = await widget.state.backend.greedyGirlMyBets();'),
+      contains('try {\n          bets = await widget.state.backend.greedyGirlMyBets();'),
     );
     expect(
       greedyGirl,
-      contains('try {\n      history = await widget.state.backend.greedyGirlHistory();'),
+      contains('try {\n          history = await widget.state.backend.greedyGirlHistory();'),
     );
     expect(
       greedyGirl,

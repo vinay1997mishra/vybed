@@ -7,8 +7,8 @@
 //
 // Areas are separate dirs so one area's cleanup can never touch another:
 // gift tiles (gift_media), lamp / Wishing Well page media (lamp_media),
-// game art (game_media). Video / GLB gifts are NOT cached here — they
-// stay network-based, exactly as before.
+// game art (game_media). Video gifts ARE cached here too (2026-12-13
+// perf): downloaded once, then played from disk.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -33,6 +33,23 @@ class MediaDiskCache {
 
   static HttpClient? _sharedClient;
   static HttpClient get _client => _sharedClient ??= HttpClient();
+
+  // In-flight dedupe + in-memory path cache (2026-12-13 perf): many
+  // widgets asking for one URL share ONE download, and a file already
+  // known on disk shows on the first frame (no async empty flash).
+  static final Map<String, Future<File?>> _inFlight =
+      <String, Future<File?>>{};
+  static final Map<String, File> _knownFiles = <String, File>{};
+
+  static String _key(MediaCacheArea area, String url) =>
+      '${area.dirName}|$url';
+
+  /// Synchronous peek: the cached file when already known this run.
+  static File? peekCached({
+    required MediaCacheArea area,
+    required String fileUrl,
+  }) =>
+      _knownFiles[_key(area, fileUrl)];
 
   /// File name for a URL: FNV-1a (32-bit) hex of the full URL + the
   /// URL's extension. No new dependency (MD5 would need package:crypto);
@@ -68,7 +85,11 @@ class MediaDiskCache {
   }) async {
     try {
       final file = File('${(await _dirFor(area)).path}/${fileNameFor(fileUrl)}');
-      return await file.exists() ? file : null;
+      if (await file.exists()) {
+        _knownFiles[_key(area, fileUrl)] = file;
+        return file;
+      }
+      return null;
     } catch (_) {
       return null;
     }
@@ -79,6 +100,22 @@ class MediaDiskCache {
   /// the same file serves every later open. Null on any failure (the
   /// caller shows its emoji / placeholder fallback instead).
   static Future<File?> download({
+    required MediaCacheArea area,
+    required String fileUrl,
+    Map<String, String> headers = const {},
+  }) {
+    final key = _key(area, fileUrl);
+    final known = _knownFiles[key];
+    if (known != null) return Future<File?>.value(known);
+    final running = _inFlight[key];
+    if (running != null) return running;
+    final future = _downloadOnce(area: area, fileUrl: fileUrl, headers: headers)
+        .whenComplete(() => _inFlight.remove(key));
+    _inFlight[key] = future;
+    return future;
+  }
+
+  static Future<File?> _downloadOnce({
     required MediaCacheArea area,
     required String fileUrl,
     Map<String, String> headers = const {},
@@ -99,6 +136,7 @@ class MediaDiskCache {
       if (bytes.isEmpty) return null;
       final file = File('${dir.path}/${fileNameFor(fileUrl)}');
       await file.writeAsBytes(bytes, flush: true);
+      _knownFiles[_key(area, fileUrl)] = file;
       return file;
     } catch (_) {
       // A half-written file must never pass as cached: drop it so the
@@ -118,11 +156,24 @@ class MediaDiskCache {
     required Iterable<String> fileUrls,
     Map<String, String> headers = const {},
   }) async {
-    for (final url in fileUrls) {
-      final trimmed = url.trim();
-      if (trimmed.isEmpty) continue;
-      await download(area: area, fileUrl: trimmed, headers: headers);
+    // Parallel prefetch (2026-12-13 perf): up to 6 downloads at once
+    // instead of one-by-one; already-cached URLs skip the network.
+    final urls = fileUrls
+        .map((u) => u.trim())
+        .where((u) => u.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+    var next = 0;
+    Future<void> worker() async {
+      while (next < urls.length) {
+        final url = urls[next++];
+        await download(area: area, fileUrl: url, headers: headers);
+      }
     }
+
+    await Future.wait<void>([
+      for (var i = 0; i < 6 && i < urls.length; i++) worker(),
+    ]);
   }
 
   /// Deletes cached files whose URL is no longer in [keepUrls] (a gift
@@ -149,12 +200,15 @@ class MediaDiskCache {
   }
 
   /// Gift-box open: downloads the missing tile PNGs for [gifts] in the
-  /// background (SVGA is never prefetched — it plays on demand), then
-  /// deletes tiles of gifts that left the catalog. [tileUrlFor] maps a
-  /// gift row to its tile URL (empty = no tile art).
+  /// background, plus the effect media (video) of the first/popular
+  /// gifts so the first send plays from disk (2026-12-13 perf), then
+  /// deletes media of gifts that left the catalog. [tileUrlFor] maps a
+  /// gift row to its tile URL (empty = no tile art); [effectUrlFor]
+  /// maps to its video URL (empty = none).
   static Future<void> syncGiftTiles({
     required List<Map<String, dynamic>> gifts,
     required String Function(Map<String, dynamic> gift) tileUrlFor,
+    String Function(Map<String, dynamic> gift)? effectUrlFor,
     Map<String, String> headers = const {},
   }) async {
     final urls = <String>{};
@@ -162,8 +216,20 @@ class MediaDiskCache {
       final url = tileUrlFor(gift).trim();
       if (url.isNotEmpty) urls.add(url);
     }
-    await prefetch(area: MediaCacheArea.gift, fileUrls: urls, headers: headers);
-    await pruneRemoved(area: MediaCacheArea.gift, keepUrls: urls);
+    final effectUrls = <String>{};
+    if (effectUrlFor != null) {
+      for (final gift in gifts.take(24)) {
+        final url = effectUrlFor(gift).trim();
+        if (url.isNotEmpty) effectUrls.add(url);
+      }
+    }
+    await Future.wait<void>([
+      prefetch(area: MediaCacheArea.gift, fileUrls: urls, headers: headers),
+      prefetch(
+          area: MediaCacheArea.gift, fileUrls: effectUrls, headers: headers),
+    ]);
+    await pruneRemoved(
+        area: MediaCacheArea.gift, keepUrls: {...urls, ...effectUrls});
   }
 
   static const _lampMediaExtensions = <String>{
@@ -261,6 +327,7 @@ class _DiskCachedImageState extends State<DiskCachedImage> {
   @override
   void initState() {
     super.initState();
+    _file = MediaDiskCache.peekCached(area: widget.area, fileUrl: widget.fileUrl);
     unawaited(_load());
   }
 
@@ -268,7 +335,8 @@ class _DiskCachedImageState extends State<DiskCachedImage> {
   void didUpdateWidget(covariant DiskCachedImage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.fileUrl != widget.fileUrl || oldWidget.area != widget.area) {
-      _file = null;
+      _file =
+          MediaDiskCache.peekCached(area: widget.area, fileUrl: widget.fileUrl);
       unawaited(_load());
     }
   }
@@ -292,6 +360,10 @@ class _DiskCachedImageState extends State<DiskCachedImage> {
         fit: widget.fit,
         width: widget.width,
         height: widget.height,
+        // Decode at display size, not full size (2026-12-13 perf).
+        cacheWidth: widget.width != null && widget.width! > 0
+            ? (widget.width! * 2).round()
+            : 512,
         errorBuilder: (_, _, _) => widget.fallback,
       );
     }

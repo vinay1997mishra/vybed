@@ -46,6 +46,11 @@ enum H5Page {
 class H5Urls {
   const H5Urls._();
 
+  // Version-based cache (2026-12-13 perf): pages load with ?v=<this>
+  // instead of a fresh timestamp, so the WebView cache serves repeat
+  // opens instantly. Bump this when H5 pages change.
+  static const String h5Version = '2026-12-13-1';
+
   static String get base => decodeHidden(kHiddenAssetBaseFragments);
 
   /// Live GCloud game API (Cloud Run, public) + shared H5 bucket.
@@ -106,8 +111,7 @@ class H5Urls {
         page == H5Page.roomEventsBanners ||
         page == H5Page.roomEvents ||
         isGCloudPage(page)) {
-      final String t = DateTime.now().millisecondsSinceEpoch.toString();
-      return '$gcloudH5Base/${keyFor(page)}?t=$t';
+      return '$gcloudH5Base/${keyFor(page)}?v=$h5Version';
     }
     final String b = base;
     final String path = switch (page) {
@@ -127,11 +131,9 @@ class H5Urls {
       H5Page.unoLobby => '/uno-lobby.html',
       H5Page.uno => '/uno.html',
     };
-    // Fresh load every time: H5 lives on the backend (R2) and must update
-    // without a new APK. A timestamp makes each load a unique URL, so the
-    // WebView never serves a stale cached page (Vinay, 2026-12-03).
-    final String t = DateTime.now().millisecondsSinceEpoch.toString();
-    return '$b$path?t=$t';
+    // Version-based URL (2026-12-13 perf): same URL every open, so the
+    // WebView cache works; bump h5Version when the page changes.
+    return '$b$path?v=$h5Version';
   }
 
   static String titleFor(H5Page page) {
@@ -211,6 +213,21 @@ class H5WebView extends StatefulWidget {
 }
 
 class H5WebViewState extends State<H5WebView> {
+  // WebView warm-up (2026-12-13 perf): creating one throwaway
+  // controller early starts the WebView engine, so the first game
+  // page opens without the engine-start delay.
+  static WebViewController? _warmedController;
+  static void warmUp() {
+    if (_warmedController != null) return;
+    try {
+      _warmedController = WebViewController()
+        ..setJavaScriptMode(JavaScriptMode.unrestricted);
+      unawaited(_warmedController!.loadRequest(Uri.parse('about:blank')));
+    } catch (_) {
+      _warmedController = null;
+    }
+  }
+
   // Nullable: WebViewController() throws when no WebView platform is
   // registered (flutter test, or a device without a WebView). When it
   // is null, build() renders nothing and onLoadError has already told
@@ -454,7 +471,6 @@ class H5WebViewState extends State<H5WebView> {
       // a fake game — so callers must always pass a room.
       final bool isGame = H5Urls.isGCloudPage(widget.page);
       final String? token = BackendApi.sessionToken;
-      final String t = DateTime.now().millisecondsSinceEpoch.toString();
       final Map<String, String> extra = <String, String>{
         ...?widget.queryParams,
       };
@@ -477,7 +493,7 @@ class H5WebViewState extends State<H5WebView> {
         if (token != null && token.trim().isNotEmpty)
           'token': token.trim(),
         'api': isGame ? H5Urls.gcloudApiBase : BackendApi.origin,
-        't': t,
+        'v': H5Urls.h5Version,
         ...extra,
         // H5 fail-closed rule (2026-12-12): missing/invalid ?app= par
         // page koi request nahi bhejta. App hamesha apna sahi app
@@ -501,13 +517,12 @@ class H5WebViewState extends State<H5WebView> {
       return;
     }
     final String? token = BackendApi.sessionToken;
-    final String t = DateTime.now().millisecondsSinceEpoch.toString();
     final Uri signedUri = Uri.parse(signed);
     final Uri url = signedUri.replace(queryParameters: <String, String>{
       ...signedUri.queryParameters,
       if (token != null && token.trim().isNotEmpty)
         'token': token.trim(),
-      't': t,
+      'v': H5Urls.h5Version,
       ...?widget.queryParams,
       'app': BackendApi.appId,
     });

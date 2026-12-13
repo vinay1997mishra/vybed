@@ -52,7 +52,7 @@ void main() {
     // Fast combo (Mr. Wrong, 2026-12-07): the first bulk send goes out
     // in parallel too — all (gift x recipient) pairs in one Future.wait,
     // silent + batchMode, one summary for the whole send.
-    expect(consumer, contains('final results = await Future.wait<bool>(['));
+    expect(consumer, contains('final resultsFuture = Future.wait<bool>(['));
     expect(
       consumer,
       contains('_sendGiftByDefinition(\n            gift,\n            id,\n            count: comboCount,\n            playEffect: false,\n            silent: true,\n            batchMode: true,'),
