@@ -14,7 +14,7 @@ export const IMPLEMENTED_OPS = Object.freeze([
   "get_wallet", "get_history", "set_position",
   "get_treasury", "treasury_transfer", "treasury_withdraw", "sync_user_data", "sync_upsert",
   "gift_send", "game_bet", "game_payouts", "gift_history",
-  "event_batch_sync", "diamond_convert", "role_coins_transfer",
+  "event_batch_sync", "diamond_convert", "role_coins_transfer", "role_credential_set",
   "ludo_bet_charge", "ludo_bet_refund", "ludo_settle", "ludo_exchange",
   "ludo_tasks_get", "ludo_task_claim",
   "ludo_gudda_status", "owner_ludo_gudda_set",
@@ -1018,6 +1018,61 @@ HANDLERS.role_coins_transfer = async (db, p, deps) => {
   };
 };
 
+
+
+// role_credential_set (2026-12-13): GCloud route for the app's
+// POST /api/wallet/role-credential. Same rules/hash as the direct
+// Worker route: seller PIN 4 digits, merchant 6-32 chars, changing
+// an existing credential requires the old one. Hash only stored.
+HANDLERS.role_credential_set = async (db, p, deps) => {
+  const userId = reqId(p.user_id, "invalid_user");
+  const walletType = String(p.wallet_type || "").trim().toLowerCase();
+  if (walletType !== "coin_seller" && walletType !== "merchant") {
+    throw gwError("invalid_wallet_type", 400);
+  }
+  const credential = String(p.credential ?? "");
+  const valid = walletType === "coin_seller"
+    ? /^\d{4}$/.test(credential)
+    : credential.length >= 6 && credential.length <= 32;
+  if (!valid) {
+    throw gwError(walletType === "coin_seller"
+      ? "coin_seller_pin_must_be_4_digits" : "merchant_credential_invalid", 400);
+  }
+  await ensureSchema(db);
+  const user = await assertWalletUsable(db, userId);
+  if (String(user.role) !== walletType
+      && String(user.role) !== "platform_owner") {
+    throw gwError(walletType + "_role_required", 403);
+  }
+  const secret = String(deps?.sessionSecret ?? "");
+  const w = await db.prepare(
+    "SELECT credential_hash, status FROM role_wallets WHERE user_id=? AND wallet_type=?")
+    .bind(userId, walletType).first().catch(() => null);
+  if (w && String(w.status || "active") === "banned") {
+    throw gwError("role_wallet_banned", 403);
+  }
+  if (w?.credential_hash) {
+    const oldCredential = String(p.old_credential ?? "");
+    if (!oldCredential) throw gwError("old_credential_required", 403);
+    const oldHash = await sha256Hex(
+      secret + "|" + userId + "|" + walletType + "|" + oldCredential);
+    if (oldHash !== String(w.credential_hash)) {
+      throw gwError("invalid_wallet_credential", 403);
+    }
+  }
+  const hash = await sha256Hex(
+    secret + "|" + userId + "|" + walletType + "|" + credential);
+  const ts = nowMs();
+  await db.prepare(
+    `INSERT INTO role_wallets
+       (user_id,wallet_type,balance_coins,status,credential_hash,
+        created_at,updated_at) VALUES (?,?,0,'active',?,?,?)
+     ON CONFLICT(user_id,wallet_type) DO UPDATE SET
+       credential_hash=excluded.credential_hash,
+       updated_at=excluded.updated_at`)
+    .bind(userId, walletType, hash, ts, ts).run();
+  return { wallet_type: walletType, credential_set: true };
+};
 
 // Treasury (owner wallet) ops (2026-12-13): Mr. Wrong order —
 // owner wallet se asal coins ID par bhejo. Same tables/ledger as
