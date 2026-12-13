@@ -3072,7 +3072,18 @@ async function loadRoomSettingsState(db, roomId, viewerId) {
   const settings = { ...room };
   delete settings.lock_password_code;
   if (String(viewerId) === String(room.owner_user_id) && Number(room.locked) === 1) {
-    settings.lock_code = String(room.lock_password_code ?? "");
+    let lockCode = String(room.lock_password_code ?? "");
+    // 4-digit final (2026-12-13): purana 5-digit code owner ko dikhne
+    // se pehle hi naye 4-digit se badal do, taaki owner jo dekhe
+    // wahi password enter karne wale ko dalna pade.
+    if (!/^\d{4}$/.test(lockCode)) {
+      lockCode = randomFourDigitRoomCode();
+      await db.prepare(
+        "INSERT INTO room_settings (room_id,lock_password_code,lock_password_hash,updated_at) VALUES (?,?,?,?) ON CONFLICT(room_id) DO UPDATE SET lock_password_code=excluded.lock_password_code,lock_password_hash=excluded.lock_password_hash,updated_at=excluded.updated_at"
+      ).bind(roomId, lockCode, await sha256Hex(lockCode), now()).run();
+      settings.lock_password_set = 1;
+    }
+    settings.lock_code = lockCode;
   }
   // Room chat on/off is an owner feature flag, not a room row — it rides
   // with settings so the app learns chat was turned off in the same 3s
@@ -4330,13 +4341,14 @@ async function emailPasswordLogin(db,emailValue,passwordValue) {
   return String(row.user_id);
 }
 
-function randomFiveDigitRoomCode() {
+// Room lock password: automatic 4-digit (Mr. Wrong, 2026-12-13).
+function randomFourDigitRoomCode() {
   const values=new Uint32Array(1);
-  const limit=Math.floor(0x100000000 / 90000) * 90000;
+  const limit=Math.floor(0x100000000 / 9000) * 9000;
   do {
     crypto.getRandomValues(values);
   } while(values[0]>=limit);
-  return String(10000 + (values[0] % 90000));
+  return String(1000 + (values[0] % 9000));
 }
 
 const LUDO_COLORS = Object.freeze(["red", "green", "yellow", "blue"]);
@@ -9495,8 +9507,8 @@ async function handleApi(request, env, url) {
       let lockPasswordCode = String(priorLock?.lock_password_code ?? "");
       if (actorIsOwner) {
         if (locked === 1) {
-          if (Number(room.locked ?? 0) !== 1 || !lockPasswordHash || !/^\d{5}$/.test(lockPasswordCode)) {
-            lockPasswordCode = randomFiveDigitRoomCode();
+          if (Number(room.locked ?? 0) !== 1 || !lockPasswordHash || !/^\d{4}$/.test(lockPasswordCode)) {
+            lockPasswordCode = randomFourDigitRoomCode();
             lockPasswordHash = await sha256Hex(lockPasswordCode);
           }
         } else {
