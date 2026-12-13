@@ -1564,7 +1564,7 @@ async function globalBannerFeed(db, ts = now()) {
 // Resolve the visual bundle configured for each VIP level. Asset references
 // point at the same live catalog used by Store purchases, so Owner edits flow to
 // the app without shipping another APK.
-async function vipVisualsForLevel(db, level, catalogSnapshot = null) {
+export async function vipVisualsForLevel(db, level, catalogSnapshot = null) {
   const vipLevel = Math.max(0, Math.min(18, Number(level) || 0));
   if (vipLevel < 1) return {};
   let row = null;
@@ -1614,9 +1614,13 @@ async function vipVisualsForLevel(db, level, catalogSnapshot = null) {
     frame: find(config.frame_id, "frame") ?? frameVisualById(config.frame_id) ?? frameVisualForVipLevel(vipLevel),
     chat_box: find(config.chat_box_id, "bubble") ?? bubbleVisualForVipLevel(vipLevel),
     entry_effect: find(config.entry_effect_id || config.entry_id, "entry") ?? entryEffectVisualForVipLevel(vipLevel),
-    vip_banner: find(config.vip_banner_id, "banner"),
+    // Banner / mini-profile fall back to the level's own art when the
+    // Owner has not configured one: scenic banner art exists for
+    // VIP1-4, profile-card still art for VIP4-18. Levels without art
+    // stay null instead of pointing at a missing asset.
+    vip_banner: find(config.vip_banner_id, "banner") ?? scenicBannerVisualForVipLevel(vipLevel),
     vehicle_entry: find(config.vehicle_entry_id, "vehicle") ?? vehicleVisualForVipLevel(vipLevel),
-    mini_profile_panel: find(config.mini_profile_panel_id, "profile_card"),
+    mini_profile_panel: find(config.mini_profile_panel_id, "profile_card") ?? profileCardAnimVisualForVipLevel(vipLevel),
     vip_tag: tagVisualForVipLevel(vipLevel),
     vip_medal: medalVisualForVipLevel(vipLevel),
     vip_scenic_banner: scenicBannerVisualForVipLevel(vipLevel),
