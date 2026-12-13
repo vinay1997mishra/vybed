@@ -4,14 +4,15 @@
 // exactly one app; any other app id (header or body) is rejected, so data
 // can never cross apps. Money/write ops require an idempotency_key and
 // dedupe server-side: a replay returns the ORIGINAL result and moves
-// nothing. Treasury ops stay blocked (real balance pending; the stored
-// sentinel must never be treated as money).
+// nothing. Treasury ops move the REAL owner_treasury balance only;
+// a missing/sentinel row fails closed, never treated as money.
 
 const APP_ID = "vybed";
 
 export const IMPLEMENTED_OPS = Object.freeze([
   // wallet / money
-  "get_wallet", "get_history", "set_position", "sync_user_data", "sync_upsert",
+  "get_wallet", "get_history", "set_position",
+  "get_treasury", "treasury_transfer", "treasury_withdraw", "sync_user_data", "sync_upsert",
   "gift_send", "game_bet", "game_payouts", "gift_history",
   "event_batch_sync", "diamond_convert", "role_coins_transfer",
   "ludo_bet_charge", "ludo_bet_refund", "ludo_settle", "ludo_exchange",
@@ -57,7 +58,6 @@ export const IMPLEMENTED_OPS = Object.freeze([
 // ambiguous or the amount/rate is undecided, so they fail closed with
 // 503 op_not_configured instead of guessing money behaviour.
 export const FAIL_CLOSED_OPS = Object.freeze([
-  "get_treasury", "treasury_transfer", "treasury_withdraw",
   "auth_google_upsert", "inbox_activity", "inbox_activity_read",
   "room_themes", "rocket_reward_claim",
   "room_theme_purchase", "lucky_pouch_create", "lucky_pouch_claim",
@@ -1017,6 +1017,133 @@ HANDLERS.role_coins_transfer = async (db, p, deps) => {
     coins_bonus: Number(out.coins_bonus || 0),
   };
 };
+
+
+// Treasury (owner wallet) ops (2026-12-13): Mr. Wrong order —
+// owner wallet se asal coins ID par bhejo. Same tables/ledger as
+// the Owner Panel treasury send (owner_api.js), one place: debit
+// owner_treasury + credit the chosen wallet (normal / coin_seller /
+// merchant) + both ledger rows in ONE gated batch. Insufficient
+// treasury or wallet balance fails closed 409, nothing moves.
+// Idempotency: generic claim wrapper (MONEY_OPS). A missing or
+// sentinel treasury row is never money -> 503.
+const TREASURY_WALLET = { normal: null, coinseller: "coin_seller",
+  coin_seller: "coin_seller", merchant: "merchant" };
+async function treasuryRow(db) {
+  const t = await db.prepare(
+    "SELECT balance, updated_at FROM owner_treasury WHERE id='main'")
+    .first().catch(() => null);
+  const bal = Number(t?.balance);
+  if (!t || !Number.isSafeInteger(bal) || bal < 0
+      || bal >= TREASURY_SENTINEL_MIN) {
+    throw gwError("treasury_balance_pending", 503);
+  }
+  return { balance: bal, updated_at: t.updated_at ?? null };
+}
+HANDLERS.get_treasury = async (db) => {
+  await ensureSchema(db);
+  return { treasury: await treasuryRow(db) };
+};
+async function treasuryMove(db, p, direction) {
+  const userId = reqId(direction === "send" ? p.to_user_id : p.from_user_id,
+    "invalid_user");
+  const amount = reqInt(p.amount, "invalid_amount", 1);
+  const rawType = String(p.wallet_type || "normal").trim().toLowerCase();
+  if (!(rawType in TREASURY_WALLET)) throw gwError("invalid_wallet_type", 400);
+  const roleType = TREASURY_WALLET[rawType];
+  await ensureSchema(db);
+  const user = await assertWalletUsable(db, userId);
+  if (roleType && String(user.role) !== roleType
+      && String(user.role) !== "platform_owner") {
+    throw gwError(roleType + "_role_required", 403);
+  }
+  await treasuryRow(db);
+  const ts = nowMs();
+  const actor = String(p.actor || "gateway").slice(0, 100);
+  const ref = crypto.randomUUID();
+  const sign = direction === "send" ? 1 : -1;
+  const stmts = [];
+  if (direction === "send") {
+    stmts.push(db.prepare(
+      `UPDATE owner_treasury SET balance=balance-?, updated_at=?
+       WHERE id='main' AND balance>=? AND balance<?`)
+      .bind(amount, ts, amount, TREASURY_SENTINEL_MIN));
+  } else if (roleType) {
+    stmts.push(db.prepare(
+      `UPDATE role_wallets SET balance_coins=balance_coins-?, updated_at=?
+       WHERE user_id=? AND wallet_type=? AND balance_coins>=?
+         AND status='active'`)
+      .bind(amount, ts, userId, roleType, amount));
+  } else {
+    stmts.push(db.prepare(
+      `UPDATE users SET coins=coins-?, updated_at=?
+       WHERE id=? AND coins>=?`).bind(amount, ts, userId, amount));
+  }
+  if (direction === "send" && roleType) {
+    stmts.push(db.prepare(
+      `INSERT INTO role_wallets
+         (user_id,wallet_type,balance_coins,status,credential_hash,
+          created_at,updated_at)
+       SELECT ?,?,?,'active',NULL,?,? WHERE changes()=1
+       ON CONFLICT(user_id,wallet_type) DO UPDATE SET
+         balance_coins=role_wallets.balance_coins+excluded.balance_coins,
+         updated_at=excluded.updated_at`)
+      .bind(userId, roleType, amount, ts, ts));
+  } else if (direction === "send") {
+    stmts.push(db.prepare(
+      `UPDATE users SET coins=coins+?, updated_at=?
+       WHERE id=? AND changes()=1`).bind(amount, ts, userId));
+  } else {
+    stmts.push(db.prepare(
+      `UPDATE owner_treasury SET balance=balance+?, updated_at=?
+       WHERE id='main' AND balance<? AND changes()=1`)
+      .bind(amount, ts, TREASURY_SENTINEL_MIN));
+  }
+  stmts.push(db.prepare(
+    `INSERT INTO owner_treasury_ledger
+       (id,amount,balance_after,kind,target_user_id,actor_id,note,created_at)
+     SELECT ?,?,(SELECT balance FROM owner_treasury WHERE id='main'),
+       ?,?,?,?,? WHERE changes()=1`)
+    .bind(ref, -sign * amount,
+      direction === "send" ? "send_to_user" : "withdraw_from_user",
+      userId, actor, rawType, ts));
+  if (roleType) {
+    stmts.push(db.prepare(
+      `INSERT INTO role_wallet_ledger
+         (id,user_id,wallet_type,kind,coin_amount,coin_balance_after,
+          counterparty_user_id,reference_id,created_at)
+       SELECT ?,?,?,?,?,(SELECT balance_coins FROM role_wallets
+         WHERE user_id=? AND wallet_type=?),NULL,?,? WHERE changes()=1`)
+      .bind(crypto.randomUUID(), userId, roleType,
+        direction === "send" ? "treasury_received" : "treasury_withdrawn",
+        sign * amount, userId, roleType, ref, ts));
+  } else {
+    stmts.push(db.prepare(
+      `INSERT INTO wallet_ledger
+         (id,user_id,kind,amount,balance_after,reference_id,created_at)
+       SELECT ?,u.id,'owner_treasury',?,u.coins,?,? FROM users u
+       WHERE u.id=? AND changes()=1`)
+      .bind(crypto.randomUUID(), sign * amount, ref, ts, userId));
+  }
+  const results = await db.batch(stmts);
+  if (Number(results?.[0]?.meta?.changes ?? 0) !== 1) {
+    throw gwError(direction === "send"
+      ? "insufficient_treasury_balance" : "insufficient_wallet_balance", 409);
+  }
+  const after = await userRow(db, userId);
+  let walletBalance = Number(after?.coins || 0);
+  if (roleType) {
+    const w = await db.prepare(
+      "SELECT balance_coins FROM role_wallets WHERE user_id=? AND wallet_type=?")
+      .bind(userId, roleType).first();
+    walletBalance = Number(w?.balance_coins || 0);
+  }
+  return { treasury_balance: (await treasuryRow(db)).balance,
+    wallet_balance: walletBalance,
+    diamonds: Number(after?.diamonds || 0), history_id: ref };
+}
+HANDLERS.treasury_transfer = (db, p) => treasuryMove(db, p, "send");
+HANDLERS.treasury_withdraw = (db, p) => treasuryMove(db, p, "withdraw");
 
 // Ludo tasks: rewards decided by Mr. Wrong (tasks.js catalog). Recharge
 // tasks have no verified recharge data here, so they stay unclaimable;

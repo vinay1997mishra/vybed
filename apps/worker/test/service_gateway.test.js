@@ -134,7 +134,8 @@ class FakeDb {
       const row = this.offers.get(userId);
       return row && row.order_id === orderId && row.status === "pending";
     };
-    if (sql.startsWith("UPDATE users SET coins=coins+?")) {
+    if (sql.startsWith("UPDATE users SET coins=coins+?")
+        && !sql.includes("changes()=1")) {
       const u = this.users.get(b[2]);
       if (!u || !pendingOffer(b[2], b[5])) return ok(0);
       u.coins += b[0];
@@ -182,7 +183,7 @@ class FakeDb {
       this.guddaOverrides.set(b[0], b[1]);
       return ok();
     }
-    if (sql.includes("FROM users WHERE id=?")) {
+    if (sql.startsWith("SELECT") && sql.includes("FROM users WHERE id=?")) {
       const u = this.users.get(b[0]);
       return u ? { ...u } : null;
     }
@@ -206,6 +207,30 @@ class FakeDb {
       if (!w || w.balance_coins !== b[3]) return ok(0);
       w.balance_coins = 0; return ok();
     }
+    if (sql.startsWith("UPDATE owner_treasury SET balance=balance-?")) {
+      if (!this.treasury || this.treasury.balance < b[2]
+          || !(this.treasury.balance < b[3])) return ok(0);
+      this.treasury.balance -= b[0]; return ok();
+    }
+    if (sql.startsWith("UPDATE users SET coins=coins+?")) {
+      const u = this.users.get(b[2]); if (!u) return ok(0);
+      u.coins += b[0]; return ok();
+    }
+    if (sql.startsWith("UPDATE users SET coins=coins-?,")) {
+      const u = this.users.get(b[2]);
+      if (!u || u.coins < b[3]) return ok(0);
+      u.coins -= b[0]; return ok();
+    }
+    if (sql.startsWith("UPDATE role_wallets SET balance_coins=balance_coins-?")) {
+      const w = this.roleWallets.get(`${b[2]}:${b[3]}`);
+      if (!w || w.balance_coins < b[4] || w.status !== "active") return ok(0);
+      w.balance_coins -= b[0]; return ok();
+    }
+    if (sql.startsWith("SELECT balance_coins FROM role_wallets")) {
+      const w = this.roleWallets.get(`${b[0]}:${b[1]}`);
+      return w ? { balance_coins: w.balance_coins } : null;
+    }
+    if (sql.startsWith("INSERT INTO wallet_ledger")) return ok();
     if (sql.startsWith("UPDATE owner_treasury SET balance=balance+?")) {
       if (!this.treasury || !(this.treasury.balance < b[2])) return ok(0);
       this.treasury.balance += b[0]; return ok();
@@ -219,8 +244,11 @@ class FakeDb {
     }
     if (sql.startsWith("INSERT INTO role_wallets")) {
       const k = `${b[0]}:${b[1]}`;
+      const credit = sql.includes("excluded.balance_coins") ? b[2] : 0;
       if (!this.roleWallets.has(k)) {
-        this.roleWallets.set(k, { balance_coins: 0, status: "active" });
+        this.roleWallets.set(k, { balance_coins: credit, status: "active" });
+      } else {
+        this.roleWallets.get(k).balance_coins += credit;
       }
       return ok();
     }
@@ -387,7 +415,8 @@ test("unknown op and fail-closed ops", async () => {
   let res = await handleServiceGateway(req({ op: "nope" }), env(db));
   assert.equal(res.status, 400);
   res = await handleServiceGateway(
-    req({ op: "treasury_transfer", idempotency_key: "k1" }), env(db));
+    req({ op: "treasury_transfer", to_user_id: "u1", amount: 100,
+      wallet_type: "normal", idempotency_key: "k1" }), env(db));
   assert.equal(res.status, 503);
   assert.equal((await res.json()).error, "treasury_balance_pending");
   res = await handleServiceGateway(req({ op: "store_purchase", idempotency_key: "k2" }), env(db));
@@ -469,8 +498,8 @@ test("ludo_exchange fixed rate, one way, duplicate-safe", async () => {
 test("op coverage lists are disjoint, exact counts, full contract", () => {
   const impl = new Set(IMPLEMENTED_OPS);
   for (const op of FAIL_CLOSED_OPS) assert.equal(impl.has(op), false, op);
-  assert.equal(IMPLEMENTED_OPS.length, 97);
-  assert.equal(FAIL_CLOSED_OPS.length, 38);
+  assert.equal(IMPLEMENTED_OPS.length, 100);
+  assert.equal(FAIL_CLOSED_OPS.length, 35);
   assert.equal(impl.size + FAIL_CLOSED_OPS.length, 135);
 });
 
@@ -875,4 +904,61 @@ test("role_coins_transfer uses injected orchestration, maps balances", async () 
   }), env(db), deps);
   assert.equal(res.status, 400);
   assert.equal(seen.length, 1);
+});
+
+test("treasury send/withdraw watched: exact delta, replay, net zero", async () => {
+  const db = new FakeDb();
+  db.treasury = { balance: 100000 };
+  let res = await handleServiceGateway(req({ op: "get_treasury" }), env(db));
+  assert.equal((await res.json()).treasury.balance, 100000);
+  const send = { op: "treasury_transfer", to_user_id: "u1", amount: 100,
+    wallet_type: "normal", actor: "owner", idempotency_key: "ts-1" };
+  res = await handleServiceGateway(req(send), env(db));
+  assert.equal(res.status, 200);
+  let body = await res.json();
+  assert.equal(body.treasury_balance, 99900);
+  assert.equal(body.wallet_balance, 1100);
+  res = await handleServiceGateway(req(send), env(db));
+  body = await res.json();
+  assert.equal(body.duplicate, true);
+  assert.equal(db.treasury.balance, 99900);
+  assert.equal(db.users.get("u1").coins, 1100);
+  const wd = { op: "treasury_withdraw", from_user_id: "u1", amount: 100,
+    wallet_type: "normal", actor: "owner", idempotency_key: "tw-1" };
+  res = await handleServiceGateway(req(wd), env(db));
+  body = await res.json();
+  assert.equal(body.treasury_balance, 100000);
+  assert.equal(body.wallet_balance, 1000);
+  res = await handleServiceGateway(req(wd), env(db));
+  assert.equal((await res.json()).duplicate, true);
+  assert.equal(db.treasury.balance, 100000);
+  // Insufficient treasury: fail closed, kuch nahi hilta.
+  res = await handleServiceGateway(req({ ...send, amount: 200000,
+    idempotency_key: "ts-2" }), env(db));
+  assert.equal(res.status, 409);
+  assert.equal(db.users.get("u1").coins, 1000);
+});
+
+test("treasury role wallet send/withdraw + role required", async () => {
+  const db = new FakeDb();
+  db.treasury = { balance: 50000 };
+  let res = await handleServiceGateway(req({
+    op: "treasury_transfer", to_user_id: "u1", amount: 100,
+    wallet_type: "coinseller", idempotency_key: "tr-0",
+  }), env(db));
+  assert.equal(res.status, 403); // u1 abhi seller nahi
+  db.users.get("u1").role = "coin_seller";
+  res = await handleServiceGateway(req({
+    op: "treasury_transfer", to_user_id: "u1", amount: 100,
+    wallet_type: "coinseller", idempotency_key: "tr-1",
+  }), env(db));
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).wallet_balance, 100);
+  assert.equal(db.treasury.balance, 49900);
+  res = await handleServiceGateway(req({
+    op: "treasury_withdraw", from_user_id: "u1", amount: 100,
+    wallet_type: "coinseller", idempotency_key: "tr-2",
+  }), env(db));
+  assert.equal((await res.json()).wallet_balance, 0);
+  assert.equal(db.treasury.balance, 50000);
 });
