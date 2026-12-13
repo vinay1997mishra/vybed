@@ -995,6 +995,38 @@ async function audit(db, actor, action, targetType, targetId, summary = "") {
   ).bind(id(), actor.type, actor.id, action, targetType, String(targetId ?? ""), String(summary ?? "").slice(0, 300), now()).run();
 }
 
+// Idempotency for wallet adjust + treasury add/deduct (2026-12-13):
+// same table/pattern as treasury send — panel sends one key per
+// click, a replay returns the stored result with duplicate:true
+// instead of deducting/crediting twice. Keys are namespaced by the
+// caller so different actions never collide.
+async function claimIdempotency(db, key, actorId, targetId, amount, ts) {
+  if (!key) return null;
+  const prior = await db.prepare(
+    "SELECT result_json,created_at FROM owner_treasury_idempotency WHERE idempotency_key=?"
+  ).bind(key).first();
+  if (prior?.result_json) {
+    try { return { duplicate: true, ...JSON.parse(String(prior.result_json)) }; } catch (_) {}
+  }
+  if (prior && ts - Number(prior.created_at ?? 0) < 60000) {
+    return { inProgress: true };
+  }
+  await db.prepare(
+    "INSERT OR REPLACE INTO owner_treasury_idempotency(idempotency_key,actor_id,target_user_id,amount,created_at) VALUES(?,?,?,?,?)"
+  ).bind(key, actorId, targetId, amount, ts).run();
+  return null;
+}
+async function completeIdempotency(db, key, response) {
+  if (!key) return;
+  await db.prepare(
+    "UPDATE owner_treasury_idempotency SET result_json=? WHERE idempotency_key=?"
+  ).bind(JSON.stringify(response), key).run();
+}
+async function releaseIdempotency(db, key) {
+  if (!key) return;
+  await db.prepare("DELETE FROM owner_treasury_idempotency WHERE idempotency_key=?").bind(key).run();
+}
+
 async function getUserDetails(db, userId) {
   const user = await db.prepare(
     `SELECT u.id, u.public_id, u.display_name, u.role, u.coins, u.diamonds, u.vip_level, u.avatar_key, u.created_at, u.updated_at,
@@ -1930,6 +1962,14 @@ async function handleUsers(request, db, actor, url, parts) {
     if (!current) return json({ok:false,error:"not_found"},{status:404});
 
     const ts=now();
+    const idemKey=String(body.idempotency_key ?? "").trim()
+      ? "wallet-adjust:"+String(body.idempotency_key).trim() : "";
+    const idemPrior=await claimIdempotency(db,idemKey,actor.id,userId,
+      changesRole ? rawRoleDelta : rawCoinDelta,ts);
+    if(idemPrior?.duplicate) return json({ok:true,...idemPrior});
+    if(idemPrior?.inProgress){
+      return json({ok:false,error:"duplicate_wallet_adjust_in_progress"},{status:409});
+    }
     if(hasRoleType){
       try{
         let roleWallet;
@@ -1953,8 +1993,11 @@ async function handleUsers(request, db, actor, url, parts) {
         }
         await audit(db,actor,"role_wallet_adjustment","user",userId,
           `wallet=${walletType}; coins=${rawRoleDelta}; banned=${body.role_wallet_banned===true}`);
-        return json({ok:true,role_wallet:roleWallet});
+        const roleResponse={role_wallet:roleWallet};
+        await completeIdempotency(db,idemKey,roleResponse);
+        return json({ok:true,...roleResponse});
       }catch(error){
+        await releaseIdempotency(db,idemKey);
         return json({ok:false,error:String(error?.message ?? error)},{status:400});
       }
     }
@@ -1990,6 +2033,7 @@ async function handleUsers(request, db, actor, url, parts) {
         ).bind(id(), -rawCoinDelta, userId, actor.id, "", ts),
       ]);
       if (Number(batchResults?.[0]?.meta?.changes ?? 0) !== 1) {
+        await releaseIdempotency(db,idemKey);
         return json({ok:false,error:"insufficient_treasury_balance"},{status:409});
       }
       const treasuryRow = await db.prepare("SELECT balance FROM owner_treasury WHERE id = 'main'").first();
@@ -1999,6 +2043,7 @@ async function handleUsers(request, db, actor, url, parts) {
         "UPDATE users SET coins=coins+?,diamonds=diamonds+?,updated_at=? WHERE id=? AND coins+?>=0 AND diamonds+?>=0"
       ).bind(rawCoinDelta,rawDiamondDelta,ts,userId,rawCoinDelta,rawDiamondDelta).run();
       if (Number(updated.meta?.changes ?? 0) !== 1) {
+        await releaseIdempotency(db,idemKey);
         return json({ok:false,error:"invalid_balance_change"},{status:400});
       }
     }
@@ -2010,9 +2055,18 @@ async function handleUsers(request, db, actor, url, parts) {
         "INSERT INTO wallet_ledger(id,user_id,kind,amount,balance_after,reference_id,created_at) VALUES(?,?,'owner_adjustment',?,?,?,?)"
       ).bind(id(),userId,rawCoinDelta,coinsAfter,actor.id,ts).run();
     }
+    // Diamond adjust ledger row (2026-12-13): pehle sirf audit banta
+    // tha, per-user diamond history ledger me dikhti hi nahi thi.
+    if(rawDiamondDelta!==0){
+      await db.prepare(
+        "INSERT INTO wallet_ledger(id,user_id,kind,amount,balance_after,reference_id,created_at) VALUES(?,?,'owner_diamond_adjustment',?,?,?,?)"
+      ).bind(id(),userId,rawDiamondDelta,diamondsAfter,actor.id,ts).run();
+    }
     await audit(db,actor,"user_wallet_adjustment","user",userId,
       `coins=${rawCoinDelta}; diamonds=${rawDiamondDelta}` + (treasuryAfter == null ? "" : `; treasury_after=${treasuryAfter}`));
-    return json({ok:true,coins:coinsAfter,diamonds:diamondsAfter, ...(treasuryAfter == null ? {} : {treasury_balance: treasuryAfter})});
+    const adjustResponse={coins:coinsAfter,diamonds:diamondsAfter, ...(treasuryAfter == null ? {} : {treasury_balance: treasuryAfter})};
+    await completeIdempotency(db,idemKey,adjustResponse);
+    return json({ok:true,...adjustResponse});
   }
 
   if (parts[4] === "moderation" && request.method === "POST") {
@@ -3319,9 +3373,20 @@ async function handleTreasury(request, db, actor) {
 
   if (action === "add" || action === "deduct") {
     if (actor.type !== "owner") return json({ ok: false, error: "owner_only" }, { status: 403 });
+    const idemKey = String(body.idempotency_key ?? "").trim()
+      ? "treasury-" + action + ":" + String(body.idempotency_key).trim() : "";
+    const idemPrior = await claimIdempotency(db, idemKey, actor.id, "main",
+      action === "add" ? amount : -amount, ts);
+    if (idemPrior?.duplicate) return json({ ok: true, ...idemPrior });
+    if (idemPrior?.inProgress) {
+      return json({ ok: false, error: "duplicate_treasury_adjust_in_progress" }, { status: 409 });
+    }
     const delta = action === "add" ? amount : -amount;
     const next = balance + delta;
-    if (!Number.isSafeInteger(next) || next < 0) return json({ ok: false, error: "invalid_treasury_balance" }, { status: 400 });
+    if (!Number.isSafeInteger(next) || next < 0) {
+      await releaseIdempotency(db, idemKey);
+      return json({ ok: false, error: "invalid_treasury_balance" }, { status: 400 });
+    }
     // Relative update (audit 2026-11-20: the old absolute SET from a
     // stale read lost concurrent top-ups/deducts). The deduct is guarded
     // by the funds check, so two concurrent deducts cannot overdraw.
@@ -3329,6 +3394,7 @@ async function handleTreasury(request, db, actor) {
       "UPDATE owner_treasury SET balance = balance + ?, updated_at = ? WHERE id = 'main' AND balance + ? >= 0"
     ).bind(delta, ts, delta).run();
     if (Number(updated.meta?.changes ?? 0) !== 1) {
+      await releaseIdempotency(db, idemKey);
       return json({ ok: false, error: "invalid_treasury_balance" }, { status: 400 });
     }
     const afterRow = await db.prepare("SELECT balance FROM owner_treasury WHERE id = 'main'").first();
@@ -3336,6 +3402,7 @@ async function handleTreasury(request, db, actor) {
     await db.prepare("INSERT INTO owner_treasury_ledger (id, amount, balance_after, kind, target_user_id, actor_id, note, created_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?)")
       .bind(id(), delta, balanceAfter, action === "add" ? "owner_topup" : "owner_deduct", actor.id, note, ts).run();
     await audit(db, actor, action === "add" ? "treasury_add" : "treasury_deduct", "treasury", "main", `amount=${amount}`);
+    await completeIdempotency(db, idemKey, { balance: balanceAfter });
     return json({ ok: true, balance: balanceAfter });
   }
 

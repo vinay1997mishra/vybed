@@ -346,3 +346,61 @@ test("Coin rate save and read work, staff without the edit permission cannot sav
   });
   assert.equal(denied.status, 403);
 });
+
+// ---- Idempotency + diamond ledger (2026-12-13) ----
+
+test("Wallet adjust replay with same key does not deduct twice", async () => {
+  const { db, call } = await setup();
+  await makeUser(db, "u1", 1000, 100);
+  const body = { coin_delta: -100, diamond_delta: -10, idempotency_key: "k-adjust-1" };
+  const first = await call("/api/owner/users/u1/wallet", { method: "POST", token: OWNER_TOKEN, body });
+  assert.equal(first.status, 200);
+  assert.deepEqual([first.body.coins, first.body.diamonds], [900, 90]);
+  const replay = await call("/api/owner/users/u1/wallet", { method: "POST", token: OWNER_TOKEN, body });
+  assert.equal(replay.status, 200);
+  assert.equal(replay.body.duplicate, true);
+  assert.deepEqual([replay.body.coins, replay.body.diamonds], [900, 90]);
+  assert.deepEqual(await userCoins(db, "u1"), { coins: 900, diamonds: 90 });
+  // Diamond adjust ledger row + per-user history me dikhe.
+  const dLedger = await db.prepare(
+    "SELECT kind, amount, balance_after FROM wallet_ledger WHERE user_id='u1' AND kind='owner_diamond_adjustment'"
+  ).all();
+  assert.deepEqual(dLedger.results.map((r) => [r.kind, r.amount, r.balance_after]),
+    [["owner_diamond_adjustment", -10, 90]]);
+  const detail = await call("/api/owner/users/u1", { token: OWNER_TOKEN });
+  assert.equal(detail.status, 200);
+  assert.ok((detail.body.user?.wallet_ledger ?? detail.body.wallet_ledger ?? [])
+    .some((r) => r.kind === "owner_diamond_adjustment"));
+});
+
+test("Role wallet adjust replay with same key does not deduct twice", async () => {
+  const { db, call } = await setup();
+  await makeUser(db, "u1", 0, 0, "coin_seller");
+  const body = { role_wallet_type: "coin_seller", role_coin_delta: 500, idempotency_key: "k-role-1" };
+  const first = await call("/api/owner/users/u1/wallet", { method: "POST", token: OWNER_TOKEN, body });
+  assert.equal(first.status, 200);
+  assert.equal(first.body.role_wallet.balance_coins, 500);
+  const replay = await call("/api/owner/users/u1/wallet", { method: "POST", token: OWNER_TOKEN, body });
+  assert.equal(replay.status, 200);
+  assert.equal(replay.body.duplicate, true);
+  const row = await db.prepare(
+    "SELECT balance_coins FROM role_wallets WHERE user_id='u1' AND wallet_type='coin_seller'"
+  ).first();
+  assert.equal(Number(row.balance_coins), 500);
+});
+
+test("Treasury add/deduct replay with same key does not move twice", async () => {
+  const { db, call } = await setup();
+  const add = { action: "add", amount: 1000, idempotency_key: "k-tadd-1" };
+  const first = await call("/api/owner/treasury", { method: "POST", token: OWNER_TOKEN, body: add });
+  assert.equal(first.body.balance, 1000);
+  const replay = await call("/api/owner/treasury", { method: "POST", token: OWNER_TOKEN, body: add });
+  assert.equal(replay.body.duplicate, true);
+  assert.equal(await treasuryBalance(db), 1000);
+  const deduct = { action: "deduct", amount: 400, idempotency_key: "k-tded-1" };
+  const dFirst = await call("/api/owner/treasury", { method: "POST", token: OWNER_TOKEN, body: deduct });
+  assert.equal(dFirst.body.balance, 600);
+  const dReplay = await call("/api/owner/treasury", { method: "POST", token: OWNER_TOKEN, body: deduct });
+  assert.equal(dReplay.body.duplicate, true);
+  assert.equal(await treasuryBalance(db), 600);
+});

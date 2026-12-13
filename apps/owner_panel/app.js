@@ -365,6 +365,10 @@ async function apiBlob(path){
   return res.blob();
 }
 function esc(v){return String(v??"").replace(/[&<>'"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","'":"&#39;","\"":"&quot;"}[c]));}
+function idemKey(){return crypto.randomUUID?crypto.randomUUID():"k-"+Date.now()+"-"+Math.random().toString(36).slice(2);}
+// Padded legacy ID display strip (2026-12-13): internal/public ID
+// bina leading 0 dikhe, stored value nahi badalta.
+function dispId(v){const s=String(v??"").trim();return /^\d+$/.test(s)?(s.replace(/^0+(?=\d)/,"")):s;}
 function num(v){return Number(v||0).toLocaleString();}
 function time(v){if(!v)return "—";return new Date(Number(v)).toLocaleString();}
 function duration(v){const ms=Math.max(0,Number(v||0));const total=Math.floor(ms/1000);const h=Math.floor(total/3600);const m=Math.floor((total%3600)/60);const sec=total%60;return h>0?`${h}h ${m}m`:m>0?`${m}m ${sec}s`:`${sec}s`;}
@@ -586,7 +590,7 @@ async function loadOverview(){
   $("#overviewAudit").innerHTML=(d.audit||[]).length?(d.audit||[]).map(a=>`<div class="item-card"><div class="item-title">${esc(a.action.replaceAll('_',' '))}</div><div class="item-meta">${esc(a.target_type)} ${esc(a.target_id)} · ${esc(a.summary||'')}<br>${time(a.created_at)}</div></div>`).join(""):empty("No owner activity yet");
 }
 
-async function loadUsers(){if(!can("users.search"))return;const q=$("#userSearch").value.trim();const d=await api("/api/owner/users?q="+encodeURIComponent(q));$("#userList").innerHTML=(d.users||[]).length?d.users.map(u=>`<div class="item-card"><div class="item-main"><div><div class="item-title">${esc(u.display_name||'Unnamed user')} <span class="pill ${u.status==='banned'?'banned':'active'}">${esc(u.status)}</span></div><div class="item-meta">Public ID ${esc(u.public_id||'—')} · Internal ${esc(u.id)} · ${esc(u.role)} · VIP ${num(u.vip_level)}<br>${num(u.coins)} coins · ${num(u.diamonds)} diamonds</div></div><div class="item-actions"><button class="secondary mini" data-user-open="${esc(u.id)}">Manage</button></div></div></div>`).join(""):empty("No matching users");$$('[data-user-open]').forEach(b=>b.onclick=()=>openUser(b.dataset.userOpen));}
+async function loadUsers(){if(!can("users.search"))return;const q=$("#userSearch").value.trim();const d=await api("/api/owner/users?q="+encodeURIComponent(q));$("#userList").innerHTML=(d.users||[]).length?d.users.map(u=>`<div class="item-card"><div class="item-main"><div><div class="item-title">${esc(u.display_name||'Unnamed user')} <span class="pill ${u.status==='banned'?'banned':'active'}">${esc(u.status)}</span></div><div class="item-meta">Public ID ${esc(dispId(u.public_id)||'—')} · Internal ${esc(dispId(u.id))} · ${esc(u.role)} · VIP ${num(u.vip_level)}<br>${num(u.coins)} coins · ${num(u.diamonds)} diamonds</div></div><div class="item-actions"><button class="secondary mini" data-user-open="${esc(u.id)}">Manage</button></div></div></div>`).join(""):empty("No matching users");$$('[data-user-open]').forEach(b=>b.onclick=()=>openUser(b.dataset.userOpen));}
 async function openUser(id){
   if(!can("users.detail"))return toast("Full ID View permission required",false);
   const d=await api("/api/owner/users/"+encodeURIComponent(id));
@@ -635,8 +639,8 @@ async function openUser(id){
   $("#roleWalletBalance").textContent=rw?`${roleType.replaceAll("_"," ")} balance: ${num(rw.balance_coins)} coins · ${rw.banned?"BANNED":"Active"}`:"Select Coin Seller or Merchant wallet to manage a dedicated role balance.";
   $("#roleWalletBanned").checked=Boolean(rw?.banned);
   $("#roleCoinDelta").value="";
-  $("#editPublicId").value=u.public_id||"";
-  $("#oldPublicIds").innerHTML=(u.old_public_ids||[]).length?(u.old_public_ids||[]).map(x=>`<div class="item-card"><div class="item-meta"><b>${esc(x.public_id)}</b> · ${time(x.changed_at)}</div></div>`).join(""):empty("No previous public IDs");
+  $("#editPublicId").value=dispId(u.public_id);
+  $("#oldPublicIds").innerHTML=(u.old_public_ids||[]).length?(u.old_public_ids||[]).map(x=>`<div class="item-card"><div class="item-meta"><b>${esc(dispId(x.public_id))}</b> · ${time(x.changed_at)}</div></div>`).join(""):empty("No previous public IDs");
 
   const o=u.owner_overrides||{};
   $("#userInvisibleId").checked=Number(o.invisible_id||0)===1;
@@ -666,7 +670,7 @@ async function loadOwnerMessageInbox(){
   $("#ownerConversationList").innerHTML=state.ownerMessageConversations.length?state.ownerMessageConversations.map(row=>{
     const id=row.other_user_id||"";
     const name=row.other_name||"User";
-    const publicId=row.other_public_id||id;
+    const publicId=dispId(row.other_public_id||id);
     const preview=row.preview||"(No text)";
     const unread=Number(row.unread_for_user||0);
     return `<div class="item-card"><div class="item-main"><div><div class="item-title">${esc(name)} · ID ${esc(publicId)} ${unread?`<span class="pill banned">${num(unread)} unread</span>`:""}</div><div class="item-meta">${esc(preview)}<br>${num(row.message_count||0)} messages · ${time(row.created_at)}</div></div><button class="secondary mini" data-owner-message-thread="${esc(id)}">Open Thread</button></div></div>`;
@@ -684,7 +688,7 @@ async function loadOwnerMessageThread(otherId){
   const other=d.other_user||{};
   $("#ownerMessageThreadPanel").hidden=false;
   $("#ownerMessageThreadTitle").textContent="Chat with "+(other.display_name||"User");
-  $("#ownerMessageThreadMeta").textContent=`ID ${other.public_id||other.id||id} · ${(d.messages||[]).length} message(s) · inspection does not change read status`;
+  $("#ownerMessageThreadMeta").textContent=`ID ${dispId(other.public_id||other.id||id)} · ${(d.messages||[]).length} message(s) · inspection does not change read status`;
 
   const selectedId=String(state.selectedUser.id);
   const timeline=[];
@@ -743,7 +747,7 @@ async function saveUserProfile(){
 }
 async function saveModeration(){if(!state.selectedUser)return;if(!can("users.moderation"))return toast("Moderation permission required",false);await api(`/api/owner/users/${encodeURIComponent(state.selectedUser.id)}/moderation`,{method:"POST",body:JSON.stringify({status:$("#editStatus").value,note:$("#editNote").value})});toast("Moderation status saved");await openUser(state.selectedUser.id);await loadUsers();}
 async function savePublicId(){if(!state.selectedUser)return;if(!can("users.public_id.change"))return toast("Public ID permission required",false);const publicId=$("#editPublicId").value.trim().replace(/^0+(?=\d)/,"");if(!/^\d{1,9}$/.test(publicId)||Number(publicId)<1)return toast("Public ID must be 1 to 999999999",false);await api(`/api/owner/users/${encodeURIComponent(state.selectedUser.id)}/public-id`,{method:"POST",body:JSON.stringify({public_id:publicId})});toast("Public ID changed");await openUser(state.selectedUser.id);await loadUsers();}
-async function applyWallet(){if(!state.selectedUser)return;if(!can("users.wallet.adjust"))return toast("Wallet adjustment permission required",false);const coin=Number($("#coinDelta").value||0),diamond=Number($("#diamondDelta").value||0);if(!coin&&!diamond)return toast("Enter a coin or diamond change",false);try{await api(`/api/owner/users/${encodeURIComponent(state.selectedUser.id)}/wallet`,{method:"POST",body:JSON.stringify({coin_delta:coin,diamond_delta:diamond})});}catch(e){if(e.message==="insufficient_treasury_balance")return toast("Treasury balance is too low — top up the treasury first (Wallets / Treasury view)",false);throw e;}$("#coinDelta").value="";$("#diamondDelta").value="";toast("Wallet adjustment applied");await openUser(state.selectedUser.id);await loadUsers();}
+async function applyWallet(){if(!state.selectedUser)return;if(!can("users.wallet.adjust"))return toast("Wallet adjustment permission required",false);const coin=Number($("#coinDelta").value||0),diamond=Number($("#diamondDelta").value||0);if(!coin&&!diamond)return toast("Enter a coin or diamond change",false);try{await api(`/api/owner/users/${encodeURIComponent(state.selectedUser.id)}/wallet`,{method:"POST",body:JSON.stringify({coin_delta:coin,diamond_delta:diamond,idempotency_key:idemKey()})});}catch(e){if(e.message==="insufficient_treasury_balance")return toast("Treasury balance is too low — top up the treasury first (Wallets / Treasury view)",false);throw e;}$("#coinDelta").value="";$("#diamondDelta").value="";toast("Wallet adjustment applied");await openUser(state.selectedUser.id);await loadUsers();}
 async function applyRoleWallet(){
   if(!state.selectedUser)return;
   const walletType=$("#roleWalletType").value;
@@ -752,6 +756,7 @@ async function applyRoleWallet(){
   if(can("users.role_wallet.adjust"))payload.role_coin_delta=Number($("#roleCoinDelta").value||0);
   if(can("users.role_wallet.ban"))payload.role_wallet_banned=$("#roleWalletBanned").checked;
   if(!Object.prototype.hasOwnProperty.call(payload,"role_coin_delta")&&!Object.prototype.hasOwnProperty.call(payload,"role_wallet_banned"))return toast("No role-wallet permission selected",false);
+  payload.idempotency_key=idemKey();
   await api(`/api/owner/users/${encodeURIComponent(state.selectedUser.id)}/wallet`,{method:"POST",body:JSON.stringify(payload)});
   toast("Role wallet balance/status updated");await openUser(state.selectedUser.id);if(can("users.search"))await loadUsers();
 }
@@ -781,7 +786,7 @@ async function openRoomInvestigation(roomId){
   $("#ownerRoomBackgroundKey").value=room.background_key||"";
   $("#ownerRoomThemeId").value=room.theme_id||"dark";
   const members=d.members||[];
-  $("#roomLiveMembers").innerHTML=members.length?members.map(m=>`<div class="item-card"><div class="item-main"><div><div class="item-title">${esc(m.display_name||"User")} · ID ${esc(m.public_id||m.user_id)}</div><div class="item-meta">${m.seat_index==null?"Off-seat":"Seat "+(Number(m.seat_index)+1)} · Mic ${Number(m.mic_muted)?"muted":"open"} · VIP ${num(m.vip_level||0)} · joined ${time(m.joined_at)}</div></div></div></div>`).join(""):empty("No users in room");
+  $("#roomLiveMembers").innerHTML=members.length?members.map(m=>`<div class="item-card"><div class="item-main"><div><div class="item-title">${esc(m.display_name||"User")} · ID ${esc(dispId(m.public_id||m.user_id))}</div><div class="item-meta">${m.seat_index==null?"Off-seat":"Seat "+(Number(m.seat_index)+1)} · Mic ${Number(m.mic_muted)?"muted":"open"} · VIP ${num(m.vip_level||0)} · joined ${time(m.joined_at)}</div></div></div></div>`).join(""):empty("No users in room");
   $("#roomInvestigation").scrollIntoView({behavior:"smooth",block:"start"});
 }
 async function saveOwnerRoomMedia(){
@@ -816,7 +821,7 @@ async function treasuryAction(action){
   const payload={action,amount,user_id:$("#treasuryUserId").value.trim(),note:$("#treasuryNote").value.trim()};
   // Idempotency (Wallet audit H1, 2026-11-22): one key per send click,
   // so a double-click / retry pays the user once, not twice.
-  if(action==="send")payload.idempotency_key=crypto.randomUUID?crypto.randomUUID():"treasury-"+Date.now()+"-"+Math.random().toString(36).slice(2);
+  payload.idempotency_key=idemKey();
   if(action==="send"&&!payload.user_id)return toast("Target user ID is required",false);
   try{await api("/api/owner/treasury",{method:"POST",body:JSON.stringify(payload)});}catch(e){if(e.message==="insufficient_treasury_balance")return toast("Treasury balance is too low — top up the treasury first",false);throw e;}
   $("#treasuryAmount").value="";
@@ -850,7 +855,7 @@ async function searchEconomyUsers(){
   if(!q)return toast("Enter a user name or ID",false);
   const d=await api("/api/owner/users?q="+encodeURIComponent(q)+"&limit=30");
   const rows=d.users||[];
-  $("#economyUserResults").innerHTML=rows.length?rows.map(u=>`<div class="item-card"><div class="item-main"><div><div class="item-title">${esc(u.display_name||"Unnamed user")}</div><div class="item-meta">Public ID ${esc(u.public_id||"—")} · Internal ${esc(u.id)} · ${esc(u.role)}</div></div><button class="secondary mini" data-economy-user="${esc(u.id)}">Select</button></div></div>`).join(""):empty("No matching users");
+  $("#economyUserResults").innerHTML=rows.length?rows.map(u=>`<div class="item-card"><div class="item-main"><div><div class="item-title">${esc(u.display_name||"Unnamed user")}</div><div class="item-meta">Public ID ${esc(dispId(u.public_id)||"—")} · Internal ${esc(dispId(u.id))} · ${esc(u.role)}</div></div><button class="secondary mini" data-economy-user="${esc(u.id)}">Select</button></div></div>`).join(""):empty("No matching users");
   $$("[data-economy-user]").forEach(b=>b.onclick=()=>selectEconomyUser(b.dataset.economyUser).catch(e=>toast(e.message,false)));
 }
 async function selectEconomyUser(id){
@@ -858,9 +863,9 @@ async function selectEconomyUser(id){
   state.economyUser=d.user;
   $("#economySelectedUser").hidden=false;
   $("#economySelectedUserName").textContent=d.user.display_name||"Selected user";
-  const old=(d.user.old_public_ids||[]).map(x=>x.public_id).join(", ");
-  $("#economySelectedUserMeta").textContent=`Internal ID ${d.user.id} · Current public ID ${d.user.public_id||"—"}${old?" · Old IDs: "+old:""}`;
-  $("#economyPublicId").value=d.user.public_id||"";
+  const old=(d.user.old_public_ids||[]).map(x=>dispId(x.public_id)).join(", ");
+  $("#economySelectedUserMeta").textContent=`Internal ID ${dispId(d.user.id)} · Current public ID ${dispId(d.user.public_id)||"—"}${old?" · Old IDs: "+old:""}`;
+  $("#economyPublicId").value=dispId(d.user.public_id);
   $("#saveEconomyPublicId").disabled=!can("users.public_id.change");
 }
 async function saveEconomyPublicId(){
@@ -1720,7 +1725,7 @@ async function grantVipById(){
   if(!Number.isInteger(level)||level<1||level>18)return toast("VIP level must be 1 to 18",false);
   if(!Number.isInteger(days)||days<1||days>365)return toast("Days must be 1 to 365",false);
   const d=await api("/api/owner/vip-grant",{method:"POST",body:JSON.stringify({public_id:publicId,level,days})});
-  $("#vipGrantResult").textContent=`VIP ${d.grant.level} granted to ${d.user.display_name||'user'} (ID ${d.user.public_id}) until ${time(d.grant.expires_at)}`;
+  $("#vipGrantResult").textContent=`VIP ${d.grant.level} granted to ${d.user.display_name||'user'} (ID ${dispId(d.user.public_id)}) until ${time(d.grant.expires_at)}`;
   toast("VIP granted");
 }
 async function loadFeedback(){if(!can("feedback.view"))return;const [f,c]=await Promise.all([api("/api/owner/feedback"),api("/api/owner/crash-reports")]);const rows=f.feedback||[];$("#feedbackList").innerHTML=rows.length?rows.map(r=>`<div class="item-card"><div class="item-main"><div><div class="item-title">${esc(r.category||'General')} <span class="pill ${r.status==='submitted'?'active':'banned'}">${esc(r.status||'submitted')}</span></div><div class="item-meta">${esc(r.display_name||'User')} · Public ID ${esc(r.public_id||'—')} · ${esc(r.user_id)} · ${time(r.created_at)}<br>${esc(r.message||'')}${r.device_info?'<br>'+esc(r.device_info):''}</div></div>${r.screenshot_key?`<button class="secondary mini" data-feedback-shot="${esc(r.screenshot_key)}">View screenshot</button>`:''}</div></div>`).join(''):empty('No user reports yet');const crashes=c.crashes||[];$("#crashList").innerHTML=crashes.length?crashes.map(r=>`<div class="item-card"><div class="item-main"><div><div class="item-title">${esc(r.error||'Crash')}</div><div class="item-meta">${esc(r.display_name||'User')} · Public ID ${esc(r.public_id||'—')} · ${esc(r.user_id)} · ${time(r.created_at)}${r.route?'<br>Screen: '+esc(r.route):''}${r.app_version?'<br>App '+esc(r.app_version):''}${r.device_info?'<br>'+esc(r.device_info):''}${r.stack?'<br>'+esc(r.stack):''}</div></div></div></div>`).join(''):empty('No crash reports yet');$$('[data-feedback-shot]').forEach(b=>b.onclick=()=>openFeedbackScreenshot(b.dataset.feedbackShot).catch(e=>toast(e.message,false)));}
@@ -1774,7 +1779,7 @@ async function searchMessagingUsers(){
   if(!q)return toast("Enter a user ID or name",false);
   const d=await api("/api/owner/users?q="+encodeURIComponent(q)+"&limit=80");
   const rows=(d.users||[]).filter(u=>u.id!=="darkvibex_official");
-  $("#messageUserResults").innerHTML=rows.length?rows.map(u=>`<label class="item-card"><div class="item-main"><div><div class="item-title">${esc(u.display_name||"User")}</div><div class="item-meta">Public ID ${esc(u.public_id||"—")} · Internal ${esc(u.id)}</div></div><input type="checkbox" data-message-user="${esc(u.id)}" ${state.messageSelected.has(String(u.id))?"checked":""}></div></label>`).join(""):empty("No matching users");
+  $("#messageUserResults").innerHTML=rows.length?rows.map(u=>`<label class="item-card"><div class="item-main"><div><div class="item-title">${esc(u.display_name||"User")}</div><div class="item-meta">Public ID ${esc(dispId(u.public_id)||"—")} · Internal ${esc(dispId(u.id))}</div></div><input type="checkbox" data-message-user="${esc(u.id)}" ${state.messageSelected.has(String(u.id))?"checked":""}></div></label>`).join(""):empty("No matching users");
   $$("[data-message-user]").forEach(box=>box.onchange=()=>{
     const id=String(box.dataset.messageUser);
     if(box.checked){
@@ -1939,7 +1944,7 @@ async function loadGames(){
       $("#gameUserStats").innerHTML=empty("No investigation data");
     }else{
       const u=inv.user||{};
-      const summary=`<div class="item-card"><div class="item-title">${esc(u.display_name||"User")} · ID ${esc(u.public_id||u.id||"—")}</div><div class="item-meta">${num(inv.bet_count)} bets · wagered ${num(inv.wagered)} · payout ${num(inv.payout)} · house result ${num(inv.house_result)}</div></div>`;
+      const summary=`<div class="item-card"><div class="item-title">${esc(u.display_name||"User")} · ID ${esc(dispId(u.public_id||u.id)||"—")}</div><div class="item-meta">${num(inv.bet_count)} bets · wagered ${num(inv.wagered)} · payout ${num(inv.payout)} · house result ${num(inv.house_result)}</div></div>`;
       const perGame=(inv.by_game||[]).map(x=>`<div class="item-card"><div class="item-title">${esc(x.game_id)}</div><div class="item-meta">${num(x.bets)} bets · ${num(x.wagered)} wagered · ${num(x.payout)} payout · house result ${num(x.house_result)}</div></div>`).join("");
       const recent=(inv.recent||[]).map(x=>`<div class="item-card"><div class="item-title">${esc(x.game_id)} · ${time(x.created_at)}</div><div class="item-meta">Stake ${num(x.stake)} · result ${esc(x.result)} · payout ${num(x.payout)}</div></div>`).join("");
       $("#gameUserStats").innerHTML=summary+(perGame?`<h3>By Game</h3>${perGame}`:"")+(recent?`<h3>Recent Bets</h3>${recent}`:"");
