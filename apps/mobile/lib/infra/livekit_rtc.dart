@@ -40,7 +40,6 @@ class LiveKitRtcAdapter implements RtcAdapter {
 
   Room? _room;
   String _roomName = '';
-  String _userAccount = '';
   String _authToken = '';
   String _lastRoomId = '';
   String _lastToken = '';
@@ -130,7 +129,6 @@ class LiveKitRtcAdapter implements RtcAdapter {
     await leave();
     _state = RtcConnectionState.joining;
     _authToken = authToken;
-    _userAccount = userId.trim();
     _lastRoomId = roomId;
 
     try {
@@ -205,7 +203,7 @@ class LiveKitRtcAdapter implements RtcAdapter {
     final next = <String, double>{};
     for (final speaker in room.activeSpeakers) {
       final identity = speaker.identity.trim();
-      if (identity.isEmpty || identity == _userAccount) continue;
+      if (identity.isEmpty) continue; // apni DP par bhi sound rings
       next[identity] = 0.6;
     }
     final current = _speakingLevels.value;
