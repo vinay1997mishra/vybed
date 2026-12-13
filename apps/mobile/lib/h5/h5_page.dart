@@ -24,6 +24,7 @@ enum H5Page {
   ludo,
   girlsParty,
   greedyGirl,
+  aviator,
   rocketFly,
   partyBanners,
   roomEventsBanners,
@@ -86,6 +87,7 @@ class H5Urls {
       H5Page.ludo => 'ludo.html',
       H5Page.girlsParty => 'girls-party.html',
       H5Page.greedyGirl => 'greedy-girl.html',
+      H5Page.aviator => 'aviator.html',
       H5Page.rocketFly => 'rocket-fly.html',
       H5Page.partyBanners => 'party-banners.html',
       H5Page.roomEventsBanners => 'room-events-banners.html',
@@ -115,6 +117,7 @@ class H5Urls {
       H5Page.ludo => 'Ludo',
       H5Page.girlsParty => 'Girls Party',
       H5Page.greedyGirl => 'Greedy Girl',
+      H5Page.aviator => 'Aviator',
       H5Page.rocketFly => 'Rocket',
       H5Page.partyBanners => 'Party',
       H5Page.roomEventsBanners => 'Events',
@@ -262,7 +265,8 @@ class H5WebViewState extends State<H5WebView> {
       );
     }
     if ((widget.page == H5Page.girlsParty ||
-            widget.page == H5Page.greedyGirl) &&
+            widget.page == H5Page.greedyGirl ||
+            widget.page == H5Page.aviator) &&
         widget.state != null) {
       final platformController = controller.platform;
       if (platformController is AndroidWebViewController) {
@@ -672,7 +676,8 @@ class H5WebViewState extends State<H5WebView> {
     }
     final bool girls = widget.page == H5Page.girlsParty;
     final bool greedy = widget.page == H5Page.greedyGirl;
-    if (!girls && !greedy) return;
+    final bool aviator = widget.page == H5Page.aviator;
+    if (!girls && !greedy && !aviator) return;
     try {
       Map<String, dynamic>? result;
       switch (action) {
@@ -681,21 +686,66 @@ class H5WebViewState extends State<H5WebView> {
           result = <String, dynamic>{'ok': true, 'coins': state.coins};
           break;
         case 'round':
-          result = girls
-              ? await state.backend.fruitPartyRound()
-              : await state.backend.greedyGirlRound();
+          result = aviator
+              ? await state.backend.aviatorRound()
+              : girls
+                  ? await state.backend.fruitPartyRound()
+                  : await state.backend.greedyGirlRound();
           break;
         case 'my_bets':
-          result = girls
-              ? await state.backend.fruitPartyMyBets()
-              : await state.backend.greedyGirlMyBets();
+          result = aviator
+              ? await state.backend.aviatorMyBets()
+              : girls
+                  ? await state.backend.fruitPartyMyBets()
+                  : await state.backend.greedyGirlMyBets();
           break;
         case 'history':
-          result = girls
-              ? await state.backend.fruitPartyHistory()
-              : await state.backend.greedyGirlHistory();
+          result = aviator
+              ? await state.backend.aviatorHistory()
+              : girls
+                  ? await state.backend.fruitPartyHistory()
+                  : await state.backend.greedyGirlHistory();
           break;
         case 'bet':
+          if (aviator) {
+            // Aviator bet: coins only, no tile key. Amounts come from
+            // the server config (starting 5,000); the server is the
+            // authority on the allowed amounts, the app only rejects
+            // a missing / non-positive amount or request id.
+            final Object? rawAmount = msg['amount'];
+            final num? amountNum = rawAmount is num
+                ? rawAmount
+                : num.tryParse((rawAmount ?? '').toString());
+            final int? amount = (amountNum != null &&
+                    amountNum > 0 &&
+                    amountNum == amountNum.roundToDouble())
+                ? amountNum.toInt()
+                : null;
+            final String requestId = (msg['request_id'] ?? '').toString();
+            final Object? rawAuto = msg['auto_cashout'];
+            final num? autoNum = rawAuto is num
+                ? rawAuto
+                : num.tryParse((rawAuto ?? '').toString());
+            if (amount == null ||
+                requestId.isEmpty ||
+                requestId.length > 80 ||
+                (rawAuto != null && autoNum == null)) {
+              result = <String, dynamic>{'ok': false, 'error': 'invalid_bet'};
+              break;
+            }
+            result = await state.backend.aviatorBet(
+              amount: amount,
+              requestId: requestId,
+              // Auto-cashout at or below 1x is meaningless — treat it
+              // as off instead of failing the whole bet.
+              autoCashout: (autoNum != null && autoNum > 1) ? autoNum : null,
+            );
+            if (result?['ok'] == true) {
+              await state.refreshWallet(notify: false);
+              result = <String, dynamic>{...result!, 'coins': state.coins};
+            }
+            break;
+          }
           final String key = (msg['key'] ?? '').toString();
           final int? amount = int.tryParse((msg['amount'] ?? '').toString());
           final String requestId = (msg['request_id'] ?? '').toString();
@@ -727,6 +777,27 @@ class H5WebViewState extends State<H5WebView> {
                   amount: amount,
                   requestId: requestId,
                 );
+          if (result?['ok'] == true) {
+            await state.refreshWallet(notify: false);
+            result = <String, dynamic>{...result!, 'coins': state.coins};
+          }
+          break;
+        case 'cashout':
+          if (!aviator) {
+            result = <String, dynamic>{
+              'ok': false,
+              'error': 'unsupported_action',
+            };
+            break;
+          }
+          final String requestId = (msg['request_id'] ?? '').toString();
+          if (requestId.isEmpty || requestId.length > 80) {
+            result = <String, dynamic>{'ok': false, 'error': 'invalid_bet'};
+            break;
+          }
+          result = await state.backend.aviatorCashout(
+            requestId: requestId,
+          );
           if (result?['ok'] == true) {
             await state.refreshWallet(notify: false);
             result = <String, dynamic>{...result!, 'coins': state.coins};

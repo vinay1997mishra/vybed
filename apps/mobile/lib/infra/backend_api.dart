@@ -2091,6 +2091,63 @@ class BackendApi {
         },
       );
 
+  /// Aviator (crash game, Mr. Wrong 2026-12-13): separate calls like
+  /// Greedy Girl — the H5 page polls [aviatorRound] for the live round
+  /// + multiplier + config (bet amounts come from the server config,
+  /// starting 5,000 coins), [aviatorMyBets] for its own bets and
+  /// [aviatorHistory] for recent results. Bets are in coins;
+  /// [aviatorBet] carries the optional auto-cashout multiplier and
+  /// [aviatorCashout] cashes the live bet out. Both carry the page's
+  /// request_id so a retry never moves money twice.
+  Future<Map<String, dynamic>?> aviatorRound() =>
+      _json(
+        'GET',
+        '/api/games/aviator/round',
+        returnErrorBody: true,
+      );
+
+  Future<Map<String, dynamic>?> aviatorMyBets() =>
+      _json(
+        'GET',
+        '/api/games/aviator/my-bets',
+        returnErrorBody: true,
+      );
+
+  Future<Map<String, dynamic>?> aviatorHistory() =>
+      _json(
+        'GET',
+        '/api/games/aviator/history',
+        returnErrorBody: true,
+      );
+
+  Future<Map<String, dynamic>?> aviatorBet({
+    required int amount,
+    required String requestId,
+    num? autoCashout,
+  }) =>
+      _json(
+        'POST',
+        '/api/games/aviator/bet',
+        returnErrorBody: true,
+        body: <String, dynamic>{
+          'amount': amount,
+          'request_id': requestId,
+          'auto_cashout': autoCashout,
+        },
+      );
+
+  Future<Map<String, dynamic>?> aviatorCashout({
+    required String requestId,
+  }) =>
+      _json(
+        'POST',
+        '/api/games/aviator/cashout',
+        returnErrorBody: true,
+        body: <String, dynamic>{
+          'request_id': requestId,
+        },
+      );
+
   Future<List<Map<String, dynamic>>> roomMembers({
     required String roomId,
   }) async {
