@@ -48,7 +48,7 @@ class H5Urls {
   // Version-based cache (2026-12-13 perf): pages load with ?v=<this>
   // instead of a fresh timestamp, so the WebView cache serves repeat
   // opens instantly. Bump this when H5 pages change.
-  static const String h5Version = '2026-12-13-1';
+  static const String h5Version = '2026-12-14-1';
 
   static String get base => gcloudH5Base;
 
