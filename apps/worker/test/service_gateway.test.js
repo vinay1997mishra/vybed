@@ -36,6 +36,7 @@ class FakeDb {
     this.overrides = new Map();
     this.treasury = null; // {balance} | null = row missing
     this.lastChanges = 0;
+    this.conversions = new Map();
   }
   prepare(sql) {
     const db = this;
@@ -57,6 +58,36 @@ class FakeDb {
     const b = stmt.binds;
     const ok = (changes = 1) => { this.lastChanges = changes; return { meta: { changes } }; };
     if (sql.startsWith("CREATE TABLE")) return ok(0);
+    if (sql.startsWith("INSERT INTO diamond_conversions")) {
+      const u = this.users.get(b[6]);
+      if (!u || u.diamonds < b[7]) return ok(0);
+      this.conversions.set(b[0], { user_id: b[1], diamonds: b[2], coins: b[3] });
+      return ok();
+    }
+    if (sql.startsWith("UPDATE users SET diamonds=diamonds-?,coins=coins+?")) {
+      const u = this.users.get(b[3]);
+      const conv = this.conversions.get(b[5]);
+      if (!u || !conv || conv.user_id !== b[6] || u.diamonds < b[4]) return ok(0);
+      u.diamonds -= b[0]; u.coins += b[1];
+      return ok();
+    }
+    if (sql.startsWith("INSERT INTO wallet_ledger")
+        && sql.includes("diamond_conversions")) {
+      const conv = this.conversions.get(b[5]);
+      return ok(conv && conv.user_id === b[6] ? 1 : 0);
+    }
+    if (sql.startsWith("INSERT INTO service_gateway_idempotency")
+        && sql.includes("json_object")) {
+      if (this.lastChanges !== 1) return ok(0);
+      const k = `${b[0]}:${b[1]}`;
+      if (this.idem.has(k)) throw new Error("UNIQUE constraint failed");
+      const u = this.users.get(b[6]);
+      this.idem.set(k, { status: "done", result_json: JSON.stringify({
+        conversion_id: b[2], transaction_id: b[3], diamonds: b[4],
+        coins: b[5], current_diamonds: u.diamonds,
+        current_coins: u.coins, rate: 0.6 }) });
+      return ok();
+    }
     if (sql.startsWith("SELECT") && sql.includes("FROM service_gateway_idempotency")) {
       const row = this.idem.get(`${b[0]}:${b[1]}`);
       return row ? { ...row } : null;
@@ -438,9 +469,9 @@ test("ludo_exchange fixed rate, one way, duplicate-safe", async () => {
 test("op coverage lists are disjoint, exact counts, full contract", () => {
   const impl = new Set(IMPLEMENTED_OPS);
   for (const op of FAIL_CLOSED_OPS) assert.equal(impl.has(op), false, op);
-  assert.equal(IMPLEMENTED_OPS.length, 95);
+  assert.equal(IMPLEMENTED_OPS.length, 97);
   assert.equal(FAIL_CLOSED_OPS.length, 38);
-  assert.equal(impl.size + FAIL_CLOSED_OPS.length, 133);
+  assert.equal(impl.size + FAIL_CLOSED_OPS.length, 135);
 });
 
 test("tinni-only hierarchy and settlement ops hard-reject on vybed", async () => {
@@ -774,4 +805,74 @@ test("set_position frozen exception + sentinel treasury fail-closed", async () =
   }), env(db));
   assert.equal((await res.json()).role_tag, null);
   assert.equal(db.tags.length, 0);
+});
+
+test("diamond_convert 5=3, mismatch rejected, replay duplicate", async () => {
+  const db = new FakeDb();
+  let res = await handleServiceGateway(req({
+    op: "diamond_convert", user_id: "u1", diamonds: 5,
+    coins_expected: 5, rate: 0.6, idempotency_key: "dc-bad",
+  }), env(db));
+  assert.equal(res.status, 400);
+  assert.equal(db.users.get("u1").diamonds, 200);
+  const payload = {
+    op: "diamond_convert", user_id: "u1", diamonds: 5,
+    coins_expected: 3, rate: 0.6, idempotency_key: "dc-1",
+  };
+  res = await handleServiceGateway(req(payload), env(db));
+  assert.equal(res.status, 200);
+  let body = await res.json();
+  assert.equal(body.coins, 3);
+  assert.equal(body.current_diamonds, 195);
+  assert.equal(body.current_coins, 1003);
+  res = await handleServiceGateway(req(payload), env(db));
+  body = await res.json();
+  assert.equal(body.duplicate, true);
+  assert.equal(db.users.get("u1").diamonds, 195);
+  assert.equal(db.users.get("u1").coins, 1003);
+  res = await handleServiceGateway(req({
+    op: "diamond_convert", user_id: "u1", diamonds: 7,
+    coins_expected: 4, rate: 0.6, idempotency_key: "dc-7",
+  }), env(db));
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).error, "diamonds_must_be_multiple_of_5");
+});
+
+test("role_coins_transfer uses injected orchestration, maps balances", async () => {
+  const db = new FakeDb();
+  const seen = [];
+  const deps = {
+    runRoleTransfer: async (args) => {
+      seen.push(args);
+      if (args.credentialHash.length !== 64) throw new Error("bad hash");
+      return {
+        ok: true, transfer_id: "t1", sender_role_coin_balance: 9,
+        receiver_coin_balance: 1, coins_bonus: 0,
+        vip_award: null, invite_dollar_commission: null,
+      };
+    },
+  };
+  const payload = {
+    op: "role_coins_transfer", sender_user_id: "u1",
+    receiver_user_id: "u2", wallet_type: "coin_seller",
+    receiver_wallet_type: "normal", coins: 1, credential: "1234",
+    idempotency_key: "rt-1",
+  };
+  // No injection -> fail closed, never a copy of the logic here.
+  let res = await handleServiceGateway(req(payload), env(db));
+  assert.equal(res.status, 503);
+  res = await handleServiceGateway(req(payload), env(db), deps);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.sender_balance, 9);
+  assert.equal(body.receiver_balance, 1);
+  assert.equal(seen[0].walletType, "coin_seller");
+  assert.equal(seen[0].idempotencyKey, "rt-1");
+  // Seller -> seller wallet rejected before orchestration.
+  res = await handleServiceGateway(req({
+    ...payload, receiver_wallet_type: "coin_seller",
+    idempotency_key: "rt-2",
+  }), env(db), deps);
+  assert.equal(res.status, 400);
+  assert.equal(seen.length, 1);
 });
