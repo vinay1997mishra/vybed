@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -63,6 +64,7 @@ class KtvService {
     if (!_completionListenerAttached) {
       _completionListenerAttached = true;
       player.playerStateStream.listen((state) {
+        _syncPlaying();
         if (state.processingState == ProcessingState.completed) {
           _playNextAfterCompletion();
         }
@@ -90,6 +92,17 @@ class KtvService {
     if (next != null) await playCurrent();
   }
   bool get isPlaying => _player?.playing ?? false;
+
+  /// Song baj raha hai ya nahi — seat DP ke sound rings isi se
+  /// chalte hain (song play = DP ke bahar rings).
+  final ValueNotifier<bool> playingListenable = ValueNotifier<bool>(false);
+
+  void _syncPlaying() {
+    final playing = isPlaying;
+    if (playingListenable.value != playing) {
+      playingListenable.value = playing;
+    }
+  }
   bool get isPaused => _paused;
   bool get outputMuted => _outputMuted;
   bool get canPlayPrevious => _history.isNotEmpty;
@@ -137,6 +150,7 @@ class KtvService {
     playbackError = null;
     // just_audio's play Future completes at the end of the song. Starting
     // playback must return immediately so pause/next/stop stay responsive.
+    _syncPlaying();
     unawaited(_audio.play().catchError((Object error) {
       playbackError = cleanErrorMessage(
         error.toString(),
@@ -151,13 +165,15 @@ class KtvService {
     if (player == null || !player.playing) return;
     await player.pause();
     _paused = true;
+    _syncPlaying();
   }
 
   Future<void> resume() async {
     if (current == null) return;
     if (_paused && _player != null) {
       _paused = false;
-      unawaited(_audio.play().catchError((Object error) {
+      _syncPlaying();
+    unawaited(_audio.play().catchError((Object error) {
         playbackError = cleanErrorMessage(
           error.toString(),
           fallback: 'Music could not be played.',
@@ -182,6 +198,7 @@ class KtvService {
     final player = _player;
     if (player != null) await player.stop();
     _paused = false;
+    _syncPlaying();
   }
 
   Future<void> stopForSeatDown(String userId) async {

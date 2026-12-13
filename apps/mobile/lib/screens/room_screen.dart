@@ -8306,7 +8306,7 @@ class _RoomScreenState extends State<RoomScreen>
               state: this,
               onRefresh: () => refresh(() {}),
               onAddMusic: () async {
-                await _showLocalMusicPage();
+                await _showLocalMusicPage(sheetContext);
                 refresh(() {});
               },
             ),
@@ -8317,11 +8317,11 @@ class _RoomScreenState extends State<RoomScreen>
     );
   }
 
-  Future<void> _showLocalMusicPage() async {
+  Future<void> _showLocalMusicPage([BuildContext? sheetContext]) async {
     await roomMusic.loadLocalSongs();
     if (!mounted) return;
     await NavGuard.showSheet<void>(
-      context: context,
+      context: sheetContext ?? context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       showDragHandle: true,
@@ -14421,11 +14421,23 @@ class _RoomScreenState extends State<RoomScreen>
                                           rtc?.speakingLevelsListenable ??
                                               _silentSpeakingLevels,
                                       builder: (context, levels, child) {
-                                        final level =
-                                            levels[speakingUserId] ?? 0.0;
-                                        if (isMicBlocked || level <= 0) {
-                                          return const SizedBox.shrink();
-                                        }
+                                        return ValueListenableBuilder<bool>(
+                                          valueListenable:
+                                              roomMusic.playingListenable,
+                                          builder: (context, musicPlaying, _) {
+                                            // Song baj raha ho to apni DP
+                                            // ke bahar sound rings nikalti
+                                            // hain, mic band ho tab bhi.
+                                            final musicRings =
+                                                mine && musicPlaying;
+                                            final level = musicRings
+                                                ? 0.65
+                                                : (levels[speakingUserId] ??
+                                                    0.0);
+                                            if (!musicRings &&
+                                                (isMicBlocked || level <= 0)) {
+                                              return const SizedBox.shrink();
+                                            }
                                         // Exclusive Mic Emoticon (VIP9+):
                                         // while speaking, a pulsing gold
                                         // mic badge rides the speaking
@@ -14447,7 +14459,9 @@ class _RoomScreenState extends State<RoomScreen>
                                                   compact: compactSeats,
                                                 ),
                                               ),
-                                          ],
+                                              ],
+                                            );
+                                          },
                                         );
                                       },
                                     ),
