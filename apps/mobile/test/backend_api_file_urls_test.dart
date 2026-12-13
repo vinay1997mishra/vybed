@@ -46,4 +46,40 @@ void main() {
     expect(BackendApi.isPrivateUserFileKey(''), isFalse);
     expect(BackendApi.isPrivateUserFileKey('users/u123/dp/'), isFalse);
   });
+
+  test('catalog media keys use the GCloud /cdn route', () {
+    expect(
+      api.fileUrl('gifts/glass/bee.png'),
+      '${BackendApi.origin}/cdn/gifts/glass/bee.png',
+    );
+    expect(
+      api.fileUrl('gifts/svga/dragon.svga'),
+      '${BackendApi.origin}/cdn/gifts/svga/dragon.svga',
+    );
+    expect(
+      api.fileUrl('custom-gifts/owner-panel/x.png'),
+      '${BackendApi.origin}/cdn/custom-gifts/owner-panel/x.png',
+    );
+    expect(
+      api.fileUrl('custom-assets/vehicle/x/asset-1.mp4'),
+      '${BackendApi.origin}/cdn/custom-assets/vehicle/x/asset-1.mp4',
+    );
+    expect(
+      api.fileUrl('banners/promo-1.jpg'),
+      '${BackendApi.origin}/cdn/banners/promo-1.jpg',
+    );
+    expect(
+      api.fileUrl('room-themes/u123/theme-1.jpg'),
+      '${BackendApi.origin}/cdn/room-themes/u123/theme-1.jpg',
+    );
+    // User/room/message media stays on /api/files (privacy rules).
+    expect(
+      api.fileUrl('rooms/r123/cover-1.jpg'),
+      '${BackendApi.origin}/api/files?key=rooms%2Fr123%2Fcover-1.jpg',
+    );
+    expect(
+      api.fileUrl('messages/m123/img-1.jpg'),
+      '${BackendApi.origin}/api/files?key=messages%2Fm123%2Fimg-1.jpg',
+    );
+  });
 }

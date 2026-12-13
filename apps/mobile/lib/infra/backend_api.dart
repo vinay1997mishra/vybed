@@ -255,15 +255,38 @@ class BackendApi {
       RegExp(r'^users/[^/]+/(id-number|dp|sms|misc)/[^/]+$')
           .hasMatch(key.trim());
 
+  /// Public catalog media prefixes served from GCloud (2026-12-13
+  /// raat): the backend /cdn route serves these GCS-first and mirrors
+  /// on miss, so gift/custom/banner media never loads direct from
+  /// Cloudflare. Permanent data stays on R2 (final design).
+  static const List<String> cdnFilePrefixes = <String>[
+    'gifts/',
+    'custom-gifts/',
+    'custom-assets/',
+    'banners/',
+    'room-themes/',
+  ];
+
+  static bool isCdnFileKey(String key) {
+    final String trimmed = key.trim();
+    return cdnFilePrefixes.any(trimmed.startsWith);
+  }
+
   /// URL for any file key. Private user-info keys (a DP in the private
   /// bucket, an ID document, ...) go through the authenticated
-  /// /api/user-files route; everything else keeps using /api/files.
-  /// All avatar displays call this one method, so a DP that moved to
-  /// the private bucket keeps showing everywhere without touching the
-  /// 29 display sites.
-  String fileUrl(String key) => isPrivateUserFileKey(key)
-      ? userFileUrl(key)
-      : '$origin/api/files?key=${Uri.encodeQueryComponent(key)}';
+  /// /api/user-files route; public catalog media (gifts, custom
+  /// gifts/assets, banners, room themes) goes through the GCloud
+  /// /cdn route; everything else (user avatars, room covers, message
+  /// images — privacy/auth rules live server-side) keeps using
+  /// /api/files on the GCloud backend origin. All avatar displays
+  /// call this one method, so a DP that moved to the private bucket
+  /// keeps showing everywhere without touching the 29 display sites.
+  String fileUrl(String key) {
+    if (isPrivateUserFileKey(key)) return userFileUrl(key);
+    final String trimmed = key.trim();
+    if (isCdnFileKey(trimmed)) return '$origin/cdn/$trimmed';
+    return '$origin/api/files?key=${Uri.encodeQueryComponent(key)}';
+  }
 
   /// URL of a private user-ID file (bucket "darkvibex-id-info"). The
   /// file is served ONLY through the Worker with the user's session —
@@ -373,10 +396,11 @@ class BackendApi {
   Future<Map<String, dynamic>?> health() =>
       _json('GET', '/health');
 
-  /// Mints a signed H5 page URL (random one-time path, 30s expiry, tied
-  /// to the logged-in user). The app calls this right before loading an
-  /// H5 page in the WebView — the page link is never hardcoded and only
-  /// the app knows it. Returns the signed URL, or null on failure.
+  /// Returns the GCloud bucket URL of an H5 page (the backend
+  /// /api/h5-sign route answers with the bucket URL since
+  /// 2026-12-13 raat; H5 pages load from the bucket directly, so
+  /// the app itself no longer calls this — kept for the store H5
+  /// asset-base shape). Returns the URL, or null on failure.
   Future<String?> signH5Page({required String key}) async {
     final value = await _json(
       'GET',
