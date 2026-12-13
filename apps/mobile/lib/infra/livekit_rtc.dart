@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:livekit_client/livekit_client.dart';
 
-import '../ui/tinni_style.dart';
 import 'backend_http.dart';
 import 'realtime.dart';
 
@@ -43,6 +42,8 @@ class LiveKitRtcAdapter implements RtcAdapter {
   String _authToken = '';
   String _lastRoomId = '';
   String _lastToken = '';
+  String _serverUrl = '';
+  Future<void>? _refreshInFlight;
   bool _publishing = false;
   bool _publishingCamera = false;
   bool _speakerphoneOn = true;
@@ -124,7 +125,7 @@ class LiveKitRtcAdapter implements RtcAdapter {
     }
     if (authToken == null || authToken.trim().isEmpty) {
       _state = RtcConnectionState.failed;
-      throw StateError('VybeD session is required for voice');
+      throw StateError('Voice is not available. Try again.');
     }
     await leave();
     _state = RtcConnectionState.joining;
@@ -139,59 +140,64 @@ class LiveKitRtcAdapter implements RtcAdapter {
       final token = credentials['token']?.toString() ?? '';
       final roomName = credentials['room']?.toString() ?? roomId;
       if (url.isEmpty || token.isEmpty) {
-        throw StateError('LiveKit voice credentials are incomplete');
+        throw StateError('Voice is not available. Try again.');
       }
       _roomName = roomName;
 
-      if (!_liveKitInitialized) {
-        // Must run before any WebRTC use (field trials for WARP and
-        // zero-playout-delay only apply when set before init).
-        await LiveKitClient.initialize();
-        _liveKitInitialized = true;
-      }
-
-      final room = Room();
-      _room = room;
-      room.addListener(_onRoomChanged);
-      _roomEvents = room.createListener();
-      _roomEvents!.on<DataReceivedEvent>((event) {
-        if (event.topic != 'gift') return;
-        try {
-          final decoded = jsonDecode(utf8.decode(event.data));
-          if (decoded is! Map) return;
-          final packet =
-              decoded.map((key, value) => MapEntry(key.toString(), value));
-          if (packet['type'] != 'gift') return;
-          final sender = event.participantIdentity.trim().isNotEmpty
-              ? event.participantIdentity
-              : (event.participant?.identity ?? '');
-          _giftEvents.add(
-            LiveKitGiftEvent(packet: packet, senderIdentity: sender),
-          );
-        } catch (_) {
-          // A malformed data packet never breaks voice.
-        }
-      });
-      await room.connect(
-        url,
-        token,
-        roomOptions: const RoomOptions(
-          adaptiveStream: true,
-          dynacast: true,
-        ),
-      );
-      _state = RtcConnectionState.joined;
-      _lastToken = token;
-      // The mic stays off until the user unmutes.
-      await room.setSpeakerOn(true);
       _speakerphoneOn = true;
+      await _connectRoom(url, token);
       _scheduleRenewal(credentials['expires_at']);
-      _notifyMediaChanged();
     } catch (_) {
       _state = RtcConnectionState.failed;
       await _destroyRoom();
       rethrow;
     }
+  }
+
+  Future<void> _connectRoom(String url, String token) async {
+    if (!_liveKitInitialized) {
+      // Must run before any WebRTC use (field trials for WARP and
+      // zero-playout-delay only apply when set before init).
+      await LiveKitClient.initialize();
+      _liveKitInitialized = true;
+    }
+    final room = Room();
+    _room = room;
+    room.addListener(_onRoomChanged);
+    _roomEvents = room.createListener();
+    _roomEvents!.on<DataReceivedEvent>((event) {
+      if (event.topic != 'gift') return;
+      try {
+        final decoded = jsonDecode(utf8.decode(event.data));
+        if (decoded is! Map) return;
+        final packet =
+            decoded.map((key, value) => MapEntry(key.toString(), value));
+        if (packet['type'] != 'gift') return;
+        final sender = event.participantIdentity.trim().isNotEmpty
+            ? event.participantIdentity
+            : (event.participant?.identity ?? '');
+        _giftEvents.add(
+          LiveKitGiftEvent(packet: packet, senderIdentity: sender),
+        );
+      } catch (_) {
+        // A malformed data packet never breaks voice.
+      }
+    });
+    await room.connect(
+      url,
+      token,
+      roomOptions: const RoomOptions(
+        adaptiveStream: true,
+        dynacast: true,
+      ),
+    );
+    _state = RtcConnectionState.joined;
+    _lastToken = token;
+    _serverUrl = url;
+    // The mic stays off until the user unmutes (or refreshToken
+    // restores it after a re-join).
+    await room.setSpeakerOn(_speakerphoneOn);
+    _notifyMediaChanged();
   }
 
   void _onRoomChanged() {
@@ -228,24 +234,56 @@ class LiveKitRtcAdapter implements RtcAdapter {
     });
   }
 
-  /// Re-mint the voice token now (seat changes): the server mints
-  /// listener-tier tokens for seatless members and full tokens for
-  /// seated members and the owner, so the token must follow the seat.
-  /// A re-minted token only takes effect on the next join — the
-  /// LiveKit server refreshes tokens for a live session itself — so
-  /// this keeps a fresh token ready for a reconnect and re-schedules
-  /// the renewal. A failed re-mint keeps the old token.
+  /// Re-mint the voice token now (seat changes) and re-join with it:
+  /// the server mints listener-tier tokens for seatless members and
+  /// full tokens for seated members and the owner, so the live
+  /// session itself must move to the fresh token — a listener-tier
+  /// session can never publish the mic. Mic/camera state is restored
+  /// after the re-join. A failed token fetch keeps the old session;
+  /// a failed re-join marks voice failed instead of pretending.
   @override
   Future<void> refreshToken() async {
+    final inFlight = _refreshInFlight;
+    if (inFlight != null) return inFlight;
+    final future = _refreshTokenOnce();
+    _refreshInFlight = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_refreshInFlight, future)) _refreshInFlight = null;
+    }
+  }
+
+  Future<void> _refreshTokenOnce() async {
     if (_state != RtcConnectionState.joined || _authToken.isEmpty) return;
+    final wasMic = _publishing;
+    final wasCamera = _publishingCamera;
+    var rejoinStarted = false;
     try {
       final credentials = await _fetchCredentials(roomId: _lastRoomId);
+      final url = credentials['url']?.toString() ??
+          credentials['server_url']?.toString() ??
+          _serverUrl;
       final token = credentials['token']?.toString() ?? '';
-      if (token.isEmpty) return;
-      _lastToken = token;
+      if (url.isEmpty || token.isEmpty) return;
+      _roomName = credentials['room']?.toString() ?? _roomName;
+      _state = RtcConnectionState.reconnecting;
+      rejoinStarted = true;
+      await _destroyRoom();
+      _publishing = false;
+      _publishingCamera = false;
+      await _connectRoom(url, token);
       _scheduleRenewal(credentials['expires_at']);
+      if (wasMic) await _publishMic(true);
+      if (wasCamera) await _publishCamera(true);
     } catch (error) {
-      debugPrint('VybeD LiveKit token renewal failed: $error');
+      debugPrint('Voice token renewal failed: $error');
+      if (rejoinStarted && _state != RtcConnectionState.joined) {
+        _state = RtcConnectionState.failed;
+        _publishing = false;
+        _publishingCamera = false;
+        await _destroyRoom();
+      }
     }
   }
 
@@ -275,33 +313,41 @@ class LiveKitRtcAdapter implements RtcAdapter {
         ? decoded.map((key, value) => MapEntry(key.toString(), value))
         : <String, dynamic>{};
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw StateError(
-        cleanErrorMessage(
-          data['error']?.toString(),
-          fallback: 'Unable to connect voice',
-        ),
-      );
+      throw StateError('Voice is not available. Try again.');
     }
     return data;
   }
 
   @override
   Future<void> setMicPublished(bool enabled) async {
+    try {
+      await _publishMic(enabled);
+    } catch (_) {
+      if (!enabled) {
+        throw StateError('Mic could not turn off. Try again.');
+      }
+      // One retry on a fresh session: the live session may still hold
+      // a listener-tier token from before the seat was taken, which
+      // can never publish. Re-joining mints publish rights.
+      await refreshToken();
+      try {
+        await _publishMic(true);
+      } catch (_) {
+        throw StateError('Mic could not turn on. Try again.');
+      }
+    }
+  }
+
+  Future<void> _publishMic(bool enabled) async {
     final room = _room;
     if (_state != RtcConnectionState.joined || room == null) {
-      throw StateError('LiveKit voice channel is not joined');
+      throw StateError('Voice is not connected. Try again.');
     }
     final local = room.localParticipant;
     if (local == null) {
-      throw StateError('LiveKit voice channel is not joined');
+      throw StateError('Voice is not connected. Try again.');
     }
-    try {
-      await local.setMicrophoneEnabled(enabled);
-    } catch (error) {
-      // A listener-tier token has no publish grant: publishing then
-      // fails here instead of silently pretending the mic is live.
-      throw StateError('LiveKit microphone publish failed: $error');
-    }
+    await local.setMicrophoneEnabled(enabled);
     _publishing = enabled;
   }
 
@@ -333,19 +379,27 @@ class LiveKitRtcAdapter implements RtcAdapter {
 
   @override
   Future<void> setCameraPublished(bool enabled) async {
+    try {
+      await _publishCamera(enabled);
+    } catch (_) {
+      throw StateError(
+        enabled
+            ? 'Camera could not turn on. Try again.'
+            : 'Camera could not turn off. Try again.',
+      );
+    }
+  }
+
+  Future<void> _publishCamera(bool enabled) async {
     final room = _room;
     if (_state != RtcConnectionState.joined || room == null) {
-      throw StateError('LiveKit voice channel is not joined');
+      throw StateError('Voice is not connected. Try again.');
     }
     final local = room.localParticipant;
     if (local == null) {
-      throw StateError('LiveKit voice channel is not joined');
+      throw StateError('Voice is not connected. Try again.');
     }
-    try {
-      await local.setCameraEnabled(enabled);
-    } catch (error) {
-      throw StateError('LiveKit camera publish failed: $error');
-    }
+    await local.setCameraEnabled(enabled);
     _publishingCamera = enabled;
     _notifyMediaChanged();
   }
@@ -354,15 +408,15 @@ class LiveKitRtcAdapter implements RtcAdapter {
   Future<void> publishGiftEvent(Map<String, dynamic> event) async {
     final room = _room;
     if (_state != RtcConnectionState.joined || room == null) {
-      throw StateError('LiveKit gift data stream is unavailable');
+      throw StateError('Gift could not be sent. Try again.');
     }
     final local = room.localParticipant;
     if (local == null) {
-      throw StateError('LiveKit gift data stream is unavailable');
+      throw StateError('Gift could not be sent. Try again.');
     }
     final bytes = Uint8List.fromList(utf8.encode(jsonEncode(event)));
     if (bytes.length > 1024) {
-      throw StateError('Gift event exceeds data-stream packet limit');
+      throw StateError('Gift could not be sent. Try again.');
     }
     // The room also receives gift events on this topic (see the
     // DataReceivedEvent listener in join); the gift-events poll stays
@@ -407,7 +461,7 @@ class LiveKitRtcAdapter implements RtcAdapter {
     try {
       await room.dispose();
     } catch (error) {
-      debugPrint('VybeD LiveKit room cleanup failed: $error');
+      debugPrint('Voice room cleanup failed: $error');
     }
   }
 

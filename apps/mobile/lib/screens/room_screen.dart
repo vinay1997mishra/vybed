@@ -138,6 +138,9 @@ class _RoomScreenState extends State<RoomScreen>
   final Set<String> selectedReceiverIds = <String>{};
   final Set<String> selectedGiftIds = <String>{};
   bool muted = true;
+  // Stale-poll guard: a members poll carrying the old mic_muted=1
+  // must not auto-mute right after a local unmute.
+  DateTime? _lastLocalUnmuteAt;
   String voiceStatus = 'Connecting…';
   RtcAdapter? rtc;
   VoidCallback? _rtcMediaListener;
@@ -831,7 +834,13 @@ class _RoomScreenState extends State<RoomScreen>
     final ownMuted = ownRow.isNotEmpty &&
         (ownRow.first['mic_muted'] == 1 ||
             ownRow.first['mic_muted']?.toString() == '1');
-    if (ownMuted && (mySeat != null || wasOnSeat) && !muted) {
+    final recentLocalUnmute = _lastLocalUnmuteAt != null &&
+        DateTime.now().difference(_lastLocalUnmuteAt!) <
+            const Duration(seconds: 10);
+    if (ownMuted &&
+        (mySeat != null || wasOnSeat) &&
+        !muted &&
+        !recentLocalUnmute) {
       try {
         await rtc?.setMicPublished(false);
       } catch (_) {
@@ -3511,7 +3520,7 @@ class _RoomScreenState extends State<RoomScreen>
         voiceStatus = !voicePermissionGranted
             ? 'Listening • microphone permission needed'
             : candidate is LiveKitRtcAdapter
-                ? 'LiveKit voice connected'
+                ? 'Voice connected'
                 : 'Local voice mode';
       });
     } catch (_) {
@@ -3661,7 +3670,7 @@ class _RoomScreenState extends State<RoomScreen>
     if (adapter is! LiveKitRtcAdapter) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Video needs the live room server')),
+        const SnackBar(content: Text('Video is not available here')),
       );
       return;
     }
@@ -3671,10 +3680,16 @@ class _RoomScreenState extends State<RoomScreen>
       await adapter.setCameraPublished(enable);
       if (!mounted) return;
       setState(() => cameraPublished = enable);
-    } catch (error) {
+    } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Camera unavailable: $error')),
+        SnackBar(
+          content: Text(
+            enable
+                ? 'Camera could not turn on. Try again.'
+                : 'Camera could not turn off. Try again.',
+          ),
+        ),
       );
     }
   }
@@ -6514,13 +6529,20 @@ class _RoomScreenState extends State<RoomScreen>
         );
         return;
       }
+      if (enable) _lastLocalUnmuteAt = DateTime.now();
       await rtc?.setMicPublished(enable);
       if (!mounted) return;
       setState(() => muted = !enable);
-    } catch (error) {
+    } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Microphone unavailable: $error')),
+        SnackBar(
+          content: Text(
+            enable
+                ? 'Mic could not turn on. Try again.'
+                : 'Mic could not turn off. Try again.',
+          ),
+        ),
       );
     }
   }
