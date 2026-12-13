@@ -498,9 +498,9 @@ test("ludo_exchange fixed rate, one way, duplicate-safe", async () => {
 test("op coverage lists are disjoint, exact counts, full contract", () => {
   const impl = new Set(IMPLEMENTED_OPS);
   for (const op of FAIL_CLOSED_OPS) assert.equal(impl.has(op), false, op);
-  assert.equal(IMPLEMENTED_OPS.length, 100);
+  assert.equal(IMPLEMENTED_OPS.length, 101);
   assert.equal(FAIL_CLOSED_OPS.length, 35);
-  assert.equal(impl.size + FAIL_CLOSED_OPS.length, 135);
+  assert.equal(impl.size + FAIL_CLOSED_OPS.length, 136);
 });
 
 test("tinni-only hierarchy and settlement ops hard-reject on vybed", async () => {
@@ -961,4 +961,25 @@ test("treasury role wallet send/withdraw + role required", async () => {
   }), env(db));
   assert.equal((await res.json()).wallet_balance, 0);
   assert.equal(db.treasury.balance, 50000);
+});
+
+test("role_credential_set validates PIN and role", async () => {
+  const db = new FakeDb();
+  let res = await handleServiceGateway(req({
+    op: "role_credential_set", user_id: "u1",
+    wallet_type: "coin_seller", credential: "1234",
+  }), env(db));
+  assert.equal(res.status, 403);
+  db.users.get("u1").role = "coin_seller";
+  res = await handleServiceGateway(req({
+    op: "role_credential_set", user_id: "u1",
+    wallet_type: "coin_seller", credential: "12",
+  }), env(db));
+  assert.equal(res.status, 400);
+  res = await handleServiceGateway(req({
+    op: "role_credential_set", user_id: "u1",
+    wallet_type: "coin_seller", credential: "1234",
+  }), env(db));
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).credential_set, true);
 });
