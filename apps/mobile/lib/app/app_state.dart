@@ -232,6 +232,10 @@ class AppState extends ChangeNotifier {
   String? sessionToken;
   String? authProvider;
   bool backendConnected = false;
+  // In-flight coalesce (2026-12-13 perf): duplicate refresh calls
+  // share one request instead of hitting the backend twice.
+  Future<void>? _roomsInFlight;
+  Future<void>? _walletInFlight;
   bool isInitializing = true;
   bool isAuthenticated = false;
   // True only when a signed-in account is missing required profile fields.
@@ -899,20 +903,27 @@ class AppState extends ChangeNotifier {
       }
     }
 
-    // Keep requests sequential to avoid a startup burst against the Worker.
-    await loadOptional('wallet', () => refreshWallet(notify: false));
-    await loadOptional('weekly sign-in', () => refreshWeeklySignIn(notify: false));
-    await loadOptional('VIP', () => refreshVip(notify: false));
-    await loadOptional('ID level', () => refreshIdLevel(notify: false));
-    await loadOptional('cosmetics', () => refreshCosmetics(notify: false));
-    await loadOptional('rooms', () async {
-      final remoteRooms = await backend.listRooms();
-      if (remoteRooms != null) {
-        await _replaceRoomsFromRemote(remoteRooms);
-      }
-    });
-    await loadOptional('inbox', () => refreshInbox(notify: false));
-    await loadOptional('call settings', () => refreshCallSettings(notify: false));
+    // Rooms + wallet first, in parallel (2026-12-13 perf): the Party
+    // list and balance show at once; the rest loads in parallel
+    // behind them. Same request count, no extra backend load.
+    await Future.wait<void>([
+      loadOptional('wallet', () => refreshWallet(notify: false)),
+      loadOptional('rooms', () async {
+        final remoteRooms = await backend.listRooms();
+        if (remoteRooms != null) {
+          await _replaceRoomsFromRemote(remoteRooms);
+        }
+      }),
+    ]);
+    notifyListeners();
+    await Future.wait<void>([
+      loadOptional('weekly sign-in', () => refreshWeeklySignIn(notify: false)),
+      loadOptional('VIP', () => refreshVip(notify: false)),
+      loadOptional('ID level', () => refreshIdLevel(notify: false)),
+      loadOptional('cosmetics', () => refreshCosmetics(notify: false)),
+      loadOptional('inbox', () => refreshInbox(notify: false)),
+      loadOptional('call settings', () => refreshCallSettings(notify: false)),
+    ]);
     // 2026-12-09: _replaceRoomsFromRemote mutates `rooms` without
     // notifying, so the Party tab built before this finished kept
     // showing "0 rooms" until something else rebuilt it. Notify once
@@ -922,6 +933,22 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> refreshRooms({bool notify = true}) async {
+    final running = _roomsInFlight;
+    if (running != null) {
+      await running;
+      if (notify) notifyListeners();
+      return;
+    }
+    final future = _refreshRoomsOnce(notify: notify);
+    _roomsInFlight = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_roomsInFlight, future)) _roomsInFlight = null;
+    }
+  }
+
+  Future<void> _refreshRoomsOnce({bool notify = true}) async {
     // 2026-12-09: NO backendConnected gate — the flag flips false on
     // any single background-poll timeout and then no foreground
     // refresh ever runs again. A failed fetch preserves the last list
@@ -1168,6 +1195,22 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> refreshWallet({bool notify = true}) async {
+    final running = _walletInFlight;
+    if (running != null) {
+      await running;
+      if (notify) notifyListeners();
+      return;
+    }
+    final future = _refreshWalletOnce(notify: notify);
+    _walletInFlight = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_walletInFlight, future)) _walletInFlight = null;
+    }
+  }
+
+  Future<void> _refreshWalletOnce({bool notify = true}) async {
     debugPrint('[CRASH-PROBE2] wallet fetch start');
     if (!backendConnected) return;
     debugPrint('[CRASH-PROBE2] wallet backend call start');

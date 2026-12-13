@@ -207,7 +207,9 @@ class _GreedyGirlScreenState extends State<GreedyGirlScreen> {
       );
 
   Future<void> _load({bool silent = false}) async {
-    if (loadingState || drainingBetQueue || betQueue.isNotEmpty) return;
+    // Poll keeps running while bets drain (2026-12-13 perf): the
+    // round/timer stays in sync; queuedDebit keeps balance honest.
+    if (loadingState) return;
     if (!widget.state.backendConnected) {
       if (mounted) {
         setState(() {
@@ -223,37 +225,49 @@ class _GreedyGirlScreenState extends State<GreedyGirlScreen> {
     Map<String, dynamic>? bets;
     Map<String, dynamic>? history;
     Object? failure;
+    // Slices in parallel (2026-12-13 perf), each isolated below.
     // Each slice is fetched on its own (Vinay, 2026-11-23 — "game bhi
     // play nhi ho raha"): one failing slice must not blank the whole
     // game the way the old combined call did. The round is the only
     // required slice; bets/history fall back to empty below, and the
     // balance falls back to the cached coins.
-    try {
-      round = await widget.state.backend.greedyGirlRound();
-    } catch (error) {
-      failure = error;
-      round = null;
-    }
-    try {
-      bets = await widget.state.backend.greedyGirlMyBets();
-    } catch (_) {
-      bets = null;
-    }
-    try {
-      history = await widget.state.backend.greedyGirlHistory();
-    } catch (_) {
-      history = null;
-    }
-    try {
-      await widget.state.refreshWallet(notify: false);
-    } catch (_) {
-      // Balance stays cached; the next poll retries.
-    }
+    await Future.wait<void>([
+      () async {
+        try {
+          round = await widget.state.backend.greedyGirlRound();
+        } catch (error) {
+          failure = error;
+          round = null;
+        }
+      }(),
+      () async {
+        try {
+          bets = await widget.state.backend.greedyGirlMyBets();
+        } catch (_) {
+          bets = null;
+        }
+      }(),
+      () async {
+        try {
+          history = await widget.state.backend.greedyGirlHistory();
+        } catch (_) {
+          history = null;
+        }
+      }(),
+      () async {
+        try {
+          await widget.state.refreshWallet(notify: false);
+        } catch (_) {
+          // Balance stays cached; the next poll retries.
+        }
+      }(),
+    ]);
     loadingState = false;
 
     if (!mounted) return;
-    if (round == null || round['ok'] != true) {
-      final raw = round?['error']?.toString().trim();
+    final roundNow = round;
+    if (roundNow == null || roundNow['ok'] != true) {
+      final raw = roundNow?['error']?.toString().trim();
       final message = raw == null || raw.isEmpty
           ? (failure == null
               ? 'Greedy Girl server did not respond. Tap Retry.'
@@ -273,7 +287,7 @@ class _GreedyGirlScreenState extends State<GreedyGirlScreen> {
       return;
     }
     _applyState(<String, dynamic>{
-      ...round,
+      ...roundNow,
       'wallet_balance': widget.state.coins,
       'today_winnings': bets?['today_winnings'] ?? 0,
       'my_bets': bets?['my_bets'] ?? const <String, dynamic>{},
@@ -402,41 +416,45 @@ class _GreedyGirlScreenState extends State<GreedyGirlScreen> {
     var needsReconcile = false;
 
     try {
+      // Parallel drain (2026-12-13 perf): up to 3 queued taps send at
+      // once instead of one-by-one. Each tap keeps its own request
+      // and amount, so every tap counts in full.
       while (mounted && betQueue.isNotEmpty) {
-        final bet = betQueue.first;
-        Map<String, dynamic>? result;
-        Object? failure;
-
-        try {
-          result = await widget.state.backend.greedyGirlBet(
-            userId: widget.state.userId,
-            foodKey: bet.foodKey,
-            amount: bet.amount,
-            requestId: bet.requestId,
-          );
-        } catch (error) {
-          failure = error;
-        }
-
-        if (!mounted) return;
-        setState(() => _removeQueuedBet(bet));
-
-        if (result?['ok'] == true) {
-          if (result?['my_bets'] is Map) {
-            _applyState(result!);
-          } else {
-            _applyBetAck(result!, bet);
+        final batch = betQueue.take(3).toList(growable: false);
+        final outcomes = await Future.wait(batch.map((bet) async {
+          try {
+            final result = await widget.state.backend.greedyGirlBet(
+              userId: widget.state.userId,
+              foodKey: bet.foodKey,
+              amount: bet.amount,
+              requestId: bet.requestId,
+            );
+            return (bet: bet, result: result, failure: null as Object?);
+          } catch (error) {
+            return (bet: bet, result: null as Map<String, dynamic>?, failure: error as Object?);
           }
-          continue;
-        }
-
-        final returnedState = result?['state'];
-        if (returnedState is Map) {
-          _applyState(Map<String, dynamic>.from(returnedState));
-        } else {
-          needsReconcile = true;
-        }
-
+        }));
+        if (!mounted) return;
+        var showedError = false;
+        for (final outcome in outcomes) {
+          final bet = outcome.bet;
+          final result = outcome.result;
+          final failure = outcome.failure;
+          setState(() => _removeQueuedBet(bet));
+          if (result?['ok'] == true) {
+            if (result?['my_bets'] is Map) {
+              _applyState(Map<String, dynamic>.from(result!));
+            } else {
+              _applyBetAck(result!, bet);
+            }
+            continue;
+          }
+          final returnedState = result?['state'];
+          if (returnedState is Map) {
+            _applyState(Map<String, dynamic>.from(returnedState));
+          } else {
+            needsReconcile = true;
+          }
         final raw = result?['error']?.toString().trim();
         final error = switch (raw) {
           'insufficient_coins' => 'Not enough coins for this bet.',
@@ -450,19 +468,13 @@ class _GreedyGirlScreenState extends State<GreedyGirlScreen> {
               : 'Bet connection failed. Try again.',
           _ => raw.replaceAll('_', ' '),
         };
-        // Retest-4 fix, 2026-12-10: 3x `400 invalid_bet` in the first
-        // 4 Greedy Girl minutes, then 27 identical bets succeeded —
-        // undiagnosable without the request. Log the requestId + the
-        // server's reason (the server now returns `reason`, mirroring
-        // fruit-party) so the next occurrence names its cause.
-        debugPrint(
-          'GreedyGirl bet failed requestId=${bet.requestId} '
-          'food=${bet.foodKey} amount=${bet.amount} '
-          'error=$raw reason=${result?['reason'] ?? ''}',
-        );
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(cleanErrorMessage(error))),
-        );
+          if (!showedError) {
+            showedError = true;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(cleanErrorMessage(error))),
+            );
+          }
+        }
       }
     } finally {
       drainingBetQueue = false;

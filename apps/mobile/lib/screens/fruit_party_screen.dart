@@ -255,7 +255,9 @@ class _FruitPartyScreenState extends State<FruitPartyScreen> {
   }
 
   Future<void> _load({bool silent = false}) async {
-    if (loadingState || drainingBetQueue || betQueue.isNotEmpty) return;
+    // Poll keeps running while bets drain (2026-12-13 perf): the
+    // round/timer stays in sync; queuedDebit keeps balance honest.
+    if (loadingState) return;
     if (!widget.state.backendConnected) {
       if (!silent && mounted) {
         setState(() {
@@ -454,41 +456,45 @@ class _FruitPartyScreenState extends State<FruitPartyScreen> {
     var needsReconcile = false;
 
     try {
+      // Parallel drain (2026-12-13 perf): up to 3 queued taps send at
+      // once instead of one-by-one. Each tap keeps its own request
+      // and amount, so every tap counts in full.
       while (mounted && betQueue.isNotEmpty) {
-        final bet = betQueue.first;
-        Map<String, dynamic>? result;
-        Object? failure;
-
-        try {
-          result = await widget.state.backend.fruitPartyBet(
-            userId: widget.state.userId,
-            fruitKey: bet.fruitKey,
-            amount: bet.amount,
-            requestId: bet.requestId,
-          );
-        } catch (error) {
-          failure = error;
-        }
-
-        if (!mounted) return;
-        setState(() => _removeQueuedBet(bet));
-
-        if (result?['ok'] == true) {
-          if (result?['my_bets'] is Map) {
-            _applyState(Map<String, dynamic>.from(result!));
-          } else {
-            _applyBetAck(result!, bet);
+        final batch = betQueue.take(3).toList(growable: false);
+        final outcomes = await Future.wait(batch.map((bet) async {
+          try {
+            final result = await widget.state.backend.fruitPartyBet(
+              userId: widget.state.userId,
+              fruitKey: bet.fruitKey,
+              amount: bet.amount,
+              requestId: bet.requestId,
+            );
+            return (bet: bet, result: result, failure: null as Object?);
+          } catch (error) {
+            return (bet: bet, result: null as Map<String, dynamic>?, failure: error as Object?);
           }
-          continue;
-        }
-
-        final returnedState = result?['state'];
-        if (returnedState is Map) {
-          _applyState(Map<String, dynamic>.from(returnedState));
-        } else {
-          needsReconcile = true;
-        }
-
+        }));
+        if (!mounted) return;
+        var showedError = false;
+        for (final outcome in outcomes) {
+          final bet = outcome.bet;
+          final result = outcome.result;
+          final failure = outcome.failure;
+          setState(() => _removeQueuedBet(bet));
+          if (result?['ok'] == true) {
+            if (result?['my_bets'] is Map) {
+              _applyState(Map<String, dynamic>.from(result!));
+            } else {
+              _applyBetAck(result!, bet);
+            }
+            continue;
+          }
+          final returnedState = result?['state'];
+          if (returnedState is Map) {
+            _applyState(Map<String, dynamic>.from(returnedState));
+          } else {
+            needsReconcile = true;
+          }
         final raw = result?['error']?.toString().trim();
         final error = switch (raw) {
           'insufficient_coins' => 'Not enough coins for this bet.',
@@ -502,9 +508,13 @@ class _FruitPartyScreenState extends State<FruitPartyScreen> {
               : 'Bet connection failed. Try again.',
           _ => raw.replaceAll('_', ' '),
         };
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(cleanErrorMessage(error))),
-        );
+          if (!showedError) {
+            showedError = true;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(cleanErrorMessage(error))),
+            );
+          }
+        }
       }
     } finally {
       drainingBetQueue = false;

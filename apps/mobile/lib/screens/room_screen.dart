@@ -614,7 +614,15 @@ class _RoomScreenState extends State<RoomScreen>
     // still refresh data immediately through the same loaders.
     bool appIsActive() =>
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    var roomPollTick = 0;
     roomPollTimer = Timer.periodic(const Duration(seconds: 6), (_) {
+      roomPollTick++;
+      // Live socket connected ho to poll fallback 12s (2026-12-13
+      // perf): live events already push changes instantly, the poll
+      // only catches misses — half the requests, D1 limit bachta hai.
+      final liveConnected =
+          LiveSocket.instance.isConnected('room:${widget.room.id}');
+      if (liveConnected && roomPollTick.isOdd) return;
       if (appIsActive()) _loadRoomSeparate();
       if (appIsActive()) unawaited(_refreshRoomBgm());
     });
@@ -926,6 +934,11 @@ class _RoomScreenState extends State<RoomScreen>
   /// the fetch outcome (one failure transient, two in a row confirm with
   /// the server before exiting).
   void _loadRoomSeparate() {
+    // Chat cap (2026-12-13 perf): keep only the latest 200 messages
+    // in memory so a long room session stays light.
+    if (chat.length > 200) {
+      chat.removeRange(0, chat.length - 200);
+    }
     if (!widget.state.backendConnected) return;
     unawaited(_loadRoomMembers());
     unawaited(_loadRoomMessages());
@@ -5096,7 +5109,7 @@ class _RoomScreenState extends State<RoomScreen>
     _pressLuckyWinMultiplier = 0;
     _pressLuckyWinGift = null;
     final batchTotals = <int>[];
-    final results = await Future.wait<bool>([
+    final resultsFuture = Future.wait<bool>([
       for (final gift in selectedGifts)
         for (final id in recipientIds)
           _sendGiftByDefinition(
@@ -5109,6 +5122,17 @@ class _RoomScreenState extends State<RoomScreen>
             batchTotals: batchTotals,
           ),
     ]);
+    // Effect turant, server confirm background me (2026-12-13 perf).
+    _playOptimisticSendEffects(
+      flyGifts: flyGifts,
+      mediaGifts: mediaGifts,
+      recipientIds: recipientIds,
+      comboCount: comboCount,
+      giftName: comboCount > 1
+          ? '${selectedGifts.first['name'] ?? 'Gift'} x$comboCount'
+          : (selectedGifts.first['name'] ?? 'Gift').toString(),
+    );
+    final results = await resultsFuture;
     if (!mounted) return;
     final sentCopies =
         results.where((sent) => sent).length * comboCount;
@@ -5143,79 +5167,6 @@ class _RoomScreenState extends State<RoomScreen>
         ),
       ),
     );
-    // Effects, once for the whole send: fly-effect gifts play ONE
-    // split effect (one gift in the centre that splits to every
-    // receiver's DP); video/GLB gifts play ONE dialog per gift
-    // (not one per recipient any more).
-    for (final gift in flyGifts) {
-      final displayGift = Map<String, dynamic>.from(gift);
-      if (comboCount > 1) {
-        displayGift['name'] =
-            '${gift['name'] ?? 'Gift'} x$comboCount';
-        displayGift['count'] = comboCount;
-      }
-      _playGiftEffect(
-        displayGift,
-        receiverId: recipientIds.first,
-        receiverIds: recipientIds,
-        senderId: widget.state.userId,
-      );
-    }
-    for (final gift in mediaGifts) {
-      if (!mounted) return;
-      final displayGift = Map<String, dynamic>.from(gift);
-      if (comboCount > 1) {
-        displayGift['name'] =
-            '${gift['name'] ?? 'Gift'} x$comboCount';
-        displayGift['count'] = comboCount;
-      }
-      final videoKey =
-          (gift['video_key'] ?? gift['videoKey'] ?? '').toString().trim();
-      final glbKey =
-          (gift['glb_key'] ?? gift['glbKey'] ?? '').toString().trim();
-      final svgaKey =
-          (gift['svga_key'] ?? gift['svgaKey'] ?? '').toString().trim();
-      if (!blockGiftEffects &&
-          svgaKey.isNotEmpty &&
-          !_isDragonGift(displayGift)) {
-        unawaited(_playGiftSvga(displayGift,
-            receiverId: recipientIds.first, svgaKey: svgaKey));
-      } else if (!blockGiftEffects && videoKey.isNotEmpty) {
-        unawaited(_playGiftVideo(displayGift,
-            receiverId: recipientIds.first, videoKey: videoKey));
-      } else if (!blockGiftEffects && glbKey.isNotEmpty) {
-        unawaited(_playGiftGlb(displayGift,
-            receiverId: recipientIds.first, glbKey: glbKey));
-      } else {
-        _playGiftEffect(
-          displayGift,
-          receiverId: recipientIds.first,
-          receiverIds: recipientIds,
-          senderId: widget.state.userId,
-        );
-      }
-    }
-    if (mounted && sentCopies > 0) {
-      final firstReceiver = membersBySeat.values.firstWhere(
-        (member) => member['user_id']?.toString() == recipientIds.first,
-        orElse: () => <String, dynamic>{},
-      );
-      final firstReceiverName = (firstReceiver['display_name'] ??
-              firstReceiver['name'] ??
-              firstReceiver['nickname'] ??
-              (recipientIds.first == widget.state.userId
-                  ? widget.state.displayName
-                  : recipientIds.first))
-          .toString();
-      _showGiftRibbon(
-        event: <String, dynamic>{
-          'gift_name': sendGiftName,
-        },
-        senderName: widget.state.displayName,
-        receiverName: firstReceiverName,
-        giftName: sendGiftName,
-      );
-    }
     // The whole bulk send landed: show the combo button so the same gift
     // can be sent again to the same users. It hides by itself after 5s
     // without a touch, and every touch restarts the 5s timer.
@@ -12389,10 +12340,20 @@ class _RoomScreenState extends State<RoomScreen>
     var listenerAttached = false;
     var closeTriggered = false;
     try {
-      final player = gift_video.VideoPlayerController.networkUrl(
-        Uri.parse(widget.state.backend.fileUrl(videoKey)),
-        httpHeaders: widget.state.backend.fileHeaders,
+      // Video gift from disk cache (2026-12-13 perf): downloaded once,
+      // then played from the phone; network only as fallback.
+      final cachedVideo = await MediaDiskCache.download(
+        area: MediaCacheArea.gift,
+        fileUrl: widget.state.backend.fileUrl(videoKey),
+        headers: widget.state.backend.fileHeaders,
       );
+      if (!mounted) return;
+      final player = cachedVideo != null
+          ? gift_video.VideoPlayerController.file(cachedVideo)
+          : gift_video.VideoPlayerController.networkUrl(
+              Uri.parse(widget.state.backend.fileUrl(videoKey)),
+              httpHeaders: widget.state.backend.fileHeaders,
+            );
       controller = player;
       await player.initialize();
       await player.setLooping(false);
@@ -12549,6 +12510,86 @@ class _RoomScreenState extends State<RoomScreen>
   /// the dialog is transparent too — the room shows through behind the
   /// gift, unlike the black video dialog. Plays once, then closes.
   /// Falls back to the simple effect if the SVGA cannot load.
+  /// Optimistic gift effects (2026-12-13 perf): effect + ribbon play
+  /// the moment the send starts; the server confirm runs in the
+  /// background. Combo stays parallel/continuous and the 2.0x /
+  /// big-gift size rule inside the effect players is unchanged.
+  void _playOptimisticSendEffects({
+    required List<Map<String, dynamic>> flyGifts,
+    required List<Map<String, dynamic>> mediaGifts,
+    required List<String> recipientIds,
+    required int comboCount,
+    required String giftName,
+  }) {
+    for (final gift in flyGifts) {
+      final displayGift = Map<String, dynamic>.from(gift);
+      if (comboCount > 1) {
+        displayGift['name'] = '${gift['name'] ?? 'Gift'} x$comboCount';
+        displayGift['count'] = comboCount;
+      }
+      _playGiftEffect(
+        displayGift,
+        receiverId: recipientIds.first,
+        receiverIds: recipientIds,
+        senderId: widget.state.userId,
+      );
+    }
+    for (final gift in mediaGifts) {
+      if (!mounted) return;
+      final displayGift = Map<String, dynamic>.from(gift);
+      if (comboCount > 1) {
+        displayGift['name'] = '${gift['name'] ?? 'Gift'} x$comboCount';
+        displayGift['count'] = comboCount;
+      }
+      final videoKey =
+          (gift['video_key'] ?? gift['videoKey'] ?? '').toString().trim();
+      final glbKey =
+          (gift['glb_key'] ?? gift['glbKey'] ?? '').toString().trim();
+      final svgaKey =
+          (gift['svga_key'] ?? gift['svgaKey'] ?? '').toString().trim();
+      if (!blockGiftEffects &&
+          svgaKey.isNotEmpty &&
+          !_isDragonGift(displayGift)) {
+        unawaited(_playGiftSvga(displayGift,
+            receiverId: recipientIds.first, svgaKey: svgaKey));
+      } else if (!blockGiftEffects && videoKey.isNotEmpty) {
+        unawaited(_playGiftVideo(displayGift,
+            receiverId: recipientIds.first, videoKey: videoKey));
+      } else if (!blockGiftEffects && glbKey.isNotEmpty) {
+        unawaited(_playGiftGlb(displayGift,
+            receiverId: recipientIds.first, glbKey: glbKey));
+      } else {
+        _playGiftEffect(
+          displayGift,
+          receiverId: recipientIds.first,
+          receiverIds: recipientIds,
+          senderId: widget.state.userId,
+        );
+      }
+    }
+    if (mounted) {
+      final firstReceiver = membersBySeat.values.firstWhere(
+        (member) => member['user_id']?.toString() == recipientIds.first,
+        orElse: () => <String, dynamic>{},
+      );
+      final firstReceiverName = (firstReceiver['display_name'] ??
+              firstReceiver['name'] ??
+              firstReceiver['nickname'] ??
+              (recipientIds.first == widget.state.userId
+                  ? widget.state.displayName
+                  : recipientIds.first))
+          .toString();
+      _showGiftRibbon(
+        event: <String, dynamic>{
+          'gift_name': giftName,
+        },
+        senderName: widget.state.displayName,
+        receiverName: firstReceiverName,
+        giftName: giftName,
+      );
+    }
+  }
+
   Future<void> _playGiftSvga(
     Map<String, dynamic> gift, {
     required String receiverId,
@@ -13026,7 +13067,7 @@ class _RoomScreenState extends State<RoomScreen>
     _pressLuckyWinMultiplier = 0;
     _pressLuckyWinGift = null;
     final batchTotals = <int>[];
-    final results = await Future.wait<bool>([
+    final resultsFuture = Future.wait<bool>([
       for (final gift in gifts)
         for (final id in recipientIds)
           _sendGiftByDefinition(
@@ -13039,6 +13080,18 @@ class _RoomScreenState extends State<RoomScreen>
             batchTotals: batchTotals,
           ),
     ]);
+    // Effect turant har combo press par, confirm background me
+    // (2026-12-13 perf) — combo parallel/continuous hi rehta hai.
+    _playOptimisticSendEffects(
+      flyGifts: flyGifts,
+      mediaGifts: mediaGifts,
+      recipientIds: recipientIds,
+      comboCount: _giftComboCount,
+      giftName: _giftComboCount > 1
+          ? '${gifts.first['name'] ?? 'Gift'} x$_giftComboCount'
+          : (gifts.first['name'] ?? 'Gift').toString(),
+    );
+    final results = await resultsFuture;
     if (!mounted) return 0;
     final sentCopies =
         results.where((sent) => sent).length * _giftComboCount;
@@ -13121,76 +13174,6 @@ class _RoomScreenState extends State<RoomScreen>
         ),
       ),
     );
-    // Effects, once for the whole press.
-    for (final gift in flyGifts) {
-      final displayGift = Map<String, dynamic>.from(gift);
-      if (_giftComboCount > 1) {
-        displayGift['name'] =
-            '${gift['name'] ?? 'Gift'} x$_giftComboCount';
-        displayGift['count'] = _giftComboCount;
-      }
-      _playGiftEffect(
-        displayGift,
-        receiverId: recipientIds.first,
-        receiverIds: recipientIds,
-        senderId: widget.state.userId,
-      );
-    }
-    for (final gift in mediaGifts) {
-      if (!mounted) return sentCopies;
-      final displayGift = Map<String, dynamic>.from(gift);
-      if (_giftComboCount > 1) {
-        displayGift['name'] =
-            '${gift['name'] ?? 'Gift'} x$_giftComboCount';
-        displayGift['count'] = _giftComboCount;
-      }
-      final videoKey =
-          (gift['video_key'] ?? gift['videoKey'] ?? '').toString().trim();
-      final glbKey =
-          (gift['glb_key'] ?? gift['glbKey'] ?? '').toString().trim();
-      final svgaKey =
-          (gift['svga_key'] ?? gift['svgaKey'] ?? '').toString().trim();
-      if (!blockGiftEffects &&
-          svgaKey.isNotEmpty &&
-          !_isDragonGift(displayGift)) {
-        unawaited(_playGiftSvga(displayGift,
-            receiverId: recipientIds.first, svgaKey: svgaKey));
-      } else if (!blockGiftEffects && videoKey.isNotEmpty) {
-        unawaited(_playGiftVideo(displayGift,
-            receiverId: recipientIds.first, videoKey: videoKey));
-      } else if (!blockGiftEffects && glbKey.isNotEmpty) {
-        unawaited(_playGiftGlb(displayGift,
-            receiverId: recipientIds.first, glbKey: glbKey));
-      } else {
-        _playGiftEffect(
-          displayGift,
-          receiverId: recipientIds.first,
-          receiverIds: recipientIds,
-          senderId: widget.state.userId,
-        );
-      }
-    }
-    if (mounted) {
-      final firstReceiver = membersBySeat.values.firstWhere(
-        (member) => member['user_id']?.toString() == recipientIds.first,
-        orElse: () => <String, dynamic>{},
-      );
-      final firstReceiverName = (firstReceiver['display_name'] ??
-              firstReceiver['name'] ??
-              firstReceiver['nickname'] ??
-              (recipientIds.first == widget.state.userId
-                  ? widget.state.displayName
-                  : recipientIds.first))
-          .toString();
-      _showGiftRibbon(
-        event: <String, dynamic>{
-          'gift_name': pressGiftName,
-        },
-        senderName: widget.state.displayName,
-        receiverName: firstReceiverName,
-        giftName: pressGiftName,
-      );
-    }
     return sentCopies;
   }
 

@@ -35,7 +35,8 @@ test("SVGA gift: app plays SVGA full-screen for any gift with svga_key", () => {
   // press, Mr. Wrong, 2026-12-07 — one SVGA dialog per gift per press,
   // not one per recipient.)
   const sites = roomScreen.match(/svgaKey\.isNotEmpty &&\s+!_isDragonGift\(/g) ?? [];
-  assert.equal(sites.length, 5, `expected 5 SVGA dispatch sites, got ${sites.length}`);
+  // 2026-12-13 perf: bulk + combo share one optimistic helper site (5 -> 4).
+  assert.equal(sites.length, 4, `expected 4 SVGA dispatch sites, got ${sites.length}`);
   assert.match(roomScreen, /await _playGiftSvga\(/);
   assert.match(roomScreen, /Future<void> _playGiftSvga\(/);
   assert.match(roomScreen, /static const int _bigGiftCoinThreshold = 500000;/);
@@ -67,8 +68,8 @@ test("Dragon gift: centre of the screen, wings flapping 2-3s, then to the DP", (
   // (3 original + 2 parallel batch sites, Mr. Wrong, 2026-12-07).
   const dragonExclusions =
     roomScreen.match(/!_isDragonGift\((gift|displayGift)\)/g) ?? [];
-  assert.equal(dragonExclusions.length, 5,
-    `expected 5 dragon exclusions at the dispatch sites, got ${dragonExclusions.length}`);
+  assert.equal(dragonExclusions.length, 4,
+    `expected 4 dragon exclusions at the dispatch sites, got ${dragonExclusions.length}`);
   // Centre effect: dragon tween is 3s (2s hold + 1s flight) and the
   // clear timer is 3.2s; the dragon SVGA is BIG and loops so the wings
   // keep flapping while it flies to the DP; the dragon SHRINKS as it

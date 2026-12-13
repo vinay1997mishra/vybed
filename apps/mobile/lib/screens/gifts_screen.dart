@@ -80,13 +80,21 @@ class _GiftsScreenState extends State<GiftsScreen> {
     });
     // Gift-box open (2026-12-07): prefetch the missing tile PNGs in the
     // background so every gift touched here is saved permanently and the
-    // next open shows tiles from disk. SVGA is never prefetched.
+    // next open shows tiles from disk. Popular gifts' video effects
+    // prefetch in parallel too (2026-12-13 perf) so the first send
+    // plays from disk, not the network.
     unawaited(MediaDiskCache.syncGiftTiles(
       gifts: rows,
       tileUrlFor: (gift) {
         final assetKey = gift['asset_key']?.toString().trim() ?? '';
         if (assetKey.isEmpty) return '';
         return state.backend.fileUrl(assetKey);
+      },
+      effectUrlFor: (gift) {
+        final videoKey =
+            (gift['video_key'] ?? gift['videoKey'] ?? '').toString().trim();
+        if (videoKey.isEmpty) return '';
+        return state.backend.fileUrl(videoKey);
       },
       headers: state.backend.fileHeaders,
     ));

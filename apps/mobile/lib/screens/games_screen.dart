@@ -64,6 +64,14 @@ class GamesScreen extends StatefulWidget {
 }
 
 class _GamesScreenState extends State<GamesScreen> {
+  @override
+  void initState() {
+    super.initState();
+    // Warm the WebView engine while the game list shows, so the
+    // first game page opens fast (2026-12-13 perf).
+    H5WebViewState.warmUp();
+  }
+
   /// One banner room-open per Ludo board: a repeated DvxBanners
   /// message must not pop another route off the stack.
   bool _bannerRoomOpening = false;
