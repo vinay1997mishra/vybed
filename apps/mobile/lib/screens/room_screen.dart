@@ -14959,7 +14959,7 @@ class _RoomScreenState extends State<RoomScreen>
             Positioned(
             key: const Key('room-game-floating-position'),
             right: 8,
-            bottom: 138,
+            bottom: 118,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               // Right-aligned: the Game Center button keeps its exact
