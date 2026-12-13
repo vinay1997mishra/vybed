@@ -188,6 +188,14 @@ class FakeDb {
       return u ? { ...u } : null;
     }
     if (sql.includes("FROM owner_user_controls")) return null;
+    if (sql.includes("FROM service_session_revocations")) {
+      return this.revokedHashes && this.revokedHashes.has(b[0])
+        ? { x: 1 } : null;
+    }
+    if (sql.includes("FROM user_auth_identities")) {
+      return this.googleIdentities && this.googleIdentities.has(b[0])
+        ? { subject: this.googleIdentities.get(b[0]) } : null;
+    }
     if (sql.includes("changes()=1") && this.lastChanges !== 1
         && !sql.startsWith("SELECT")) return ok(0);
     if (sql.startsWith("SELECT") && sql.includes("FROM owner_user_tags")) {
@@ -498,9 +506,9 @@ test("ludo_exchange fixed rate, one way, duplicate-safe", async () => {
 test("op coverage lists are disjoint, exact counts, full contract", () => {
   const impl = new Set(IMPLEMENTED_OPS);
   for (const op of FAIL_CLOSED_OPS) assert.equal(impl.has(op), false, op);
-  assert.equal(IMPLEMENTED_OPS.length, 102);
-  assert.equal(FAIL_CLOSED_OPS.length, 35);
-  assert.equal(impl.size + FAIL_CLOSED_OPS.length, 137);
+  assert.equal(IMPLEMENTED_OPS.length, 104);
+  assert.equal(FAIL_CLOSED_OPS.length, 34);
+  assert.equal(impl.size + FAIL_CLOSED_OPS.length, 138);
 });
 
 test("tinni-only hierarchy and settlement ops hard-reject on vybed", async () => {
@@ -982,4 +990,60 @@ test("role_credential_set validates PIN and role", async () => {
   }), env(db));
   assert.equal(res.status, 200);
   assert.equal((await res.json()).credential_set, true);
+});
+
+test("auth_google_upsert uses injected login logic, fail-closed without", async () => {
+  const db = new FakeDb();
+  let res = await handleServiceGateway(
+    req({ op: "auth_google_upsert", google_sub: "sub1" }), env(db));
+  assert.equal(res.status, 503);
+  assert.equal((await res.json()).error, "op_not_configured");
+  const deps = {
+    googleUpsert: async (claims) => {
+      assert.equal(claims.sub, "sub1");
+      return { user: { id: "g_sub1", display_name: "G" },
+        userId: "g_sub1", isNewGoogleAccount: true };
+    },
+  };
+  res = await handleServiceGateway(
+    req({ op: "auth_google_upsert", google_sub: "sub1",
+      email: "g@example.com", name: "G" }), env(db), deps);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.user.user_id, "g_sub1");
+  assert.equal(body.is_new_user, true);
+});
+
+test("worker_session_mint checks revoked, identity, user", async () => {
+  const db = new FakeDb();
+  db.googleIdentities = new Map([["u1", "sub1"]]);
+  db.revokedHashes = new Set();
+  const hash = "a".repeat(64);
+  const deps = { mintWorkerSession: async (userId) => "tok-" + userId };
+  const mintEnv = { ...env(db), SESSION_SECRET: "test-secret" };
+  const call = (body) => handleServiceGateway(
+    req({ op: "worker_session_mint", ...body }), mintEnv, deps);
+  let res = await call({ user_id: "u1", token_hash: hash });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).token, "tok-u1");
+  // revoked GCloud token hash -> 401, no hint
+  db.revokedHashes.add(hash);
+  res = await call({ user_id: "u1", token_hash: hash });
+  assert.equal(res.status, 401);
+  assert.equal((await res.json()).error, "unauthorized");
+  db.revokedHashes.clear();
+  // no google identity linked -> 401
+  res = await call({ user_id: "u2", token_hash: hash });
+  assert.equal(res.status, 401);
+  // unknown user -> 401
+  res = await call({ user_id: "nope", token_hash: hash });
+  assert.equal(res.status, 401);
+  // bad hash shape -> 401
+  res = await call({ user_id: "u1", token_hash: "xyz" });
+  assert.equal(res.status, 401);
+  // no injection -> fail-closed 503
+  res = await handleServiceGateway(
+    req({ op: "worker_session_mint", user_id: "u1", token_hash: hash }),
+    mintEnv);
+  assert.equal(res.status, 503);
 });
