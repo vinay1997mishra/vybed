@@ -21,19 +21,17 @@ const List<String> kHiddenApiOriginFragments = <String>[
 
 /// Fragments of the asset store address.
 //
-// Worker auth (Vinay, 2026-12-03): assets NO LONGER load from the public
-// R2 URL — the R2 bucket is private. Assets load ONLY through the Worker
-// at /assets/<secret>/..., so nobody can find or open R2 directly. The
-// secret is a path segment, so every URL built from this base (H5 pages,
-// images, SVGA, videos) carries it automatically — including relative
-// asset URLs inside H5 pages.
+// GCloud assets (Mr. Wrong, 2026-12-13 raat): catalog assets (H5
+// pages, VIP frames/tags/medals, vehicles, store art, SVGA, videos)
+// load from the GCloud bucket — the app no longer connects directly
+// to Cloudflare for assets. Permanent data stays on Cloudflare
+// (D1/R2, final design); this base is the GCloud copy of the catalog
+// assets, same keys as R2. Gift/custom media goes through the
+// backend /cdn route (GCS-first, mirror on miss), and private user
+// files stay on the authenticated backend routes.
 const List<String> kHiddenAssetBaseFragments = <String>[
-  'aHR0cHM6Ly9kYXJr',
-  'dmliZXgtYXBpLm1p',
-  'c2hyYWppaTc5OTEu',
-  'd29ya2Vycy5kZXYv',
-  'YXNzZXRzLzk3OTMz',
-  'MGI4M2ViMGRkNTY3',
-  'NTUzZjk4YWNkNGMz',
-  'N2Fh',
+  'aHR0cHM6Ly9zdG9y',
+  'YWdlLmdvb2dsZWFw',
+  'aXMuY29tL2Rhcmt2',
+  'aWJleC1oNQ==',
 ];

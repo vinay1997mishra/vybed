@@ -14419,13 +14419,13 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
     const url = new URL(request.url);
 
-    // R2 is PRIVATE (r2.dev disabled 2026-12-03) — no direct R2 link
-    // exists anywhere. Every catalog URL (VIP frames, vehicles, medals,
-    // tags, ribbons, ...) is built from the Worker /assets/<secret>/
-    // route, with the secret from env so it never appears in this repo.
-    if (env.ASSET_AUTH_SECRET) {
-      setAssetBaseUrl(`${url.origin}/assets/${env.ASSET_AUTH_SECRET}`);
-    }
+    // Catalog assets live on GCloud (Mr. Wrong, 2026-12-13 raat):
+    // every catalog URL (VIP frames, vehicles, medals, tags,
+    // ribbons, ...) is built from the GCloud bucket base, same keys
+    // as R2. Permanent data stays on R2 (private, r2.dev disabled
+    // 2026-12-03); the Worker /assets/<secret>/ route stays only as
+    // the mirror source for the GCloud copy, never app-facing.
+    setAssetBaseUrl("https://storage.googleapis.com/darkvibex-h5");
 
     const inviteLandingMatch = url.pathname.match(/^\/invite\/([1-9]\d{6})$/);
 
