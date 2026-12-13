@@ -1918,8 +1918,14 @@ HANDLERS.owner_audit_write = async (db, p) => {
 HANDLERS.owner_search_users = async (db, p) => {
   const q = `%${String(p.query || "").slice(0, 100)}%`;
   const limit = optLimit(p.limit, 50, 200);
+  // current_room: latest room_members room (Room Speaker presence,
+  // 2026-12-13) so the GCloud listen-token can resolve where the
+  // user currently is; null when the user is in no room.
   const page = await db.prepare(
-    `SELECT id, public_id, display_name, avatar_key, coins, diamonds, vip_level, role
+    `SELECT id, public_id, display_name, avatar_key, coins, diamonds, vip_level, role,
+            (SELECT m.room_id FROM room_members m
+              WHERE m.user_id = users.id
+              ORDER BY m.updated_at DESC LIMIT 1) AS current_room
      FROM users WHERE id LIKE ? OR public_id LIKE ? OR display_name LIKE ? LIMIT ?`)
     .bind(q, q, q, limit).all();
   return { users: page.results || [] };
