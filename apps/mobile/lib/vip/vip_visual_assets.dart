@@ -499,6 +499,31 @@ const Map<int, String> vipEntryEffectLocalAssets = <int, String>{};
 String? vipEntryEffectLocalAssetForVipLevel(int level) =>
     vipEntryEffectLocalAssets[level];
 
+/// True when the animal entry banner shows for [level]: every VIP
+/// level 1-18 has a banner (catalog + measured DP circle above), so
+/// the room arrival banner is not limited to VIP5+.
+bool shouldShowVipEntryBanner(int level) => level >= 1 && level <= 18;
+
+/// True when the vehicle overlay shows on arrival: the animal vehicle
+/// is a VIP5+ privilege, so VIP1-4 get the entry banner only (never
+/// the drawn fallback car). An equipped vehicle, a custom entry, or a
+/// VIP entrance nameplate still shows at any level. The server
+/// auto-fills active_entry_id with the level banner id
+/// (vip-entry-<level>) for every VIP, so that id alone is not a
+/// custom entry.
+bool shouldShowVehicleEntryOverlay({
+  required int level,
+  String? vehicleId,
+  String? entryId,
+}) {
+  if (level >= 5) return true;
+  if ((vehicleId ?? '').trim().isNotEmpty) return true;
+  final String entry = (entryId ?? '').trim();
+  if (entry.isEmpty) return false;
+  if (entry.startsWith('entrance-vip-')) return true;
+  return !entry.startsWith('vip-entry-');
+}
+
 /// Transparent DP circle inside an entry banner, as fractions of the
 /// banner image (measured from the PNGs, 2026-11-18 — the circle sits
 /// in a different place on each banner, so this is per level).

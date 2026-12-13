@@ -998,17 +998,14 @@ class _RoomScreenState extends State<RoomScreen>
           _showChatClearedNote();
         }
       case 'member_joined':
-        // The VIP entry effect plays for everyone the instant the
-        // member joins — no waiting for the next 6s poll. Not for a
-        // user I blocked (Mr. Wrong, 2026-12-08): no arrival effect,
-        // the members reload below already hides them.
-        final member = <String, dynamic>{
-          'user_id': event['user_id']?.toString() ?? '',
-          'display_name': event['display_name']?.toString() ?? '',
-        };
-        if (!_blockedUserIds.contains(member['user_id'])) {
-          _showArrivalEffect(member);
-        }
+        // The live event carries only user_id + display_name — no VIP
+        // level, DP, entry or vehicle — so it must NOT play an arrival
+        // effect by itself: that showed a blank fallback vehicle for
+        // every joiner (non-VIP and invisible-entry VIP14+ included)
+        // and then the real effect again from the members reload.
+        // Reload members at once instead; the arrival detection there
+        // plays the real effect once, with the full member row and
+        // the invisible/blocked gates applied.
         unawaited(_loadRoomMembers());
       case 'member_left':
         unawaited(_loadRoomMembers());
@@ -15492,9 +15489,10 @@ class _RoomScreenState extends State<RoomScreen>
               (carEffectsEnabled ||
                   (arrivalEffectMember?['active_entry_id']?.toString() ?? '')
                       .startsWith('entrance-vip-')) &&
-              (int.tryParse(arrivalEffectMember?['active_vip_level']?.toString() ?? '') ?? 0) >= 5)
+              shouldShowVipEntryBanner(
+                  int.tryParse(arrivalEffectMember?['active_vip_level']?.toString() ?? '') ?? 0))
             Positioned(
-              // Animal entry banner (VIP5-18): full-width top banner with
+              // Animal entry banner (VIP1-18): full-width top banner with
               // the arriving user's DP in its transparent circle. Sizes
               // itself to the room width (aspect ratio per level).
               left: 0,
@@ -15513,7 +15511,16 @@ class _RoomScreenState extends State<RoomScreen>
           if (arrivalEffectMember != null && effectsEnabled &&
               (carEffectsEnabled ||
                   (arrivalEffectMember?['active_entry_id']?.toString() ?? '')
-                      .startsWith('entrance-vip-')))
+                      .startsWith('entrance-vip-')) &&
+              shouldShowVehicleEntryOverlay(
+                level: int.tryParse(
+                        arrivalEffectMember?['active_vip_level']?.toString() ??
+                            '') ??
+                    0,
+                vehicleId:
+                    arrivalEffectMember?['active_vehicle_id']?.toString(),
+                entryId: arrivalEffectMember?['active_entry_id']?.toString(),
+              ))
             Builder(
               builder: (context) {
                 final int arrivalVipLevel =

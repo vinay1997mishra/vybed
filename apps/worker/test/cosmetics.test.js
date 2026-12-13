@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { COSMETIC_CATALOG } from "../src/cosmetics.js";
+import { COSMETIC_CATALOG, bubbleVisualForVipLevel } from "../src/cosmetics.js";
 
 test("cosmetics shop has valid Tinni-style categories, VIP gates, and finite prices", () => {
   const ids = new Set();
@@ -180,4 +180,16 @@ test("cosmetics shop has valid Tinni-style categories, VIP gates, and finite pri
       "bubble-sakura",
     ],
   );
+});
+
+test("default VIP chat bubble covers VIP2-18, none below VIP2", () => {
+  assert.equal(bubbleVisualForVipLevel(0), null);
+  assert.equal(bubbleVisualForVipLevel(1), null);
+  assert.equal(bubbleVisualForVipLevel(19), null);
+  for (let level = 2; level <= 18; level++) {
+    const bubble = bubbleVisualForVipLevel(level);
+    assert.ok(bubble, `VIP${level}`);
+    assert.equal(bubble.kind, "bubble");
+    assert.ok(COSMETIC_CATALOG.some((item) => item.id === bubble.id && item.kind === "bubble"));
+  }
 });

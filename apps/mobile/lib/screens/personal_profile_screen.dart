@@ -148,17 +148,23 @@ class _PersonalProfileScreenState extends State<PersonalProfileScreen> {
     );
     if (source == null) return;
 
-    final file = await picker.pickImage(
-      source: source,
-      imageQuality: 82,
-      maxWidth: 1024,
-      maxHeight: 1024,
-    );
+    // Gallery picks keep the original bytes (no quality/size cap) so
+    // an animated GIF/WebP DP stays animated; recompression flattened
+    // it to a still. Camera photos keep the resize cap.
+    final file = source == ImageSource.gallery
+        ? await picker.pickImage(source: source)
+        : await picker.pickImage(
+            source: source,
+            imageQuality: 82,
+            maxWidth: 1024,
+            maxHeight: 1024,
+          );
     if (file == null) return;
     final ext = file.name.split('.').last.toLowerCase();
     final type = switch (ext) {
       'png' => 'image/png',
       'webp' => 'image/webp',
+      'gif' => 'image/gif',
       'jpg' || 'jpeg' => 'image/jpeg',
       _ => null,
     };
@@ -166,13 +172,23 @@ class _PersonalProfileScreenState extends State<PersonalProfileScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Choose a JPG, PNG or WebP photo'),
+            content: Text('Choose a JPG, PNG, WebP or GIF photo'),
           ),
         );
       }
       return;
     }
     final bytes = await file.readAsBytes();
+    if (bytes.length > 5 * 1024 * 1024) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Choose a photo smaller than 5 MB'),
+          ),
+        );
+      }
+      return;
+    }
     if (!mounted) return;
     setState(() {
       avatarBytes = bytes;
