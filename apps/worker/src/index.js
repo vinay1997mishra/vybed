@@ -8436,6 +8436,12 @@ async function handleApi(request, env, url) {
     if (user) {
       await ensureImageTables(db);
       await ensureRoomSettingsTable(db);
+      // Profile "Room" chip = user is in a room RIGHT NOW: only a
+      // fresh heartbeat (same presence TTL as the room lists) counts.
+      // A stale room_members row (app closed / leave missed) must not
+      // keep the chip on the profile forever, and the online count
+      // likewise counts fresh members only.
+      const presenceCutoff = now() - ROOM_PRESENCE_TTL_MS;
       currentRoom = await db.prepare(
         `SELECT r.id AS room_id,
                 COALESCE(owner.public_id, r.id) AS display_id,
@@ -8452,16 +8458,17 @@ async function handleApi(request, env, url) {
                 m.joined_at,
                 m.updated_at,
                 (SELECT COUNT(*) FROM room_members active
-                  WHERE active.room_id=r.id) AS online
+                  WHERE active.room_id=r.id
+                    AND active.updated_at >= ?) AS online
            FROM room_members m
            JOIN rooms r ON r.id=m.room_id
            LEFT JOIN users owner ON owner.id=r.owner_user_id
            LEFT JOIN room_images ri ON ri.room_id=r.id
            LEFT JOIN room_settings rs ON rs.room_id=r.id
-          WHERE m.user_id=?
+          WHERE m.user_id=? AND m.updated_at >= ?
           ORDER BY m.updated_at DESC,m.joined_at DESC
           LIMIT 1`
-      ).bind(viewedUserId).first();
+      ).bind(presenceCutoff, viewedUserId, presenceCutoff).first();
       if (currentRoom) {
         // Room ID = owner ID (Mr. Wrong, 2026-12-08): the profile's
         // current room must show the owner's CURRENT public ID, not the
