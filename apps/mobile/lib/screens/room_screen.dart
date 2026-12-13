@@ -2377,9 +2377,9 @@ class _RoomScreenState extends State<RoomScreen>
                 _showRoomThemeStore();
               }),
               SwitchListTile(
-                title: const Text('Private room'),
+                title: const Text('Password Room'),
                 subtitle: Text(roomLocked
-                    ? 'Password ${roomLockCode ?? ''}'
+                    ? 'Password${roomLockCode ?? ''}'
                     : 'Anyone can enter'),
                 value: roomLocked,
                 onChanged: (value) async {
@@ -2993,28 +2993,21 @@ class _RoomScreenState extends State<RoomScreen>
                 const SizedBox(height: 8),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Lock room'),
+                  title: const Text('Password Room'),
                   value: locked,
                   onChanged: (value) => setDialogState(() => locked = value),
                 ),
                 if (locked)
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: TinniPalette.panel2,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: TinniPalette.gold.withValues(alpha: .45),
-                      ),
-                    ),
+                  Align(
+                    alignment: Alignment.centerLeft,
                     child: Text(
                       roomLockCode == null
-                          ? 'A secure 5-digit room code will be generated after Save.'
-                          : 'Current room code: $roomLockCode',
+                          ? 'Password will be generated after Save'
+                          : 'Password$roomLockCode',
                       style: const TextStyle(
                         color: TinniPalette.gold,
-                        fontWeight: FontWeight.w800,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
@@ -3197,6 +3190,7 @@ class _RoomScreenState extends State<RoomScreen>
       } catch (_) {}
     }
     if (!mounted) return;
+    final wasLocked = roomLocked;
     setState(() {
       roomName = result['name'] as String;
       roomSeatCount = result['seat_count'] as int;
@@ -3218,6 +3212,10 @@ class _RoomScreenState extends State<RoomScreen>
     });
     // toast after a room edit saves.
     _showRoomToast('Edited successfully');
+    if (wasLocked != roomLocked) {
+      await _showPasswordRoomPopup(roomLocked);
+      if (!mounted) return;
+    }
     // Room onboarding rewards (one-time, owner only): "Change room name
     // once" +10800 coins, "Set room announcements of >= 20 words"
     // +16200 coins.
@@ -3319,17 +3317,17 @@ class _RoomScreenState extends State<RoomScreen>
           keyboardType: TextInputType.number,
           inputFormatters: <TextInputFormatter>[
             FilteringTextInputFormatter.digitsOnly,
-            LengthLimitingTextInputFormatter(5),
+            LengthLimitingTextInputFormatter(4),
           ],
-          maxLength: 5,
+          maxLength: 4,
           textInputAction: TextInputAction.done,
           decoration: InputDecoration(
-            labelText: '5-digit room code',
+            labelText: '4-digit password',
             counterText: '',
-            errorText: invalid ? 'Wrong room code' : null,
+            errorText: invalid ? 'Wrong password' : null,
           ),
           onSubmitted: (value) {
-            if (RegExp(r'^\d{5}$').hasMatch(value.trim())) {
+            if (RegExp(r'^\d{4}$').hasMatch(value.trim())) {
               Navigator.pop(dialogContext, value.trim());
             }
           },
@@ -3342,7 +3340,7 @@ class _RoomScreenState extends State<RoomScreen>
           FilledButton(
             onPressed: () {
               final value = controller.text.trim();
-              if (RegExp(r'^\d{5}$').hasMatch(value)) {
+              if (RegExp(r'^\d{4}$').hasMatch(value)) {
                 Navigator.pop(dialogContext, value);
               }
             },
@@ -11254,20 +11252,18 @@ class _RoomScreenState extends State<RoomScreen>
                                     : Icons.lock_open_rounded,
                                 color: TinniPalette.gold,
                               ),
-                              title: const Text('Room Lock'),
+                              title: const Text('Password Room'),
                               subtitle: Text(
                                 roomLocked
                                     ? (roomLockCode == null
-                                        ? '5-digit code active'
-                                        : 'Code: $roomLockCode')
+                                        ? 'Password active'
+                                        : 'Password$roomLockCode')
                                     : 'Off',
                               ),
                               value: roomLocked,
                               onChanged: (value) async {
-                                final ok = await _saveRoomConfiguration(
-                                  locked: value,
-                                );
-                                if (ok && mounted) setState(() {});
+                                await _togglePrivateRoom();
+                                if (mounted) setState(() {});
                               },
                             ),
                           if (isRoomHost)
@@ -11354,7 +11350,7 @@ class _RoomScreenState extends State<RoomScreen>
     // Basic tools panel: 5-column grid, semi-transparent.
     final onSeat = mySeat != null;
     final privateSubtext =
-        roomLocked && roomLockCode != null ? 'Password $roomLockCode' : null;
+        roomLocked && roomLockCode != null ? 'Password$roomLockCode' : null;
     final publicLabel =
         publicScreenEnabled ? 'Public Screen' : 'Administrators only';
     final List<_BasicTool> baseToolItems;
@@ -11393,8 +11389,10 @@ class _RoomScreenState extends State<RoomScreen>
             icon: Icons.event_seat_rounded,
             onTap: _showBasicToolsSeat),
         _BasicTool(
-            label: 'Private room',
-            icon: Icons.home_rounded,
+            label: 'Password Room',
+            icon: roomLocked
+                ? Icons.lock_rounded
+                : Icons.lock_open_rounded,
             subtext: privateSubtext,
             onTap: _togglePrivateRoom),
         _BasicTool(
@@ -11463,8 +11461,10 @@ class _RoomScreenState extends State<RoomScreen>
             icon: Icons.event_seat_rounded,
             onTap: _showBasicToolsSeat),
         _BasicTool(
-            label: 'Private room',
-            icon: Icons.home_rounded,
+            label: 'Password Room',
+            icon: roomLocked
+                ? Icons.lock_rounded
+                : Icons.lock_open_rounded,
             subtext: privateSubtext,
             onTap: _togglePrivateRoom),
         _BasicTool(
@@ -11718,48 +11718,60 @@ class _RoomScreenState extends State<RoomScreen>
     final ok = await _saveRoomConfiguration(locked: next);
     if (!ok || !mounted) return;
     setState(() {});
-    if (!next) return;
-    // Lock overlay ().
-    await NavGuard.showDialog<void>(
+    await _showPasswordRoomPopup(next);
+  }
+
+  /// Lock/unlock popup (Mr. Wrong, 2026-12-13 screenshot): sirf room
+  /// owner ko dikhega, 2 second me apne aap gayab. Lock par band
+  /// taala + 4-digit password, unlock par khula taala.
+  Future<void> _showPasswordRoomPopup(bool locked) async {
+    if (!isRoomHost || !mounted) return;
+    final dialogFuture = NavGuard.showDialog<void>(
       context: context,
       barrierDismissible: true,
       builder: (dialogContext) => Center(
         child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 48),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
+          margin: const EdgeInsets.symmetric(horizontal: 36),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 26),
           decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: .85),
-            borderRadius: BorderRadius.circular(16),
+            color: const Color(0xFF0B0620).withValues(alpha: .94),
+            borderRadius: BorderRadius.circular(14),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.lock_rounded, color: Colors.white, size: 48),
-              const SizedBox(height: 14),
-              const Text(
-                'The room has been set as private',
+              Icon(
+                locked ? Icons.lock_rounded : Icons.lock_open_rounded,
+                color: Colors.white,
+                size: 54,
+              ),
+              const SizedBox(height: 16),
+              Text(
+                locked
+                    ? 'Has been set as a password room\n'
+                        'Entering the room requires a password: '
+                        '${roomLockCode ?? ''}'
+                    : 'No password required to enter the room\n'
+                        'All unbanned users have access to the room',
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'A password is required to enter the room: ${roomLockCode ?? ''}',
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white, fontSize: 14),
-              ),
-              const SizedBox(height: 18),
-              FilledButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('OK'),
+                  color: Colors.white.withValues(alpha: .72),
+                  fontSize: 16,
+                  height: 1.45,
+                ),
               ),
             ],
           ),
         ),
       ),
     );
+    var dialogOpen = true;
+    unawaited(dialogFuture.then((_) => dialogOpen = false));
+    await Future<void>.delayed(const Duration(seconds: 2));
+    if (dialogOpen && mounted && Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+    await dialogFuture;
   }
 
   void _showRoomToast(String message) {

@@ -33,6 +33,7 @@ export const IMPLEMENTED_OPS = Object.freeze([
   "push_device_register", "push_preferences", "push_device_remove",
   // rooms
   "room_snapshot", "room_create", "room_delete", "room_join",
+  "room_lock_check",
   "room_follow", "room_blacklist", "room_report", "room_seat_mutate",
   "room_kick", "room_unkick", "gift_catalog_overrides",
   "global_banners",
@@ -1964,7 +1965,8 @@ HANDLERS.room_snapshot = async (db, p) => {
   return { snapshot: {
     room: { id: room.id, owner_id: room.owner_user_id, name: room.name,
       avatar_key: room.avatar_key || null, theme_id: room.theme_id || "dark",
-      seat_count: seatCount, mic_mode: room.mic_mode || "free", settings: {} },
+      seat_count: seatCount, mic_mode: room.mic_mode || "free",
+      locked: Number(room.locked ?? 0) === 1, settings: {} },
     members: memberRows.map((m) => ({ user_id: m.user_id,
       role: m.user_id === room.owner_user_id ? "owner" : "member",
       seat_index: m.seat_index, mic_muted: !!m.mic_muted, chat_banned_until: null })),
@@ -1995,12 +1997,48 @@ HANDLERS.room_delete = async (db, p) => {
   ]);
   return { deleted: true };
 };
+/* Room lock (Mr. Wrong, 2026-12-13): locked room me dusra user sirf
+   sahi 4-digit password se enter karega — GCloud joinRoom pehle
+   room_lock_check bulata hai, aur room_join khud bhi dobara check
+   karta hai (race me lock lag jaye tab bhi bypass nahi). Owner aur
+   locked_room_bypass override wala hamesha enter karega, direct
+   Worker join jaisa hi rule. Unlock room par koi password nahi. */
+async function assertRoomLockOpen(db, room, userId, passwordRaw) {
+  if (Number(room.locked ?? 0) !== 1) return { locked: false };
+  if (room.owner_user_id === userId) return { locked: true, owner: true };
+  const override = await db.prepare(
+    "SELECT locked_room_bypass FROM owner_user_overrides WHERE user_id=?")
+    .bind(userId).first().catch(() => null);
+  if (Number(override?.locked_room_bypass ?? 0) === 1) {
+    return { locked: true, bypass: true };
+  }
+  const settings = await db.prepare(
+    "SELECT COALESCE(lock_password_hash,'') AS lock_password_hash FROM room_settings WHERE room_id=?")
+    .bind(room.id).first().catch(() => null);
+  const expectedHash = String(settings?.lock_password_hash ?? "");
+  if (!expectedHash) throw gwError("room_locked", 403);
+  const password = String(passwordRaw ?? "").trim().slice(0, 64);
+  if (!password) throw gwError("room_password_required", 403);
+  if ((await sha256Hex(password)) !== expectedHash) {
+    throw gwError("room_password_invalid", 403);
+  }
+  return { locked: true };
+}
+HANDLERS.room_lock_check = async (db, p) => {
+  const roomId = reqId(p.room_id, "invalid_room");
+  const userId = reqId(p.user_id, "invalid_user");
+  const room = await roomRow(db, roomId);
+  if (!room) throw gwError("room_not_found", 404);
+  const out = await assertRoomLockOpen(db, room, userId, p.password);
+  return { allowed: true, locked: out.locked };
+};
 HANDLERS.room_join = async (db, p) => {
   const roomId = reqId(p.room_id, "invalid_room");
   const userId = reqId(p.user_id, "invalid_user");
   const room = await roomRow(db, roomId);
   if (!room) throw gwError("room_not_found", 404);
   await assertActive(db, userId);
+  await assertRoomLockOpen(db, room, userId, p.password);
   const kick = await db.prepare(
     `SELECT expires_at, permanent FROM room_kick_events WHERE room_id=? AND user_id=?
      ORDER BY created_at DESC LIMIT 1`).bind(roomId, userId).first()
