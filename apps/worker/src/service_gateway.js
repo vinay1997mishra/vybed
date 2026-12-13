@@ -338,7 +338,12 @@ export async function setUserPosition(db, p) {
     : rawPos === "merchant" ? "merchant"
     : rawPos === "none" || rawPos === "user" ? "none" : null;
   if (!position) throw gwError("position_conflict", 400);
-  const row = await userRow(db, userId);
+  await ensureSchema(db);
+  // Minimal columns only: owner-panel schema me users ka subset hota
+  // hai, profile columns yahan nahi chahiye.
+  const row = await db.prepare(
+    "SELECT id, role, coins, diamonds FROM users WHERE id=?")
+    .bind(userId).first();
   if (!row) throw gwError("user_not_found", 404);
   const prevRole = String(row.role || "user");
   if (prevRole === "platform_owner") throw gwError("position_conflict", 409);
