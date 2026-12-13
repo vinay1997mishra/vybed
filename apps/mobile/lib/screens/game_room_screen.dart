@@ -681,6 +681,12 @@ class _SharedGameRoomScreenState extends State<SharedGameRoomScreen> {
                 onTap: () => Navigator.pop(sheetContext, 'greedy-girl'),
               ),
               ListTile(
+                key: const Key('game-room-play-aviator'),
+                leading: const Text('✈️', style: TextStyle(fontSize: 30)),
+                title: const Text('Aviator'),
+                onTap: () => Navigator.pop(sheetContext, 'aviator'),
+              ),
+              ListTile(
                 key: const Key('game-room-play-ludo'),
                 leading: const Text('🎲', style: TextStyle(fontSize: 30)),
                 title: const Text('Ludo'),
@@ -700,6 +706,10 @@ class _SharedGameRoomScreenState extends State<SharedGameRoomScreen> {
     }
     if (selection == 'greedy-girl') {
       await NavGuard.push<void>(context, MaterialPageRoute<void>(builder: (_) => H5WebViewScreen(page: H5Page.greedyGirl, state: widget.state)));
+      return;
+    }
+    if (selection == 'aviator') {
+      await NavGuard.push<void>(context, MaterialPageRoute<void>(builder: (_) => H5WebViewScreen(page: H5Page.aviator, state: widget.state)));
       return;
     }
     if (selection == 'ludo') {
