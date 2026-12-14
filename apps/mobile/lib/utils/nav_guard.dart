@@ -82,7 +82,11 @@ class NavGuard {
   /// dialog/sheet gets one short settle delay first (see
   /// [_canOpenAfterSettle]); a still-blocked open is logged, not silent.
   static Future<T?> push<T>(BuildContext context, Route<T> route) async {
-    if (!await _canOpenAfterSettle(context)) {
+    // Fast path (2026-12-14): already on top -> open in the same
+    // frame as the tap, no async gap; a second rapid tap already
+    // sees the new top route and drops. Only the pop-then-open
+    // race waits for the settle delay.
+    if (!_canOpen(context) && !await _canOpenAfterSettle(context)) {
       _logDropped('push', context);
       return null;
     }
@@ -110,7 +114,7 @@ class NavGuard {
     AnimationController? transitionAnimationController,
     Offset? anchorPoint,
   }) async {
-    if (!await _canOpenAfterSettle(context)) {
+    if (!_canOpen(context) && !await _canOpenAfterSettle(context)) {
       _logDropped('showSheet', context);
       return null;
     }
@@ -149,7 +153,7 @@ class NavGuard {
     Offset? anchorPoint,
     TraversalEdgeBehavior? traversalEdgeBehavior,
   }) async {
-    if (!await _canOpenAfterSettle(context)) {
+    if (!_canOpen(context) && !await _canOpenAfterSettle(context)) {
       _logDropped('showDialog', context);
       return null;
     }
@@ -192,7 +196,7 @@ class NavGuard {
     String? barrierLabel,
     bool useRootNavigator = true,
   }) async {
-    if (!await _canOpenAfterSettle(context)) {
+    if (!_canOpen(context) && !await _canOpenAfterSettle(context)) {
       _logDropped('showDatePicker', context);
       return null;
     }

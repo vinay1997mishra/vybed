@@ -781,6 +781,8 @@ class BackendApi {
     final value = await _json(
       'GET',
       '/api/legal/consent?version=${Uri.encodeQueryComponent(version)}',
+      // Room entry waits on this: bound it tight (2026-12-14).
+      timeout: const Duration(seconds: 4),
     );
     return value?['accepted'] == true;
   }
@@ -795,7 +797,13 @@ class BackendApi {
   }
 
   Future<List<Map<String, dynamic>>?> listRooms() async {
-    final value = await _json('GET', '/api/rooms');
+    // Bounded (2026-12-14): a stalled list must fail fast and keep
+    // the cached rooms, never hold room entry for the full 15s.
+    final value = await _json(
+      'GET',
+      '/api/rooms',
+      timeout: const Duration(seconds: 8),
+    );
     // A failed request or malformed response is not an empty room list.
     // Return null so AppState can retain the last known rooms instead of
     // clearing Mine while the API is temporarily unavailable.
@@ -861,6 +869,9 @@ class BackendApi {
         'POST',
         '/api/rooms/$roomId/join',
         returnErrorBody: true,
+        // Room entry waits on the join: bound it (2026-12-14) so a
+        // stalled join retries instead of hanging the room shell.
+        timeout: const Duration(seconds: 6),
         body: <String, dynamic>{
           'user_id': userId,
           'display_name': displayName,

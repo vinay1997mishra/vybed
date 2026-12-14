@@ -889,6 +889,10 @@ class _RoomsHomeState extends State<_RoomsHome> {
 
   // Top Family pill avatars: the leaders of the top families, loaded once
   // with the party tab (Vinay, 2026-11-23).
+  // True while the create-room flow is opening (2026-12-14): rapid
+  // taps must open exactly one sheet, never stack flows.
+  bool _createRoomOpening = false;
+
   List<Map<String, dynamic>> _topFamilies = const [];
 
   // Crash probe round 2 (log-only): first-build marker.
@@ -1195,14 +1199,23 @@ class _RoomsHomeState extends State<_RoomsHome> {
   }
 
   Future<void> _createRoom(BuildContext context) async {
-    // Refresh before deciding that the owner has no room. A stale/empty local
-    // list must never offer a second room after app restart or room exit.
+    // Permanent room-open fix (2026-12-14): the tap must respond at
+    // once. This used to await a full room-list refresh before showing
+    // anything -- a slow list (13-17s seen) made Create look dead and
+    // the room "not open". Now the cached own room opens instantly,
+    // the sheet opens instantly, and the refresh runs behind the
+    // sheet. The owned-room recheck still happens before the create
+    // POST (bounded wait below), so no duplicate room is offered.
+    if (_createRoomOpening) return;
+    _createRoomOpening = true;
     try {
-      await state.refreshRooms(notify: false);
-    } catch (_) {
-      // Continue using the persistent local owner-room cache if the network
-      // is temporarily unavailable; server create remains idempotent too.
+      await _createRoomInner(context);
+    } finally {
+      _createRoomOpening = false;
     }
+  }
+
+  Future<void> _createRoomInner(BuildContext context) async {
     // My room is permanent: tapping create again should reopen it, not create
     // another setup flow or a duplicate local entry.
     for (final room in state.rooms) {
@@ -1211,6 +1224,15 @@ class _RoomsHomeState extends State<_RoomsHome> {
         return;
       }
     }
+    // Refresh behind the sheet: by the time the draft is filled this
+    // has normally finished, so the recheck below costs nothing.
+    final refresh = () async {
+      try {
+        await state.refreshRooms(notify: false);
+      } catch (_) {
+        // Keep the local cache; server create stays idempotent.
+      }
+    }();
     final draft = await NavGuard.showSheet<_CreateRoomDraft>(
       context: context,
       isScrollControlled: true,
@@ -1225,6 +1247,18 @@ class _RoomsHomeState extends State<_RoomsHome> {
       ),
     );
     if (draft == null || !context.mounted) return;
+
+    // Owned-room recheck before creating (bounded: a stalled refresh
+    // must never hold the create hostage; server create is idempotent
+    // for an owner who already has a room).
+    await refresh.timeout(const Duration(seconds: 2), onTimeout: () {});
+    if (!context.mounted) return;
+    for (final room in state.rooms) {
+      if (room.id.isNotEmpty && room.ownerUserId == state.userId) {
+        _openRoom(room);
+        return;
+      }
+    }
 
     try {
       final created = await state.createRoom(
