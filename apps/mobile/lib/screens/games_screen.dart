@@ -37,6 +37,7 @@ class GamesScreen extends StatefulWidget {
     this.onGreedyGirl,
     this.onAviator,
     this.onLucky777,
+    this.onMegaWheel,
     this.roomOwnerUserId,
     this.onGameRoom,
     this.onToggleMic,
@@ -51,6 +52,7 @@ class GamesScreen extends StatefulWidget {
   final VoidCallback? onGreedyGirl;
   final VoidCallback? onAviator;
   final VoidCallback? onLucky777;
+  final VoidCallback? onMegaWheel;
   final String? roomOwnerUserId;
   final VoidCallback? onGameRoom;
   final Future<void> Function()? onToggleMic;
@@ -175,6 +177,21 @@ class _GamesScreenState extends State<GamesScreen> {
       MaterialPageRoute<void>(
         builder: (_) => H5WebViewScreen(
           page: H5Page.lucky777,
+          state: widget.state,
+        ),
+      ),
+    );
+  }
+
+  /// Mega Wheel (wheel game): shared-H5 page, spins in coins. In a
+  /// room the caller opens it as the half-screen overlay instead
+  /// (onMegaWheel), same as Lucky 777.
+  Future<void> _openMegaWheel() async {
+    await NavGuard.push<void>(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => H5WebViewScreen(
+          page: H5Page.megawheel,
           state: widget.state,
         ),
       ),
@@ -401,6 +418,22 @@ class _GamesScreenState extends State<GamesScreen> {
               ),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: widget.onLucky777 ?? _openLucky777,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Card(
+            child: ListTile(
+              key: const Key('open-megawheel'),
+              leading: const Text('🎡', style: TextStyle(fontSize: 32)),
+              title: const Text(
+                'MEGA WHEEL',
+                style: TextStyle(fontWeight: FontWeight.w900),
+              ),
+              subtitle: const Text(
+                'Wheel game • spin with coins • win up to 100x',
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: widget.onMegaWheel ?? _openMegaWheel,
             ),
           ),
           const SizedBox(height: 10),

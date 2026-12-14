@@ -2182,6 +2182,40 @@ class BackendApi {
         },
       );
 
+  /// Mega Wheel (wheel game, Mr. Wrong 2026-12-14): same separate-
+  /// call pattern as Lucky 777 — the H5 page asks [megawheelState]
+  /// for the game config/state, [megawheelMySpins] for its own spins,
+  /// and [megawheelSpin] spins for coins. The spin carries the
+  /// page's request_id so a retry never moves money twice. Replies
+  /// go to the page as-is.
+  Future<Map<String, dynamic>?> megawheelState() =>
+      _json(
+        'GET',
+        '/api/games/megawheel/state',
+        returnErrorBody: true,
+      );
+
+  Future<Map<String, dynamic>?> megawheelMySpins() =>
+      _json(
+        'GET',
+        '/api/games/megawheel/my-spins',
+        returnErrorBody: true,
+      );
+
+  Future<Map<String, dynamic>?> megawheelSpin({
+    required int amount,
+    required String requestId,
+  }) =>
+      _json(
+        'POST',
+        '/api/games/megawheel/spin',
+        returnErrorBody: true,
+        body: <String, dynamic>{
+          'amount': amount,
+          'request_id': requestId,
+        },
+      );
+
   Future<List<Map<String, dynamic>>> roomMembers({
     required String roomId,
   }) async {
