@@ -62,6 +62,32 @@ void main() {
     expect(cache, contains('precacheLampPageMedia'));
   });
 
+  test('sent gift shows saaf, never pure transparent (2026-12-14 raat)', () {
+    final preview =
+        File('lib/widgets/gift_media_preview.dart').readAsStringSync();
+    // First frame hi photo: synchronous disk peek, gapless swap,
+    // and no thumb -> full-size swap mid-effect (that blanked the
+    // sent gift while the big PNG decoded).
+    expect(preview, contains('_peekTile()'));
+    expect(preview, contains('peekCached'));
+    expect(preview, contains('gaplessPlayback: true'));
+    expect(preview, contains('Never swap thumb -> full-size'));
+    expect(preview, contains('_networkThumb(assetKey)'));
+
+    final room = File('lib/screens/room_screen.dart').readAsStringSync();
+    // Full opacity, sirf aakhir me halka fade, bada size, lamba
+    // hold, aur continuous combo par har press restart.
+    expect(room, contains('transparent bilkul nahi'));
+    expect(room, contains('1.0 - 0.65'));
+    expect(room, contains('isBigGift ? 1.86 : 1.24'));
+    expect(room, contains('isDragon ? 3000 : 2200'));
+    expect(room, contains('continuous sending'));
+    // SVGA dialog: photo peeche + band hone ka timer, transparent
+    // dialog kabhi atka nahi rehta.
+    expect(room, contains('svgaCloseTimer'));
+    expect(room, contains('svgaAssetKey'));
+  });
+
   test('gift-box open prefetches only missing tile PNGs, never SVGA', () {
     final gifts = File('lib/screens/gifts_screen.dart').readAsStringSync();
     expect(gifts, contains('MediaDiskCache.syncGiftTiles'));
