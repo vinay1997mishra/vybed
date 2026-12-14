@@ -14320,8 +14320,8 @@ class _RoomScreenState extends State<RoomScreen>
               final diameter =
                   (tierSize < widthSeatDiameter ? tierSize : widthSeatDiameter);
               final rowLabelSpace = compactSeats
-                  ? 18.0
-                  : (diameter < 48 ? 28.0 : 38.0);
+                  ? 32.0
+                  : (diameter < 48 ? 42.0 : 54.0);
               final gridHeight = (diameter + rowLabelSpace) * spec.rows;
               final seatWidth =
                   (diameter + (diameter < 44 ? 8 : 16))
