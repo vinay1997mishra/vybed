@@ -3454,14 +3454,15 @@ async function refreshRoomPresence(db, ts = now(), env = null) {
   const cutoff = Number(ts) - ROOM_PRESENCE_TTL_MS;
   if (Number(ts) - lastWipeChatOfEmptyRoomsAt >= 60000) {
     lastWipeChatOfEmptyRoomsAt = Number(ts);
-    try {
-      await wipeChatOfEmptyRooms(db, env);
-    } catch (_) {
+    // Wipe best-effort cleanup hai — caller (rooms list poll) ko
+    // iske peeche mat roko (2026-12-14: list 13-17s, app timeout
+    // 15s, backendConnected false, room create block).
+    wipeChatOfEmptyRooms(db, env).catch(() => {
       // Best-effort: wiping an empty room's chat must never fail the
       // caller's request (the room list, the 3s state poll). A failed
       // wipe is retried on the next pass; the chat is only ever wiped
       // for rooms with zero members, so no live room is affected.
-    }
+    });
   }
   return cutoff;
 }
@@ -3543,15 +3544,21 @@ async function wipeChatOfEmptyRooms(db, env) {
 
 // Public lists hide empty rooms; once created, an owner's permanent room always remains recoverable in My room.
 async function listRooms(db, viewerUserId, env = null) {
-  await ensureOwnerControlSchema(db);
-  await ensureRoomPinSchema(db);
-  await ensureGiftEventsLuckyColumn(db);
-  await ensureImageTables(db);
-  await ensureRoomSettingsTable(db);
-  await ensureVipSchema(db);
-  const viewer = await db.prepare(
-    "SELECT country_code FROM users WHERE id=? LIMIT 1"
-  ).bind(viewerUserId).first();
+  // Saare ensure ek saath (alag-alag table, koi dependency nahi) —
+  // ek-ek karke cold isolate par list 13-17s le rahi thi.
+  const [, viewer] = await Promise.all([
+    Promise.all([
+      ensureOwnerControlSchema(db),
+      ensureRoomPinSchema(db),
+      ensureGiftEventsLuckyColumn(db),
+      ensureImageTables(db),
+      ensureRoomSettingsTable(db),
+      ensureVipSchema(db),
+    ]),
+    db.prepare(
+      "SELECT country_code FROM users WHERE id=? LIMIT 1"
+    ).bind(viewerUserId).first(),
+  ]);
   const viewerCountry = String(viewer?.country_code ?? "").trim().toUpperCase();
   const presenceCutoff = await refreshRoomPresence(db, now(), env);
   const giftDayWindow = istPeriodWindow("day", now());
