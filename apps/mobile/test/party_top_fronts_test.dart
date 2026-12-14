@@ -86,9 +86,16 @@ void main() {
         source,
         contains('the whole Party tab uses the same background'),
       );
-      // Light-bg restyle: gold chips, dark count + tab labels.
+      // Light-bg restyle: gold chips, dark count labels.
       expect(source, contains('const Color(0xFFFFD54A)'));
-      expect(source, contains('const Color(0xFF2A2140)'));
+      expect(source, contains('Color(0xFF2A2140)'));
+      // Colourful slide design (Mr. Wrong, 2026-12-15): rich
+      // purple-gold header gradient + gold pill tabs, and the
+      // Mine/Party/Events pages slide (PageView, not IndexedStack).
+      expect(source, contains('Color(0xFF4A148C)'));
+      expect(source, contains('Color(0xFFB45309)'));
+      expect(source, contains('_topPageController'));
+      expect(source, isNot(contains('IndexedStack(')));
       // Vivid wash (Mr. Wrong, 2026-11-24): the pale glass alone
       // reads almost white on this page, so the Party tab asks for
       // the purple+gold gradient wash over the glass image.
