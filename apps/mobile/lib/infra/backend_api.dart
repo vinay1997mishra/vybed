@@ -2216,6 +2216,43 @@ class BackendApi {
         },
       );
 
+  /// Dragon Tiger (card game, Mr. Wrong 2026-12-14): same separate-
+  /// call pattern as Mega Wheel — the H5 page asks [dragontigerState]
+  /// for the game config/state, [dragontigerMyDeals] for its own
+  /// deals, and [dragontigerDeal] deals for coins (bet from 5,000,
+  /// choice dragon/tiger/tie). The deal carries the page's
+  /// request_id so a retry never moves money twice. Replies go to
+  /// the page as-is.
+  Future<Map<String, dynamic>?> dragontigerState() =>
+      _json(
+        'GET',
+        '/api/games/dragontiger/state',
+        returnErrorBody: true,
+      );
+
+  Future<Map<String, dynamic>?> dragontigerMyDeals() =>
+      _json(
+        'GET',
+        '/api/games/dragontiger/my-deals',
+        returnErrorBody: true,
+      );
+
+  Future<Map<String, dynamic>?> dragontigerDeal({
+    required int amount,
+    required String choice,
+    required String requestId,
+  }) =>
+      _json(
+        'POST',
+        '/api/games/dragontiger/deal',
+        returnErrorBody: true,
+        body: <String, dynamic>{
+          'amount': amount,
+          'choice': choice,
+          'request_id': requestId,
+        },
+      );
+
   Future<List<Map<String, dynamic>>> roomMembers({
     required String roomId,
   }) async {

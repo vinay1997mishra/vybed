@@ -38,6 +38,7 @@ class GamesScreen extends StatefulWidget {
     this.onAviator,
     this.onLucky777,
     this.onMegaWheel,
+    this.onDragonTiger,
     this.roomOwnerUserId,
     this.onGameRoom,
     this.onToggleMic,
@@ -53,6 +54,7 @@ class GamesScreen extends StatefulWidget {
   final VoidCallback? onAviator;
   final VoidCallback? onLucky777;
   final VoidCallback? onMegaWheel;
+  final VoidCallback? onDragonTiger;
   final String? roomOwnerUserId;
   final VoidCallback? onGameRoom;
   final Future<void> Function()? onToggleMic;
@@ -192,6 +194,21 @@ class _GamesScreenState extends State<GamesScreen> {
       MaterialPageRoute<void>(
         builder: (_) => H5WebViewScreen(
           page: H5Page.megawheel,
+          state: widget.state,
+        ),
+      ),
+    );
+  }
+
+  /// Dragon Tiger (card game): shared-H5 page, deals in coins from
+  /// 5,000. In a room the caller opens it as the half-screen overlay
+  /// instead (onDragonTiger), same as Mega Wheel.
+  Future<void> _openDragonTiger() async {
+    await NavGuard.push<void>(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => H5WebViewScreen(
+          page: H5Page.dragontiger,
           state: widget.state,
         ),
       ),
@@ -434,6 +451,22 @@ class _GamesScreenState extends State<GamesScreen> {
               ),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: widget.onMegaWheel ?? _openMegaWheel,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Card(
+            child: ListTile(
+              key: const Key('open-dragontiger'),
+              leading: const Text('🐉', style: TextStyle(fontSize: 32)),
+              title: const Text(
+                'DRAGON TIGER',
+                style: TextStyle(fontWeight: FontWeight.w900),
+              ),
+              subtitle: const Text(
+                'Card game • bet from 5,000 coins • Tie wins 20x',
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: widget.onDragonTiger ?? _openDragonTiger,
             ),
           ),
           const SizedBox(height: 10),
