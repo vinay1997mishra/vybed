@@ -49,8 +49,8 @@ test("SVGA gift: small gifts pause at the screen centre before flying", () => {
   // (2s of 3s); other gifts hold 45% of the tween.
   const start = roomScreen.indexOf("Widget _buildSeatGiftImpactEffect(");
   assert.ok(start >= 0);
-  const body = roomScreen.slice(start, start + 6000);
-  assert.match(body, /final holdEnd = isDragon \? 0\.67 : 0\.45;/);
+  const body = roomScreen.slice(start, start + 9000);
+  assert.match(body, /final holdEnd = isDragon \? 0\.67 : 0\.55;/);
   assert.match(body, /final flight = value < holdEnd/);
 });
 
@@ -76,12 +76,12 @@ test("Dragon gift: centre of the screen, wings flapping 2-3s, then to the DP", (
   // flies to the DP (Vinay, 2026-11-22: "chota hoke chala jayega").
   const start = roomScreen.indexOf("Widget _buildSeatGiftImpactEffect(");
   assert.ok(start >= 0);
-  const body = roomScreen.slice(start, start + 6000);
-  assert.match(body, /duration: Duration\(milliseconds: isDragon \? 3000 : 1450\)/);
+  const body = roomScreen.slice(start, start + 9000);
+  assert.match(body, /duration: Duration\(milliseconds: isDragon \? 3000 : 2200\)/);
   assert.match(body, /MediaQuery\.of\(context\)\.size\.width \* \.85/);
   assert.match(body, /loops: isDragon,/);
   assert.match(body, /\(isDragon \? 1\.0 - flight \* 0\.8 : 1\.0\)/);
-  assert.match(roomScreen, /Duration\(milliseconds: dragonEffect \? 3200 : 2200\)/);
+  assert.match(roomScreen, /Duration\(milliseconds: dragonEffect \? 3400 : 2600\)/);
 });
 
 test("Gift animation intensity: 20k+ gets full SVGA, below 20k gets 20% only", () => {
@@ -89,7 +89,7 @@ test("Gift animation intensity: 20k+ gets full SVGA, below 20k gets 20% only", (
   // animation effect; gifts below 20,000 get only 20% animation.
   const start = roomScreen.indexOf("Widget _buildSeatGiftImpactEffect(");
   assert.ok(start >= 0);
-  const body = roomScreen.slice(start, start + 6000);
+  const body = roomScreen.slice(start, start + 9000);
   assert.match(body, /giftCost >= 20000/);
   assert.match(body, /final fullAnimation = giftCost >= 20000 && svgaKey\.isNotEmpty;/);
   // Judged on the UNIT price (coin_cost / count), not the combo total.
@@ -101,7 +101,7 @@ test("Gift animation intensity: 20k+ gets full SVGA, below 20k gets 20% only", (
 test("SVGA gift: playback is transparent and respects the Gift Effects toggle", () => {
   const start = roomScreen.indexOf("Future<void> _playGiftSvga(");
   assert.ok(start >= 0);
-  const body = roomScreen.slice(start, start + 6000);
+  const body = roomScreen.slice(start, start + 9000);
   // Transparent dialog: the room shows through behind the gift.
   assert.match(body, /barrierColor: Colors\.transparent/);
   assert.match(body, /backgroundColor: Colors\.transparent/);

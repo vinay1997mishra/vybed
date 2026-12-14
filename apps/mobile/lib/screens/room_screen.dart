@@ -9565,6 +9565,13 @@ class _RoomScreenState extends State<RoomScreen>
       setState(() {
         activeGiftReceiverIds.addAll(ids);
         activeGiftReceiverAvatarKey ??= _giftReceiverAvatar(ids.first);
+        // Continuous sending (2026-12-14 raat, Mr. Wrong: "Lucky
+        // gift continuous sending karke bhi dikhao, gift har baar
+        // saaf dikhe, combo ruke nahi"): every press restarts the
+        // effect at full opacity in the centre, so a fast combo
+        // never leaves the gift faded/transparent mid-flight.
+        _giftEffectStartedAt = now;
+        giftEffectSequence++;
       });
     } else {
       setState(() {
@@ -9580,7 +9587,7 @@ class _RoomScreenState extends State<RoomScreen>
     // centre for 2 seconds, then 1 second to the receiver's DP —
     // the effect lives 3.2s in total, not 2.2s.
     final dragonEffect = _isDragonGift(gift);
-    giftEffectTimer = Timer(Duration(milliseconds: dragonEffect ? 3200 : 2200), () {
+    giftEffectTimer = Timer(Duration(milliseconds: dragonEffect ? 3400 : 2600), () {
       if (!mounted) return;
       setState(() {
         activeGiftEffect = null;
@@ -10291,7 +10298,11 @@ class _RoomScreenState extends State<RoomScreen>
       child: TweenAnimationBuilder<double>(
         key: ValueKey<int>(giftEffectSequence),
         tween: Tween<double>(begin: 0, end: 1),
-        duration: Duration(milliseconds: isDragon ? 3000 : 1450),
+        // 2.2s (2026-12-14 raat): the old 1.45s effect was over
+        // before the gift photo even decoded, gift pure
+        // transparent dikhta tha. Ab gift centre me saaf rukta
+        // hai, fir seat ki taraf jata hai.
+        duration: Duration(milliseconds: isDragon ? 3000 : 2200),
         curve: Curves.easeOutCubic,
         builder: (context, value, child) {
           // Small gifts (Vinay, 2026-11-22): the gift goes to the
@@ -10300,15 +10311,19 @@ class _RoomScreenState extends State<RoomScreen>
           // tween stays at the centre (pop-in only); flight starts
           // after that. Dragons hold longer: 2 of the 3 seconds in
           // the centre, wings flapping, then 1 second to the DP.
-          final holdEnd = isDragon ? 0.67 : 0.45;
+          final holdEnd = isDragon ? 0.67 : 0.55;
           final flight = value < holdEnd
               ? 0.0
               : ((value - holdEnd) / (1 - holdEnd))
                   .clamp(0.0, 1.0)
                   .toDouble();
-          final fade = flight < .72
+          // Full opacity (2026-12-14 raat, Mr. Wrong: "Saare gift
+          // saaf saaf dikhne chahiye, transparent bilkul nahi"):
+          // opacity poori flight me 1.0, sirf bilkul aakhir me
+          // halka fade (1.0 -> 0.35), kabhi pure transparent nahi.
+          final fade = flight < .85
               ? 1.0
-              : ((1 - flight) / .28).clamp(0.0, 1.0).toDouble();
+              : 1.0 - 0.65 * ((flight - .85) / .15).clamp(0.0, 1.0);
           // Full animation: the SVGA does its own pop-in, so the
           // Flutter scale stays at 1.0 during the hold. Dragons
           // (Vinay, 2026-11-22): shrink while flying to the DP —
@@ -10368,8 +10383,12 @@ class _RoomScreenState extends State<RoomScreen>
                         )
                       : assetKey.isNotEmpty
                           ? SizedBox(
-                              width: seatDiameter * (isBigGift ? 1.24 : 0.62),
-                              height: seatDiameter * (isBigGift ? 1.24 : 0.62),
+                              // Bada + saaf (2026-12-14 raat): pehle
+                              // 0.62x seat (~35dp) itna chhota tha ki
+                              // gift dikhta hi nahi tha. Ab chhota
+                              // gift 1.24x, bada gift 1.86x seat.
+                              width: seatDiameter * (isBigGift ? 1.86 : 1.24),
+                              height: seatDiameter * (isBigGift ? 1.86 : 1.24),
                               child: GiftMediaPreview(
                                 backend: widget.state.backend,
                                 videoKey: videoKey,
@@ -12667,6 +12686,8 @@ class _RoomScreenState extends State<RoomScreen>
       final senderDisplayName = senderName?.trim().isNotEmpty == true
           ? senderName!.trim()
           : widget.state.displayName;
+      final svgaAssetKey = gift['asset_key']?.toString().trim() ?? '';
+      Timer? svgaCloseTimer;
 
       await NavGuard.showDialog<void>(
         context: context,
@@ -12674,6 +12695,17 @@ class _RoomScreenState extends State<RoomScreen>
         barrierColor: Colors.transparent,
         builder: (dialogContext) {
           var closeTriggered = false;
+          // Band hone ka timer (2026-12-14 raat): SVGA load fail ho
+          // ya onFinished kabhi na aaye to transparent dialog atka
+          // rehta tha, gift pure transparent. Ab 6s me khud band.
+          svgaCloseTimer ??= Timer(const Duration(seconds: 6), () {
+            if (!closeTriggered &&
+                dialogContext.mounted &&
+                Navigator.of(dialogContext).canPop()) {
+              closeTriggered = true;
+              Navigator.of(dialogContext).pop();
+            }
+          });
           return PopScope(
             canPop: true,
             child: Scaffold(
@@ -12682,6 +12714,23 @@ class _RoomScreenState extends State<RoomScreen>
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
+                    // Gift photo peeche saaf (2026-12-14 raat): SVGA
+                    // load hote hue bhi gift dikhe, transparent nahi.
+                    if (svgaAssetKey.isNotEmpty)
+                      Center(
+                        child: SizedBox(
+                          width: 180,
+                          height: 180,
+                          child: GiftMediaPreview(
+                            backend: widget.state.backend,
+                            videoKey: '',
+                            assetKey: svgaAssetKey,
+                            fullSize: true,
+                            emoji: '',
+                            fit: BoxFit.contain,
+                          ),
+                        ),
+                      ),
                     // Dragon flies at the TOP of the screen (Vinay,
                     // 2026-11-22: "Screen ke uper udega ye") — the
                     // SVGA sits at the top, below the sender card,
@@ -12752,6 +12801,7 @@ class _RoomScreenState extends State<RoomScreen>
           );
         },
       );
+      svgaCloseTimer?.cancel();
     } catch (_) {
       // Keep gift sending usable if SVGA playback is temporarily
       // unavailable.
