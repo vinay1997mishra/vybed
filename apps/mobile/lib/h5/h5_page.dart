@@ -407,6 +407,24 @@ class H5WebViewState extends State<H5WebView> {
         ..setNavigationDelegate(
           NavigationDelegate(
             onPageFinished: (_) {
+              // Niche coins turant (2026-12-14): page state ka wait
+              // karke fir balance maangta hai, slow state par coins
+              // ~20 sec blank rehte the. App ke live coins page
+              // khulte hi niche bar me dikha do; page ka apna
+              // balance reply baad me isko fresh kar dega.
+              final AppState? coinState = widget.state;
+              if ((widget.page == H5Page.lucky777 ||
+                      widget.page == H5Page.megawheel ||
+                      widget.page == H5Page.dragontiger) &&
+                  coinState != null) {
+                unawaited(_controller?.runJavaScript(
+                  '(function(){var v=${coinState.coins}.toLocaleString('
+                  "'en-IN');var b=document.getElementById('balance');"
+                  "if(b&&(b.textContent.trim()==='\u2014'||b.textContent.trim()===''))b.textContent=v;"
+                  "var c=document.getElementById('dvxCoinsVal');"
+                  "if(c&&(c.textContent.trim()==='\u2014'||c.textContent.trim()===''))c.textContent=v;})()",
+                ));
+              }
               if (_isOfferPage) {
                 unawaited(_controller?.runJavaScript(
                   'window.VybeD = window.VybeD || {'
@@ -709,7 +727,11 @@ class H5WebViewState extends State<H5WebView> {
       Map<String, dynamic>? result;
       switch (action) {
         case 'balance':
-          await state.refreshWallet(notify: false);
+          // Coins turant (2026-12-14): app ke paas live coins pehle
+          // se hain, network wallet ka wait karne se niche coins
+          // ~20 sec baad aate the. Cached turant do, fresh wallet
+          // peeche refresh ho jayega (agla balance fresh dega).
+          unawaited(state.refreshWallet(notify: false));
           result = <String, dynamic>{'ok': true, 'coins': state.coins};
           break;
         case 'round':
@@ -974,8 +996,16 @@ class H5WebViewState extends State<H5WebView> {
       }
       if ((lucky || wheel || dragon) && result != null) {
         // Backend reply as-is to the page; only the bridge req id is
-        // added so the page can match its pending call.
-        _gameResult(<String, dynamic>{'req': req, ...result});
+        // added so the page can match its pending call. Coins bhi
+        // saath jod do (backend ne na bheje hon to) taaki page ko
+        // balance ke liye alag wait na karna pade — page pehle
+        // state ka wait karta hai, fir balance maangta hai.
+        _gameResult(<String, dynamic>{
+          'req': req,
+          ...result,
+          if (result['coins'] == null && result['wallet_balance'] == null)
+            'coins': state.coins,
+        });
       } else {
         _gameResult(<String, dynamic>{
           'req': req,

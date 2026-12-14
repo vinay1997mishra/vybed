@@ -11451,10 +11451,6 @@ class _RoomScreenState extends State<RoomScreen>
             subtext: 'Click Settings',
             onTap: _showLuckyNumber,
             onSettingsTap: _showLuckyNumberSettings),
-        _BasicTool(
-            label: 'Lucky Number Game',
-            icon: Icons.casino_rounded,
-            onTap: _showLuckyNumber),
       ];
     } else {
       baseToolItems = [
@@ -11530,10 +11526,6 @@ class _RoomScreenState extends State<RoomScreen>
             subtext: 'Click Settings',
             onTap: _showLuckyNumber,
             onSettingsTap: _showLuckyNumberSettings),
-        _BasicTool(
-            label: 'Lucky Number Game',
-            icon: Icons.casino_rounded,
-            onTap: _showLuckyNumber),
       ];
     }
     // VybeD tools kept (never remove a function). Red Pocket moved to
@@ -14325,13 +14317,14 @@ class _RoomScreenState extends State<RoomScreen>
                                 height: diameter,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
+                                  // Golden throne frame is painted by
+                                  // _ThroneSeatArt; the border only
+                                  // highlights my own seat.
                                   border: Border.all(
                                     width: mine ? 3 : 1.2,
                                     color: mine
                                         ? TinniPalette.brightGold
-                                        : effectsEnabled
-                                            ? _seatThemeAccent
-                                            : TinniPalette.bronze,
+                                        : Colors.transparent,
                                   ),
                                   boxShadow: effectsEnabled
                                       ? [
@@ -14402,29 +14395,84 @@ class _RoomScreenState extends State<RoomScreen>
                                           ),
                                         ),
                                       )
-                                    : Icon(
-                                        lockedSeats.contains(seat)
-                                            ? Icons.lock_rounded
-                                            : mine
-                                                ? (muted
+                                    : Stack(
+                                        clipBehavior: Clip.none,
+                                        children: [
+                                          // Empty seat shows the throne:
+                                          // red for Host, green for the
+                                          // rest. Locked seat + lock are
+                                          // both 60% transparent.
+                                          Positioned.fill(
+                                            child: Opacity(
+                                              opacity:
+                                                  lockedSeats.contains(seat)
+                                                      ? 0.40
+                                                      : 1,
+                                              child: _ThroneSeatArt(
+                                                host: seat == 0,
+                                              ),
+                                            ),
+                                          ),
+                                          if (lockedSeats.contains(seat))
+                                            Center(
+                                              child: Opacity(
+                                                opacity: 0.40,
+                                                child: Icon(
+                                                  Icons.lock_rounded,
+                                                  size: diameter < 48
+                                                      ? 17
+                                                      : 22,
+                                                  color: TinniPalette
+                                                      .brightGold,
+                                                ),
+                                              ),
+                                            )
+                                          else if (mine)
+                                            Positioned(
+                                              right: 1,
+                                              bottom: 1,
+                                              child: Icon(
+                                                muted
                                                     ? Icons.mic_off_rounded
-                                                    : Icons.mic_rounded)
-                                                // Retest fix, 2026-12-10:
-                                                // a seat the server 409d
-                                                // while the members list
-                                                // was failing is occupied
-                                                // — show a person, never
-                                                // the "+" of an empty seat.
-                                                : _knownOccupiedSeats
-                                                        .contains(seat)
-                                                    ? Icons.person_rounded
-                                                    : Icons.add_rounded,
-                                        size: diameter < 48 ? 17 : 22,
-                                        color: lockedSeats.contains(seat)
-                                            ? TinniPalette.brightGold
-                                            : TinniPalette.cream,
+                                                    : Icons.mic_rounded,
+                                                size: diameter < 48
+                                                    ? 11
+                                                    : 13,
+                                                color: Colors.white,
+                                              ),
+                                            )
+                                          // Retest fix, 2026-12-10: a
+                                          // seat the server 409d while
+                                          // the members list was
+                                          // failing is occupied — show
+                                          // a person on the throne.
+                                          else if (_knownOccupiedSeats
+                                              .contains(seat))
+                                            Center(
+                                              child: Icon(
+                                                Icons.person_rounded,
+                                                size: diameter < 48
+                                                    ? 17
+                                                    : 22,
+                                                color: TinniPalette.cream,
+                                              ),
+                                            ),
+                                        ],
                                       ),
                               ),
+                              // DP sits inside the same golden
+                              // decorative frame as the throne.
+                              if (member != null)
+                                IgnorePointer(
+                                  child: SizedBox(
+                                    width: diameter,
+                                    height: diameter,
+                                    child: _ThroneSeatArt(
+                                      host: seat == 0,
+                                      throne: false,
+                                    ),
+                                  ),
+                                ),
                               if (seatReaction != null)
                                 Positioned(
                                   top: -(compactSeats ? 15.0 : 22.0),
@@ -14571,7 +14619,7 @@ class _RoomScreenState extends State<RoomScreen>
                                       ? 'Anonymous'
                                       : widget.state.displayName)
                                   : (member?['display_name']?.toString() ??
-                                      'No.${seat + 1}'),
+                                      (seat == 0 ? 'Hos' 't' : 'No.${seat + 1}')),
                               vipLevel: vipLevel.clamp(1, 18).toInt(),
                             )
                           else
@@ -14581,7 +14629,7 @@ class _RoomScreenState extends State<RoomScreen>
                                       ? 'Anonymous'
                                       : widget.state.displayName)
                                   : (member?['display_name']?.toString() ??
-                                      'No.${seat + 1}'),
+                                      (seat == 0 ? 'Hos' 't' : 'No.${seat + 1}')),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               textAlign: TextAlign.center,
@@ -14591,6 +14639,8 @@ class _RoomScreenState extends State<RoomScreen>
                                 color: TinniPalette.cream,
                               ),
                             ),
+                          // Seat ke neeche sirf naam; charm count
+                          // sirf Counter khud ON karne par.
                           // Charm counter: 💓 + count under the seat name.
                           if (charmCounterEnabled && member != null)
                             Text(
@@ -18904,6 +18954,225 @@ class _LuckyGamePanelState extends State<_LuckyGamePanel> {
       ),
     );
   }
+}
+
+/// Throne seat art (reference screenshot 2026-12-13): a golden circular
+/// decorative frame with a throne inside — red cushion for the Host seat,
+/// green cushion for every other seat. With [throne] false only the golden
+/// frame ring is drawn, so an occupied seat keeps its DP inside the same
+/// golden frame.
+class _ThroneSeatArt extends StatelessWidget {
+  const _ThroneSeatArt({required this.host, this.throne = true});
+
+  final bool host;
+  final bool throne;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      painter: _ThroneSeatPainter(host: host, throne: throne),
+      size: Size.infinite,
+    );
+  }
+}
+
+class _ThroneSeatPainter extends CustomPainter {
+  const _ThroneSeatPainter({required this.host, required this.throne});
+
+  final bool host;
+  final bool throne;
+
+  static const _gold = Color(0xFFD4AF37);
+  static const _goldLight = Color(0xFFF6D97B);
+  static const _goldDark = Color(0xFF8A6D1F);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final d = size.shortestSide;
+    final c = Offset(size.width / 2, size.height / 2);
+    Offset p(double x, double y) =>
+        Offset(c.dx + (x - .5) * d, c.dy + (y - .5) * d);
+
+    if (throne) {
+      // Dark backdrop inside the frame.
+      final bg = Paint()
+        ..shader = RadialGradient(
+          colors: host
+              ? const [Color(0xFF4A0E14), Color(0xFF1D0508)]
+              : const [Color(0xFF0E3B2E), Color(0xFF04150F)],
+        ).createShader(Rect.fromCircle(center: c, radius: d * .48));
+      canvas.drawCircle(c, d * .48, bg);
+      canvas.save();
+      canvas.clipPath(
+        Path()..addOval(Rect.fromCircle(center: c, radius: d * .47)),
+      );
+      _paintThrone(canvas, d, p);
+      canvas.restore();
+    }
+    _paintGoldFrame(canvas, d, c);
+  }
+
+  void _paintThrone(
+    Canvas canvas,
+    double d,
+    Offset Function(double, double) p,
+  ) {
+    final cushion = host ? const Color(0xFFC8102E) : const Color(0xFF0E7A5F);
+    final cushionLight = host
+        ? const Color(0xFFE8455A)
+        : const Color(0xFF2FA37E);
+    final cushionDark = host
+        ? const Color(0xFF7A0A1E)
+        : const Color(0xFF06402F);
+    final gold = Paint()..color = _gold;
+    final goldLight = Paint()..color = _goldLight;
+
+    // Backrest: tall rounded cushion with a golden trim.
+    final back = RRect.fromRectAndCorners(
+      Rect.fromPoints(p(.315, .20), p(.685, .70)),
+      topLeft: Radius.circular(d * .16),
+      topRight: Radius.circular(d * .16),
+      bottomLeft: Radius.circular(d * .04),
+      bottomRight: Radius.circular(d * .04),
+    );
+    canvas.drawRRect(
+      back,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [cushionLight, cushion, cushionDark],
+        ).createShader(Rect.fromPoints(p(.315, .20), p(.685, .70))),
+    );
+    canvas.drawRRect(
+      back,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = d * .035
+        ..color = _gold,
+    );
+    // Tufting: diamond stitch lines + buttons (clipped to the cushion).
+    canvas.save();
+    canvas.clipRRect(back);
+    final stitch = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = d * .008
+      ..color = Colors.black.withValues(alpha: .28);
+    for (var i = -2; i <= 2; i++) {
+      canvas.drawLine(p(.36 + i * .09, .24), p(.50 + i * .09, .66), stitch);
+      canvas.drawLine(p(.64 - i * .09, .24), p(.50 - i * .09, .66), stitch);
+    }
+    final button = Paint()..color = _goldLight;
+    for (final y in [.34, .46, .58]) {
+      for (final x in [.43, .50, .57]) {
+        canvas.drawCircle(p(x, y), d * .012, button);
+      }
+    }
+    canvas.restore();
+    // Crown crest on top of the backrest + side finials.
+    final crown = Path()
+      ..moveTo(p(.42, .20).dx, p(.42, .20).dy)
+      ..lineTo(p(.44, .115).dx, p(.44, .115).dy)
+      ..lineTo(p(.475, .17).dx, p(.475, .17).dy)
+      ..lineTo(p(.50, .095).dx, p(.50, .095).dy)
+      ..lineTo(p(.525, .17).dx, p(.525, .17).dy)
+      ..lineTo(p(.56, .115).dx, p(.56, .115).dy)
+      ..lineTo(p(.58, .20).dx, p(.58, .20).dy)
+      ..close();
+    canvas.drawPath(crown, gold);
+    canvas.drawCircle(p(.44, .105), d * .018, goldLight);
+    canvas.drawCircle(p(.50, .085), d * .022, goldLight);
+    canvas.drawCircle(p(.56, .105), d * .018, goldLight);
+    canvas.drawCircle(p(.315, .22), d * .028, gold);
+    canvas.drawCircle(p(.685, .22), d * .028, gold);
+
+    // Armrests with posts.
+    for (final side in [0, 1]) {
+      final x0 = side == 0 ? .235 : .655;
+      final arm = RRect.fromRectAndRadius(
+        Rect.fromPoints(p(x0, .545), p(x0 + .11, .615)),
+        Radius.circular(d * .035),
+      );
+      canvas.drawRRect(arm, gold);
+      canvas.drawCircle(p(x0 + .055, .545), d * .030, goldLight);
+      canvas.drawRect(
+        Rect.fromPoints(p(x0 + .035, .615), p(x0 + .075, .76)),
+        Paint()..color = _goldDark,
+      );
+    }
+    // Seat cushion.
+    final seat = RRect.fromRectAndRadius(
+      Rect.fromPoints(p(.30, .675), p(.70, .775)),
+      Radius.circular(d * .04),
+    );
+    canvas.drawRRect(
+      seat,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [cushionLight, cushionDark],
+        ).createShader(Rect.fromPoints(p(.30, .675), p(.70, .775))),
+    );
+    canvas.drawRRect(
+      seat,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = d * .025
+        ..color = _gold,
+    );
+    // Golden base + legs.
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromPoints(p(.33, .775), p(.67, .83)),
+        Radius.circular(d * .02),
+      ),
+      gold,
+    );
+    canvas.drawRect(Rect.fromPoints(p(.36, .83), p(.40, .895)), gold);
+    canvas.drawRect(Rect.fromPoints(p(.60, .83), p(.64, .895)), gold);
+  }
+
+  void _paintGoldFrame(Canvas canvas, double d, Offset c) {
+    // Outer golden ring, bead dots, inner thin ring.
+    canvas.drawCircle(
+      c,
+      d * .478,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = d * .040
+        ..color = _gold,
+    );
+    canvas.drawCircle(
+      c,
+      d * .478,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = d * .014
+        ..color = _goldLight,
+    );
+    final bead = Paint()..color = _goldLight;
+    for (var i = 0; i < 28; i++) {
+      final a = i * math.pi * 2 / 28;
+      canvas.drawCircle(
+        c + Offset(math.cos(a), math.sin(a)) * d * .478,
+        d * .013,
+        bead,
+      );
+    }
+    canvas.drawCircle(
+      c,
+      d * .445,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = d * .010
+        ..color = _goldDark,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ThroneSeatPainter oldDelegate) =>
+      oldDelegate.host != host || oldDelegate.throne != throne;
 }
 
 class _LiveMicWaves extends StatefulWidget {
