@@ -191,6 +191,7 @@ class MediaDiskCache {
     required MediaCacheArea area,
     required Iterable<String> fileUrls,
     Map<String, String> headers = const {},
+    int concurrency = 6,
   }) async {
     // Parallel prefetch (2026-12-13 perf): up to 6 downloads at once
     // instead of one-by-one; already-cached URLs skip the network.
@@ -208,7 +209,7 @@ class MediaDiskCache {
     }
 
     await Future.wait<void>([
-      for (var i = 0; i < 6 && i < urls.length; i++) worker(),
+      for (var i = 0; i < concurrency && i < urls.length; i++) worker(),
     ]);
   }
 
@@ -259,11 +260,17 @@ class MediaDiskCache {
         if (url.isNotEmpty) effectUrls.add(url);
       }
     }
-    await Future.wait<void>([
-      prefetch(area: MediaCacheArea.gift, fileUrls: urls, headers: headers),
-      prefetch(
-          area: MediaCacheArea.gift, fileUrls: effectUrls, headers: headers),
-    ]);
+    // Thumbs FIRST, effect videos after (2026-12-14): running both
+    // together let 24 big effect videos saturate the connection, so a
+    // fresh gift box sat blank for 30-70s even though each 19KB thumb
+    // alone loads in about 0.1s. Visible tile photos win the network;
+    // effect media trickles in behind them at low concurrency.
+    await prefetch(area: MediaCacheArea.gift, fileUrls: urls, headers: headers);
+    await prefetch(
+        area: MediaCacheArea.gift,
+        fileUrls: effectUrls,
+        headers: headers,
+        concurrency: 2);
     await pruneRemoved(
         area: MediaCacheArea.gift, keepUrls: {...urls, ...effectUrls});
   }

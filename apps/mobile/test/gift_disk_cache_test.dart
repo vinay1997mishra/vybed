@@ -56,6 +56,9 @@ void main() {
     expect(cache, contains('getApplicationDocumentsDirectory'));
     expect(cache, contains('pruneRemoved'));
     expect(cache, contains('syncGiftTiles'));
+    // Tile thumbs win the network; effect videos trickle behind.
+    expect(cache, contains('Thumbs FIRST'));
+    expect(cache, contains('concurrency: 2'));
     expect(cache, contains('precacheLampPageMedia'));
   });
 
