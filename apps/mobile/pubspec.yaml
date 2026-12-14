@@ -65,6 +65,8 @@ flutter:
     # ring_*.svg, vip18/ and medals/ were removed from the app bundle —
     # they now load from the asset store (R2). The files stay in the repo.
     - assets/images/gold_trophy.png
+    - assets/images/throne_host_luxury.png
+    - assets/images/throne_guest_luxury.png
     - assets/images/gold_lamp.png
     # Official room theme (Mr. Wrong, 2026-12-06): 3D black dragon,
     # red eyes, purple-gold — default room background for new rooms.
