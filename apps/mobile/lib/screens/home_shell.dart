@@ -28,6 +28,30 @@ import 'weekly_sign_in_dialog.dart';
 import 'vip_daily_reward_dialog.dart';
 import 'welcome_pack_dialog.dart';
 
+/// Slide pages ka state zinda rakho (Mr. Wrong, 2026-12-15): page
+/// slide karke door jaane par bhi dobara build/reload nahi hoga —
+/// seat/DP/list server se baar-baar nahi mangegi, turant dikhegi.
+class _KeepAlivePage extends StatefulWidget {
+  const _KeepAlivePage({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_KeepAlivePage> createState() => _KeepAlivePageState();
+}
+
+class _KeepAlivePageState extends State<_KeepAlivePage>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
+  }
+}
+
 class HomeShell extends StatefulWidget {
   const HomeShell({
     super.key,
@@ -559,19 +583,25 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       debugPrint('[CRASH-PROBE2] HomeShell first build start');
     }
     final pages = <Widget>[
-      _RoomsHome(
-        state: widget.state,
-        onSelect: _selectMainTab,
+      _KeepAlivePage(
+        child: _RoomsHome(
+          state: widget.state,
+          onSelect: _selectMainTab,
+        ),
       ),
-      _DiscoverHome(state: widget.state),
-      MessagesScreen(
-        state: widget.state,
-        refreshToken: _refreshToken,
-        isActive: index == 2,
+      _KeepAlivePage(child: _DiscoverHome(state: widget.state)),
+      _KeepAlivePage(
+        child: MessagesScreen(
+          state: widget.state,
+          refreshToken: _refreshToken,
+          isActive: index == 2,
+        ),
       ),
-      RefreshIndicator(
-        onRefresh: () => _refreshMainTab(3),
-        child: ProfileScreen(state: widget.state),
+      _KeepAlivePage(
+        child: RefreshIndicator(
+          onRefresh: () => _refreshMainTab(3),
+          child: ProfileScreen(state: widget.state),
+        ),
       ),
     ];
 
@@ -600,38 +630,50 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         ),
       ),
       bottomNavigationBar: Container(
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            // 50% transparent bar (Mr. Wrong, 2026-12-06): the
-            // purple-gold background shows through.
+        decoration: const BoxDecoration(
+          // Colourful bottom nav (Mr. Wrong, 2026-12-15): rich
+          // purple-gold gradient, gold kinari — halka/dull nahi.
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
             colors: [
-              Color(0x8015152F),
-              Color(0x800A0D24),
-              Color(0x80030518),
+              Color(0xFF6D28D9),
+              Color(0xFF4A148C),
+              Color(0xFF7C2D12),
             ],
+            stops: [0, .55, 1],
           ),
           border: Border(
-            top: BorderSide(
-              color: TinniPalette.gold.withValues(alpha: .42),
-              width: .8,
-            ),
+            top: BorderSide(color: Color(0xFFFFD54A), width: 1.4),
           ),
           boxShadow: [
             BoxShadow(
-              color: TinniPalette.gold.withValues(alpha: .08),
+              color: Color(0x66F59E0B),
               blurRadius: 18,
-              offset: const Offset(0, -5),
+              offset: Offset(0, -5),
             ),
           ],
         ),
         child: ValueListenableBuilder<String>(
           valueListenable: widget.state.languagePreference,
-          builder: (context, language, _) => NavigationBar(
+          builder: (context, language, _) => NavigationBarTheme(
+            data: NavigationBarThemeData(
+              labelTextStyle: WidgetStateProperty.resolveWith(
+                (states) => TextStyle(
+                  fontSize: 12,
+                  fontWeight: states.contains(WidgetState.selected)
+                      ? FontWeight.w900
+                      : FontWeight.w600,
+                  color: states.contains(WidgetState.selected)
+                      ? const Color(0xFFFFD54A)
+                      : const Color(0xE6FFF7E0),
+                ),
+              ),
+            ),
+            child: NavigationBar(
             selectedIndex: index,
             backgroundColor: Colors.transparent,
-            indicatorColor: TinniPalette.gold.withValues(alpha: .12),
+            indicatorColor: const Color(0x59FFD54A),
             labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
             onDestinationSelected: _selectMainTab,
             destinations: [
@@ -684,6 +726,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 label: darkVibeXText(language, 'mine'),
               ),
             ],
+            ),
           ),
         ),
       ),
@@ -878,6 +921,12 @@ class _RoomsHome extends StatefulWidget {
 class _RoomsHomeState extends State<_RoomsHome> {
   AppState get state => widget.state;
   bool popular = true;
+  // Mine/Party/Events slide (Mr. Wrong, 2026-12-15): upar wale tab
+  // bhi swipe se badlenge, tap par smooth slide — IndexedStack ka
+  // achanak badalna hata diya.
+  final PageController _topPageController = PageController(initialPage: 1);
+  double _topEdgeOverscroll = 0;
+  DateTime? _topEdgeHandoffAt;
   final PageController _bannerPageController = PageController();
   Timer? _bannerAutoSlideTimer;
   int _currentBannerPage = 0;
@@ -947,7 +996,47 @@ class _RoomsHomeState extends State<_RoomsHome> {
   void dispose() {
     _bannerAutoSlideTimer?.cancel();
     _bannerPageController.dispose();
+    _topPageController.dispose();
     super.dispose();
+  }
+
+  void _selectTopPage(int value) {
+    if (value == topPage) return;
+    setState(() => topPage = value);
+    // Tap se aaya hai to slide karo; swipe se aaya hai to page
+    // pehle se wahi hai.
+    if (_topPageController.hasClients &&
+        _topPageController.page?.round() != value) {
+      _topPageController.animateToPage(
+        value,
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeInOutCubic,
+      );
+    }
+    unawaited(_refreshPartyTab(value));
+  }
+
+  /// Events (aakhri top tab) se aur left slide karo to main
+  /// Discover page slide hoke aa jaye — slide kahin rukta nahi.
+  bool _onTopPageScroll(ScrollNotification notification) {
+    if (notification is OverscrollNotification &&
+        notification.dragDetails != null &&
+        topPage == 2 &&
+        notification.overscroll > 0) {
+      _topEdgeOverscroll += notification.overscroll;
+      final now = DateTime.now();
+      final cooled = _topEdgeHandoffAt == null ||
+          now.difference(_topEdgeHandoffAt!) >
+              const Duration(milliseconds: 800);
+      if (_topEdgeOverscroll > 56 && cooled) {
+        _topEdgeOverscroll = 0;
+        _topEdgeHandoffAt = now;
+        widget.onSelect(1);
+      }
+    } else if (notification is ScrollEndNotification) {
+      _topEdgeOverscroll = 0;
+    }
+    return false;
   }
 
   Future<void> _refreshPartyTab(int tab) async {
@@ -1702,87 +1791,122 @@ class _RoomsHomeState extends State<_RoomsHome> {
 
   Widget _topTabs() {
     const labels = <String>['Mine', 'Party', 'Events'];
-    return Row(
-      children: [
-        Expanded(
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (var i = 0; i < labels.length; i++)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 4),
-                    child: TextButton(
-                      onPressed: () {
-                        setState(() => topPage = i);
-                        unawaited(_refreshPartyTab(i));
-                      },
-                      style: TextButton.styleFrom(
-                        // Light glass background (Mr. Wrong, 2026-11-24):
-                        // dark labels, gold underline for the active tab.
-                        foregroundColor: topPage == i
-                            ? const Color(0xFF2A2140)
-                            : const Color(0xFF6B7194),
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
+    // Colourful header (Mr. Wrong, 2026-12-15): rich purple-gold
+    // gradient patti, chuna hua tab sunehra pill — halka/plain nahi.
+    return Container(
+      margin: const EdgeInsets.fromLTRB(10, 8, 10, 2),
+      padding: const EdgeInsets.fromLTRB(8, 4, 2, 4),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: [
+            Color(0xFF4A148C),
+            Color(0xFF7B1FA2),
+            Color(0xFFB45309),
+          ],
+          stops: [0, .6, 1],
+        ),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: const Color(0xFFFFD54A), width: 1.2),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x4D7B1FA2),
+            blurRadius: 14,
+            offset: Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (var i = 0; i < labels.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeInOut,
+                        decoration: BoxDecoration(
+                          gradient: topPage == i
+                              ? const LinearGradient(
+                                  colors: [
+                                    Color(0xFFFFE082),
+                                    Color(0xFFF59E0B),
+                                  ],
+                                )
+                              : null,
+                          color: topPage == i
+                              ? null
+                              : const Color(0x2EFFFFFF),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: topPage == i
+                                ? const Color(0xFFFFF3C4)
+                                : const Color(0x4DFFFFFF),
+                          ),
+                        ),
+                        child: TextButton(
+                          onPressed: () => _selectTopPage(i),
+                          style: TextButton.styleFrom(
+                            foregroundColor: topPage == i
+                                ? const Color(0xFF3A1C00)
+                                : const Color(0xFFFFF7E0),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 6,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: Text(
                             labels[i],
                             style: TextStyle(
+                              fontSize: 15,
                               fontWeight: topPage == i
                                   ? FontWeight.w900
-                                  : FontWeight.w600,
+                                  : FontWeight.w700,
                             ),
                           ),
-                          const SizedBox(height: 2),
-                          AnimatedContainer(
-                            duration: const Duration(milliseconds: 160),
-                            width: topPage == i ? 22 : 0,
-                            height: 2,
-                            decoration: BoxDecoration(
-                              color: topPage == i
-                                  ? const Color(0xFFD09A0A)
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(2),
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
-        ),
-        IconButton(
-          tooltip: 'Rankings',
-          onPressed: () => _openRankings(context),
-          icon: const TinniGlowIcon(
-            icon: Icons.leaderboard_rounded,
-            size: 18,
-            boxSize: 34,
+          IconButton(
+            tooltip: 'Rankings',
+            onPressed: () => _openRankings(context),
+            icon: const TinniGlowIcon(
+              icon: Icons.leaderboard_rounded,
+              size: 18,
+              boxSize: 34,
+            ),
           ),
-        ),
-        IconButton(
-          tooltip: 'Notifications',
-          onPressed: _showHomeNotifications,
-          icon: const TinniGlowIcon(
-            icon: Icons.notifications_rounded,
-            size: 18,
-            boxSize: 34,
+          IconButton(
+            tooltip: 'Notifications',
+            onPressed: _showHomeNotifications,
+            icon: const TinniGlowIcon(
+              icon: Icons.notifications_rounded,
+              size: 18,
+              boxSize: 34,
+            ),
           ),
-        ),
-        IconButton(
-          tooltip: 'Search',
-          onPressed: () => widget.onSelect(1),
-          icon: const TinniGlowIcon(
-            icon: Icons.search_rounded,
-            size: 18,
-            boxSize: 34,
+          IconButton(
+            tooltip: 'Search',
+            onPressed: () => widget.onSelect(1),
+            icon: const TinniGlowIcon(
+              icon: Icons.search_rounded,
+              size: 18,
+              boxSize: 34,
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -2121,13 +2245,17 @@ class _RoomsHomeState extends State<_RoomsHome> {
             _topTabs(),
             const SizedBox(height: 6),
             Expanded(
-              child: IndexedStack(
-                index: topPage,
-                children: [
-                  _buildHomeMinePage(),
-                  _buildPartyPage(context),
-                  _buildEventsPage(),
-                ],
+              child: NotificationListener<ScrollNotification>(
+                onNotification: _onTopPageScroll,
+                child: PageView(
+                  controller: _topPageController,
+                  onPageChanged: _selectTopPage,
+                  children: [
+                    _KeepAlivePage(child: _buildHomeMinePage()),
+                    _KeepAlivePage(child: _buildPartyPage(context)),
+                    _KeepAlivePage(child: _buildEventsPage()),
+                  ],
+                ),
               ),
             ),
           ],
@@ -2220,12 +2348,21 @@ class _DiscoverHomeState extends State<_DiscoverHome> {
         children: [
           Row(
             children: [
-              const Text(
-                'Discover',
-                style: TextStyle(
-                  color: Color(0xFF2A2140),
-                  fontSize: 27,
-                  fontWeight: FontWeight.w900,
+              ShaderMask(
+                shaderCallback: (bounds) => const LinearGradient(
+                  colors: [
+                    Color(0xFF7B1FA2),
+                    Color(0xFFD81B60),
+                    Color(0xFFF59E0B),
+                  ],
+                ).createShader(bounds),
+                child: const Text(
+                  'Discover',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 27,
+                    fontWeight: FontWeight.w900,
+                  ),
                 ),
               ),
               const Spacer(),
