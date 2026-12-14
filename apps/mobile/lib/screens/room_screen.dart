@@ -7850,6 +7850,7 @@ class _RoomScreenState extends State<RoomScreen>
           onGreedyGirl: () => Navigator.pop(context, 'greedy-girl'),
           onAviator: () => Navigator.pop(context, 'aviator'),
           onLucky777: () => Navigator.pop(context, 'lucky777'),
+          onMegaWheel: () => Navigator.pop(context, 'megawheel'),
           onToggleMic: _toggleMic,
           micOn: () => mySeat != null && !muted,
           hasMicSeat: () => mySeat != null,
@@ -7914,6 +7915,15 @@ class _RoomScreenState extends State<RoomScreen>
       if (mounted) {
         setState(() {
           _overlayGamePage = H5Page.lucky777;
+          _overlayGameTop = null;
+        });
+      }
+    } else if (selection == 'megawheel') {
+      // Solo wheel: result comes back on the bridge reply itself,
+      // no live game channel needed.
+      if (mounted) {
+        setState(() {
+          _overlayGamePage = H5Page.megawheel;
           _overlayGameTop = null;
         });
       }
