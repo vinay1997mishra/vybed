@@ -72,25 +72,31 @@ class _GiftMediaPreviewState extends State<GiftMediaPreview> {
     final assetKey = widget.assetKey.trim();
     if (assetKey.isEmpty) return;
     final fullUrl = widget.backend.fileUrl(assetKey);
-    final url = widget.fullSize
-        ? fullUrl
-        : widget.backend.giftThumbUrl(assetKey);
+    final thumbUrl = widget.backend.giftThumbUrl(assetKey);
+    // Thumb first, always (2026-12-14): the seat effect plays for
+    // about 1.4s, so a fresh full-size PNG never arrived in time and
+    // the sent gift showed no photo in the room. The 256px thumb is
+    // on screen first; the full-size art swaps in when it lands.
     var file = await MediaDiskCache.download(
       area: MediaCacheArea.gift,
-      fileUrl: url,
+      fileUrl: thumbUrl,
       headers: widget.backend.fileHeaders,
     );
-    // No thumb yet (new upload): fall back to the full-size art.
-    if (file == null && url != fullUrl) {
-      file = await MediaDiskCache.download(
+    if (!mounted || widget.assetKey.trim() != assetKey) return;
+    if (file != null) setState(() => _cachedTile = file);
+    if (widget.fullSize || file == null) {
+      // Full-size art for the big effect, or the fallback when no
+      // thumb exists yet (new upload).
+      if (fullUrl == thumbUrl && file != null) return;
+      final fullFile = await MediaDiskCache.download(
         area: MediaCacheArea.gift,
         fileUrl: fullUrl,
         headers: widget.backend.fileHeaders,
       );
+      if (!mounted || fullFile == null) return;
+      if (widget.assetKey.trim() != assetKey) return;
+      setState(() => _cachedTile = fullFile);
     }
-    if (!mounted || file == null) return;
-    if (widget.assetKey.trim() != assetKey) return;
-    setState(() => _cachedTile = file);
   }
 
   Future<void> _configureVideo() async {
@@ -173,7 +179,22 @@ class _GiftMediaPreviewState extends State<GiftMediaPreview> {
           errorBuilder: (_, __, ___) => _emojiFallback(),
         );
       }
-      return _emojiFallback();
+      // Instant thumb (2026-12-14): while the permanent disk copy
+      // downloads, the small thumb streams straight from the public
+      // bucket so the gift box shows photos at once instead of
+      // sitting blank. The disk file replaces it when it lands and
+      // serves every later open. No auth header to the bucket host
+      // (it answers 401); backend URLs keep their session headers.
+      final thumbUrl = widget.backend.giftThumbUrl(assetKey);
+      final isPublicBucket =
+          Uri.tryParse(thumbUrl)?.host == 'storage.googleapis.com';
+      return Image.network(
+        thumbUrl,
+        fit: widget.fit,
+        cacheWidth: 256,
+        headers: isPublicBucket ? null : widget.backend.fileHeaders,
+        errorBuilder: (_, __, ___) => _emojiFallback(),
+      );
     }
 
     final controller = _controller;
