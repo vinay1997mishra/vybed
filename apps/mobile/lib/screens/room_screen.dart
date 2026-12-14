@@ -6285,6 +6285,22 @@ class _RoomScreenState extends State<RoomScreen>
   }
 
   Future<bool> _takeSeatDirect(int seat) async {
+    final prevSeat = mySeat;
+    final prevMember = membersBySeat[seat];
+    if (mounted) {
+      setState(() {
+        mySeat = seat;
+        muted = true;
+        _knownOccupiedSeats.remove(seat);
+        membersBySeat[seat] = <String, dynamic>{
+          'user_id': widget.state.userId,
+          'display_name': widget.state.displayName,
+          'avatar_key': widget.state.avatarKey ?? '',
+          'seat_index': seat,
+          'mic_muted': 1,
+        };
+      });
+    }
     if (widget.state.backendConnected) {
       final result = await widget.state.backend.setSeatResult(
         roomId: widget.room.id,
@@ -6294,6 +6310,14 @@ class _RoomScreenState extends State<RoomScreen>
       );
       if (result?['ok'] != true) {
         if (mounted) {
+          setState(() {
+            mySeat = prevSeat;
+            if (prevMember == null) {
+              membersBySeat.remove(seat);
+            } else {
+              membersBySeat[seat] = prevMember;
+            }
+          });
           final error = result?['error']?.toString() ?? '';
           // Retest fix, 2026-12-10: a 409 seat_occupied proves the seat
           // is taken even when the members list is failing — remember
@@ -6438,6 +6462,13 @@ class _RoomScreenState extends State<RoomScreen>
         return;
       }
 
+      // Owner/Admin khali seat touch kare to options pehle jaise
+      // (Seat Lock / Seat Mute / Invite / Take Seat) — ek tap, ek sheet.
+      if (isRoomAdmin) {
+        await _showSeatControls(seat);
+        return;
+      }
+
       await _handleUserSeatTap(seat);
     } finally {
       if (mounted) setState(() => _seatTapLoadingSeat = null);
@@ -6459,8 +6490,13 @@ class _RoomScreenState extends State<RoomScreen>
         return;
       }
     }
+    // Optimistic: mic icon + voice turant, server moderator-mute check
+    // peeche parallel; server mana kare to turant band + message.
+    if (mounted) setState(() => muted = !enable);
+    if (enable) _lastLocalUnmuteAt = DateTime.now();
+    final publishFuture = rtc?.setMicPublished(enable);
     try {
-      // Ask the server first: a moderator mute overrides a local unmute
+      // Ask the server: a moderator mute overrides a local unmute
       // request, and the server answers with the effective mic state.
       // (Audit fix, Vinay 2026-11-20 — tapping unmute inside the 20s
       // controls refresh used to re-open the voice even on a muted seat.)
@@ -6477,12 +6513,17 @@ class _RoomScreenState extends State<RoomScreen>
       // still list a seat the moderator already unmuted. It is only a
       // fallback when the server gave no answer.
       if (seatResult == null && roomMutedSeats.contains(mySeat)) {
+        try { await publishFuture; } catch (_) {}
+        await rtc?.setMicPublished(false);
+        if (!mounted) return;
+        setState(() => muted = true);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('This mic is muted by room owner/admin')),
         );
         return;
       }
       if (enable && seatResult?['mic_muted'] == true) {
+        try { await publishFuture; } catch (_) {}
         await rtc?.setMicPublished(false);
         if (!mounted) return;
         setState(() => muted = true);
@@ -6493,12 +6534,12 @@ class _RoomScreenState extends State<RoomScreen>
         );
         return;
       }
-      if (enable) _lastLocalUnmuteAt = DateTime.now();
-      await rtc?.setMicPublished(enable);
+      await publishFuture;
       if (!mounted) return;
       setState(() => muted = !enable);
     } catch (_) {
       if (!mounted) return;
+      setState(() => muted = enable);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -8945,7 +8986,13 @@ class _RoomScreenState extends State<RoomScreen>
       backgroundColor: Colors.transparent,
       showDragHandle: true,
       builder: (sheetContext) => Container(
-        decoration: TinniPalette.sheetDecoration,
+        margin: const EdgeInsets.fromLTRB(14, 0, 14, 18),
+        decoration: BoxDecoration(
+          // Floating options: 40% semi-transparent background, text saaf.
+          color: const Color(0xFF140A2E).withValues(alpha: 0.60),
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: Colors.white24),
+        ),
         child: SafeArea(
         key: const Key('reference-seat-control-panel'),
         child: ListView(
@@ -14273,8 +14320,8 @@ class _RoomScreenState extends State<RoomScreen>
               final diameter =
                   (tierSize < widthSeatDiameter ? tierSize : widthSeatDiameter);
               final rowLabelSpace = compactSeats
-                  ? 18.0
-                  : (diameter < 48 ? 28.0 : 38.0);
+                  ? 32.0
+                  : (diameter < 48 ? 42.0 : 54.0);
               final gridHeight = (diameter + rowLabelSpace) * spec.rows;
               final seatWidth =
                   (diameter + (diameter < 44 ? 8 : 16))
@@ -14284,7 +14331,14 @@ class _RoomScreenState extends State<RoomScreen>
                 Widget seatTile(int seat) {
                   final mine = mySeat == seat;
                   final member = membersBySeat[seat];
-                  final avatar = member?['avatar_key']?.toString();
+                  final avatarRaw = member?['avatar_key']?.toString().trim() ?? '';
+                  final avatarUrlRaw =
+                      member?['avatar_url']?.toString().trim() ?? '';
+                  final avatar = avatarRaw.isNotEmpty
+                      ? avatarRaw
+                      : avatarUrlRaw.isNotEmpty
+                          ? avatarUrlRaw
+                          : (mine ? (widget.state.avatarKey ?? '') : '');
                   final vipLevel = int.tryParse(
                         member?['active_vip_level']?.toString() ?? '',
                       ) ??
@@ -14412,10 +14466,12 @@ class _RoomScreenState extends State<RoomScreen>
                                         child: CircleAvatar(
                                           radius: (diameter / 2) - 1,
                                           backgroundImage:
-                                              avatar != null && avatar.isNotEmpty
+                                              avatar.isNotEmpty
                                                   ? NetworkImage(
-                                                      widget.state.backend
-                                                          .fileUrl(avatar),
+                                                      avatar.startsWith('http')
+                                                          ? avatar
+                                                          : widget.state.backend
+                                                              .fileUrl(avatar),
                                                       headers: widget.state.backend
                                                           .fileHeaders,
                                                     )
@@ -14423,7 +14479,7 @@ class _RoomScreenState extends State<RoomScreen>
                                           child: Stack(
                                             alignment: Alignment.bottomRight,
                                             children: [
-                                              if (avatar == null || avatar.isEmpty)
+                                              if (avatar.isEmpty)
                                                 const Center(
                                                   child:
                                                       Icon(Icons.person_rounded),
@@ -14465,16 +14521,16 @@ class _RoomScreenState extends State<RoomScreen>
                                           ),
                                           if (lockedSeats.contains(seat))
                                             Center(
-                                              child: Opacity(
-                                                opacity: 0.40,
-                                                child: Icon(
-                                                  Icons.lock_rounded,
-                                                  size: diameter < 48
-                                                      ? 17
-                                                      : 22,
-                                                  color: TinniPalette
-                                                      .brightGold,
-                                                ),
+                                              child: Icon(
+                                                Icons.lock_rounded,
+                                                size: diameter * 0.52,
+                                                color: const Color(0xFFFFC400),
+                                                shadows: const [
+                                                  Shadow(
+                                                    color: Colors.black54,
+                                                    blurRadius: 4,
+                                                  ),
+                                                ],
                                               ),
                                             )
                                           else if (mine)
@@ -14687,6 +14743,38 @@ class _RoomScreenState extends State<RoomScreen>
                                 fontSize:
                                     compactSeats ? 8 : (diameter < 48 ? 9 : 11),
                                 color: TinniPalette.cream,
+                              ),
+                            ),
+                          if (member == null)
+                            Container(
+                              margin: const EdgeInsets.only(top: 1),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 1,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.black,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.favorite_rounded,
+                                    size: compactSeats ? 8 : 10,
+                                    color: const Color(0xFFFF5C8A),
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    '0',
+                                    style: TextStyle(
+                                      fontSize: compactSeats ? 8 : 10,
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w700,
+                                      height: 1,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           // Seat ke neeche sirf naam; charm count
@@ -19019,6 +19107,16 @@ class _ThroneSeatArt extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (throne) {
+      return Image.asset(
+        host
+            ? 'assets/images/throne_host_luxury.png'
+            : 'assets/images/throne_guest_luxury.png',
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.medium,
+        gaplessPlayback: true,
+      );
+    }
     return CustomPaint(
       painter: _ThroneSeatPainter(host: host, throne: throne),
       size: Size.infinite,
