@@ -2046,16 +2046,169 @@ HANDLERS.room_snapshot = async (db, p) => {
     owned_theme_ids: [], followers_count: Number(followers?.c || 0),
   } };
 };
+/* Room ID = owner ka permanent public ID (direct POST /api/rooms
+   wala hi rule). GCloud rooms.createRoom room_id bhejta hi nahi —
+   pehle ye handler room_id mangta tha, isliye GCloud se har room
+   create invalid_room par fail hota tha (2026-12-14 emulator check:
+   photo+naam ke baad sheet band, room nahi bana). Public ID na ho
+   to wahi 8-digit sequence se allocate karo jo index.js use karta
+   hai; owner-set 1-9 digit ID jaisa hai waisa rahega. */
+async function gatewayPublicId(db, owner) {
+  const current = String(owner.public_id ?? "").trim();
+  if (/^\d{1,9}$/.test(current) && Number(current) >= 1) return current;
+  await db.prepare(`CREATE TABLE IF NOT EXISTS public_id_sequence_8digit (
+    id TEXT PRIMARY KEY,
+    next_value INTEGER NOT NULL CHECK(next_value BETWEEN 10000001 AND 100000000)
+  )`).run();
+  await db.prepare(
+    "INSERT OR IGNORE INTO public_id_sequence_8digit(id,next_value) VALUES('main',10000001)"
+  ).run();
+  for (let attempt = 0; attempt < 1000; attempt += 1) {
+    const allocated = await db.prepare(
+      "UPDATE public_id_sequence_8digit SET next_value=next_value+1 WHERE id='main' AND next_value<=99999999 RETURNING next_value-1 AS value"
+    ).first();
+    const value = Number(allocated?.value ?? 0);
+    if (!Number.isSafeInteger(value) || value < 10000001 || value > 99999999) {
+      throw gwError("room_id_unavailable", 503);
+    }
+    const candidate = String(value);
+    const owned = await db.prepare(
+      "SELECT id FROM users WHERE public_id=? AND id<>? LIMIT 1"
+    ).bind(candidate, owner.id).first();
+    if (owned) continue;
+    try {
+      const update = await db.prepare(
+        `UPDATE users SET public_id=?,updated_at=? WHERE id=?
+          AND (public_id IS NULL OR public_id=''
+            OR LENGTH(public_id) NOT BETWEEN 1 AND 9
+            OR public_id GLOB '*[^0-9]*'
+            OR CAST(public_id AS INTEGER)<1)`
+      ).bind(candidate, nowMs(), owner.id).run();
+      if (Number(update.meta?.changes ?? 0) === 1) return candidate;
+      const latest = await db.prepare(
+        "SELECT public_id FROM users WHERE id=? LIMIT 1"
+      ).bind(owner.id).first();
+      const latestId = String(latest?.public_id ?? "").trim();
+      if (/^\d{1,9}$/.test(latestId) && Number(latestId) >= 1) return latestId;
+    } catch (error) {
+      if (String(error?.message ?? error).toLowerCase().includes("unique")) continue;
+      throw error;
+    }
+  }
+  throw gwError("room_id_unavailable", 503);
+}
 HANDLERS.room_create = async (db, p) => {
-  const roomId = reqId(p.room_id || p.id, "invalid_room");
   const ownerId = reqId(p.owner_id || p.owner_user_id || p.user_id, "invalid_user");
-  await assertActive(db, ownerId);
+  const owner = await assertActive(db, ownerId);
+  const name = String(p.name ?? "").trim().slice(0, 80);
+  if (!name) throw gwError("owner_and_name_required", 400);
+  const seatCount = p.seat_count === undefined ? 12 : Number(p.seat_count);
+  if (!Number.isSafeInteger(seatCount) || seatCount < 8 || seatCount > 42) {
+    throw gwError("invalid_seat_count", 400);
+  }
+  const partyMode = String(p.party_mode ?? "").trim() === "Event hosting mode"
+    ? "Event hosting mode" : "Friends-making Party";
+  const roomMode = String(p.room_mode ?? "voice").trim().toLowerCase();
+  if (!new Set(["voice", "game", "live"]).has(roomMode)) {
+    throw gwError("invalid_create_room_mode", 400);
+  }
+  const vipOnlyProvided =
+    p.vip_only === 0 || p.vip_only === 1 || p.vip_only === 5 ||
+    p.vip_only === true || p.vip_only === false;
+  if (p.vip_only !== undefined && !vipOnlyProvided) {
+    throw gwError("invalid_vip_only", 400);
+  }
+  const vipOnlyLevel =
+    p.vip_only === 5 ? 5 : p.vip_only === 1 || p.vip_only === true ? 1 : 0;
+  if (vipOnlyLevel > 0 && Number(owner.vip_level || 0) < 10) {
+    throw gwError("vip_only_requires_vip10", 403);
+  }
+  const setting = await db.prepare(
+    "SELECT value_json FROM owner_settings WHERE key='feature.room_creation' LIMIT 1"
+  ).first().catch(() => null);
+  try {
+    if (setting && JSON.parse(setting.value_json || "{}").enabled === false) {
+      throw gwError("room_creation_disabled", 403);
+    }
+  } catch (error) {
+    if (error && error.code === "room_creation_disabled") throw error;
+  }
+  const ownerCountry = String(owner.country_code ?? "").trim().toUpperCase();
+  if (!ownerCountry) throw gwError("country_required_for_room", 409);
+  const roomId = (p.room_id || p.id)
+    ? reqId(p.room_id || p.id, "invalid_room")
+    : await gatewayPublicId(db, owner);
+  const controlRow = await db.prepare(
+    "SELECT banned FROM owner_room_controls WHERE room_id=?"
+  ).bind(roomId).first().catch(() => null);
+  if (Number(controlRow?.banned ?? 0) === 1) {
+    throw gwError("room_banned", 403);
+  }
   const t = nowMs();
-  await db.prepare(`INSERT OR IGNORE INTO rooms
-    (id,owner_user_id,name,seat_count,created_at,updated_at) VALUES (?,?,?,?,?,?)`)
-    .bind(roomId, ownerId, String(p.name || "Room").slice(0, 100),
-      Math.min(42, Math.max(8, Number(p.seat_count) || 12)), t, t).run();
-  return HANDLERS.room_snapshot(db, { room_id: roomId });
+  const settingsInsert = db.prepare(
+    `INSERT INTO room_settings (room_id, announcement, theme_id, group_pk_enabled, welcome_image_key, party_mode, room_mode, seat_theme_id, lock_password_hash, updated_at)
+     VALUES (?, '', 'official', 0, '', ?, ?, 'royal-gold', '', ?)
+     ON CONFLICT(room_id) DO NOTHING`
+  ).bind(roomId, partyMode, roomMode, t);
+  const memberInsert = db.prepare(
+    "INSERT OR IGNORE INTO room_members (room_id, user_id, seat_index, mic_muted, joined_at, updated_at) VALUES (?, ?, NULL, 1, ?, ?)"
+  ).bind(roomId, ownerId, t, t);
+  const existing = await roomRow(db, roomId);
+  if (existing) {
+    if (String(existing.owner_user_id ?? "") !== ownerId) {
+      throw gwError("room_id_taken", 409);
+    }
+    // Apna room dobara create = idempotent "open my room" (direct
+    // route jaisa); settings/member row missing ho to self-heal.
+    const stmts = [settingsInsert, memberInsert];
+    if (vipOnlyProvided) {
+      stmts.unshift(db.prepare(
+        "UPDATE rooms SET vip_only=?,updated_at=? WHERE id=?"
+      ).bind(vipOnlyLevel, t, roomId));
+    }
+    await db.batch(stmts);
+    const settings = await db.prepare(
+      "SELECT party_mode, room_mode FROM room_settings WHERE room_id=? LIMIT 1"
+    ).bind(roomId).first().catch(() => null);
+    const snap = await HANDLERS.room_snapshot(db, { room_id: roomId });
+    return { ...snap, ok: true, existing: true, room_id: roomId,
+      display_id: String(owner.public_id ?? "").trim() || roomId,
+      name: String(existing.name ?? name),
+      seat_count: Number(existing.seat_count ?? seatCount),
+      party_mode: String(settings?.party_mode ?? partyMode),
+      room_mode: String(settings?.room_mode ?? roomMode),
+      vip_only: vipOnlyProvided ? vipOnlyLevel : Number(existing.vip_only ?? 0),
+      online: 0 };
+  }
+  await db.prepare("DELETE FROM owner_room_controls WHERE room_id=?")
+    .bind(roomId).run().catch(() => {});
+  try {
+    await db.batch([
+      db.prepare("DELETE FROM room_members WHERE user_id=?").bind(ownerId),
+      db.prepare(
+        "INSERT INTO rooms (id, owner_user_id, name, seat_count, locked, vip_only, country_code, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)"
+      ).bind(roomId, ownerId, name, seatCount, vipOnlyLevel, ownerCountry, t, t),
+      db.prepare(
+        `INSERT INTO room_settings (room_id, announcement, theme_id, group_pk_enabled, welcome_image_key, party_mode, room_mode, seat_theme_id, lock_password_hash, updated_at)
+         VALUES (?, '', 'official', 0, '', ?, ?, 'royal-gold', '', ?)
+         ON CONFLICT(room_id) DO UPDATE SET party_mode = excluded.party_mode, room_mode = excluded.room_mode, updated_at = excluded.updated_at`
+      ).bind(roomId, partyMode, roomMode, t),
+      db.prepare(
+        "INSERT OR REPLACE INTO room_members (room_id, user_id, seat_index, mic_muted, joined_at, updated_at) VALUES (?, ?, NULL, 1, ?, ?)"
+      ).bind(roomId, ownerId, t, t),
+    ]);
+  } catch (error) {
+    console.error("Room creation storage failed", {
+      ownerId, roomId, seatCount, roomMode,
+      error: String(error?.message ?? error),
+    });
+    throw gwError("room_create_storage_failed", 503);
+  }
+  const snap = await HANDLERS.room_snapshot(db, { room_id: roomId });
+  return { ...snap, ok: true, existing: false, room_id: roomId,
+    display_id: String(owner.public_id ?? "").trim() || roomId,
+    name, seat_count: seatCount, party_mode: partyMode,
+    room_mode: roomMode, vip_only: vipOnlyLevel, online: 1 };
 };
 HANDLERS.room_delete = async (db, p) => {
   const roomId = reqId(p.room_id, "invalid_room");

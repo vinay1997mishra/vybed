@@ -37,6 +37,9 @@ class FakeDb {
     this.treasury = null; // {balance} | null = row missing
     this.lastChanges = 0;
     this.conversions = new Map();
+    this.rooms = new Map();
+    this.roomSettings = new Map();
+    this.roomMembers = [];
   }
   prepare(sql) {
     const db = this;
@@ -357,6 +360,72 @@ class FakeDb {
     if (sql.startsWith("INSERT INTO owner_settings")) {
       this.ownerSettings.set(b[0], b[1]);
       return ok();
+    }
+    if (sql.startsWith("SELECT value_json FROM owner_settings")) {
+      const v = this.ownerSettings.get("feature.room_creation");
+      return v === undefined ? null : { value_json: v };
+    }
+    if (sql.includes("FROM owner_room_controls")) return null;
+    if (sql.startsWith("DELETE FROM owner_room_controls")) return ok(0);
+    if (sql.startsWith("SELECT * FROM rooms WHERE id=?")) {
+      const r = this.rooms.get(b[0]);
+      return r ? { ...r } : null;
+    }
+    if (sql.startsWith("INSERT INTO rooms")) {
+      if (this.rooms.has(b[0])) throw new Error("UNIQUE constraint failed");
+      this.rooms.set(b[0], { id: b[0], owner_user_id: b[1], name: b[2],
+        seat_count: b[3], locked: 0, vip_only: b[4], country_code: b[5],
+        created_at: b[6], updated_at: b[7] });
+      return ok();
+    }
+    if (sql.startsWith("UPDATE rooms SET vip_only")) {
+      const r = this.rooms.get(b[2]);
+      if (!r) return ok(0);
+      r.vip_only = b[0]; r.updated_at = b[1];
+      return ok();
+    }
+    if (sql.startsWith("INSERT INTO room_settings")) {
+      const cur = this.roomSettings.get(b[0]);
+      if (!cur) {
+        this.roomSettings.set(b[0], { room_id: b[0], party_mode: b[1],
+          room_mode: b[2], updated_at: b[3] });
+      } else if (sql.includes("DO UPDATE")) {
+        cur.party_mode = b[1]; cur.room_mode = b[2]; cur.updated_at = b[3];
+      }
+      return ok();
+    }
+    if (sql.startsWith("SELECT party_mode, room_mode FROM room_settings")) {
+      const r = this.roomSettings.get(b[0]);
+      return r ? { party_mode: r.party_mode, room_mode: r.room_mode } : null;
+    }
+    if (sql.startsWith("INSERT OR IGNORE INTO room_members")
+        || sql.startsWith("INSERT OR REPLACE INTO room_members")) {
+      const cur = this.roomMembers.find(
+        (m) => m.room_id === b[0] && m.user_id === b[1]);
+      if (!cur) this.roomMembers.push({ room_id: b[0], user_id: b[1],
+        seat_index: null, mic_muted: 1, joined_at: b[2], updated_at: b[3] });
+      return ok();
+    }
+    if (sql.startsWith("DELETE FROM room_members WHERE user_id=?")) {
+      const before = this.roomMembers.length;
+      this.roomMembers = this.roomMembers.filter((m) => m.user_id !== b[0]);
+      return ok(before - this.roomMembers.length);
+    }
+    if (sql.startsWith("DELETE FROM room_members WHERE room_id=?")) {
+      const before = this.roomMembers.length;
+      this.roomMembers = this.roomMembers.filter((m) => m.room_id !== b[0]);
+      return ok(before - this.roomMembers.length);
+    }
+    if (sql.startsWith("DELETE FROM rooms")) {
+      const r = this.rooms.get(b[0]);
+      if (!r || r.owner_user_id !== b[1]) return ok(0);
+      this.rooms.delete(b[0]);
+      return ok();
+    }
+    if (sql.startsWith("SELECT user_id, seat_index, mic_muted FROM room_members")) {
+      return this.roomMembers.filter((m) => m.room_id === b[0])
+        .map((m) => ({ user_id: m.user_id, seat_index: m.seat_index,
+          mic_muted: m.mic_muted }));
     }
     if (sql.includes("FROM owner_settings")) {
       return [...this.ownerSettings].map(([key, value_json]) => ({ key, value_json }));
@@ -1046,4 +1115,46 @@ test("worker_session_mint checks revoked, identity, user", async () => {
     req({ op: "worker_session_mint", user_id: "u1", token_hash: hash }),
     mintEnv);
   assert.equal(res.status, 503);
+});
+
+test("room_create bina room_id: owner public ID hi room ID (GCloud shape)", async () => {
+  const db = new FakeDb();
+  db.users.get("u1").country_code = "IN";
+  const call = (body) => handleServiceGateway(
+    req({ op: "room_create", ...body }), env(db));
+  // GCloud rooms.createRoom bilkul aisa bhejta hai — room_id nahi.
+  let res = await call({ owner_id: "u1", name: "Mera Room", seat_count: 12,
+    party_mode: "Event hosting mode", room_mode: "game", vip_only: 0 });
+  assert.equal(res.status, 200);
+  let body = await res.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.room_id, "91000001");
+  assert.equal(body.display_id, "91000001");
+  assert.equal(body.existing, false);
+  assert.equal(body.party_mode, "Event hosting mode");
+  assert.equal(body.room_mode, "game");
+  assert.equal(db.rooms.get("91000001").country_code, "IN");
+  assert.equal(db.roomSettings.get("91000001").room_mode, "game");
+  assert.equal(db.roomMembers.some(
+    (m) => m.room_id === "91000001" && m.user_id === "u1"), true);
+  assert.equal(body.snapshot.room.id, "91000001");
+  // Dobara create = wahi room, duplicate nahi.
+  res = await call({ owner_id: "u1", name: "Dusra Naam", seat_count: 8 });
+  assert.equal(res.status, 200);
+  body = await res.json();
+  assert.equal(body.existing, true);
+  assert.equal(body.room_id, "91000001");
+  assert.equal(body.name, "Mera Room");
+  assert.equal(db.rooms.size, 1);
+  // Dusra user usi ID par room nahi le sakta.
+  db.users.get("u2").country_code = "IN";
+  res = await call({ owner_id: "u2", room_id: "91000001", name: "Chori" });
+  assert.equal(res.status, 409);
+  assert.equal((await res.json()).error, "room_id_taken");
+  // Country na ho to saaf error, room nahi banta.
+  db.users.get("u2").country_code = "";
+  res = await call({ owner_id: "u2", name: "Bina Country" });
+  assert.equal(res.status, 409);
+  assert.equal((await res.json()).error, "country_required_for_room");
+  assert.equal(db.rooms.has("91000002"), false);
 });

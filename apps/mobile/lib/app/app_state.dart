@@ -1925,8 +1925,12 @@ class AppState extends ChangeNotifier {
           'Choose a room size between 8 and 42 seats.',
         'invalid_create_room_mode' =>
           'Choose Voice Room, Game Room or Live Room.',
-        'owner_and_name_required' =>
+        'owner_and_name_required' || 'room_name_required' =>
           'Room name is required.',
+        'room_banned' =>
+          'This room is banned and cannot be opened.',
+        'invalid_room' =>
+          'A room ID could not be allocated. Please try again.',
         'country_required_for_room' =>
           'Select your country before creating a room.',
         'room_create_storage_failed' =>
