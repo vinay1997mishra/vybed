@@ -88,7 +88,7 @@ class _GiftsScreenState extends State<GiftsScreen> {
       tileUrlFor: (gift) {
         final assetKey = gift['asset_key']?.toString().trim() ?? '';
         if (assetKey.isEmpty) return '';
-        return state.backend.fileUrl(assetKey);
+        return state.backend.giftThumbUrl(assetKey);
       },
       effectUrlFor: (gift) {
         final videoKey =

@@ -85,10 +85,13 @@ class MediaDiskCache {
   }) async {
     try {
       final file = File('${(await _dirFor(area)).path}/${fileNameFor(fileUrl)}');
-      if (await file.exists()) {
+      if (await file.exists() && await file.length() > 0) {
         _knownFiles[_key(area, fileUrl)] = file;
         return file;
       }
+      // A zero-byte leftover (killed mid-write) must never pass as
+      // cached: it showed a blank tile forever (2026-12-14).
+      if (await file.exists()) await file.delete();
       return null;
     } catch (_) {
       return null;
@@ -109,7 +112,19 @@ class MediaDiskCache {
     if (known != null) return Future<File?>.value(known);
     final running = _inFlight[key];
     if (running != null) return running;
-    final future = _downloadOnce(area: area, fileUrl: fileUrl, headers: headers)
+    // One retry on a transient failure (2026-12-14): a single dropped
+    // thumb download used to leave the tile blank until the box was
+    // reopened, even though the file itself was fast on the bucket.
+    final future = () async {
+      var file =
+          await _downloadOnce(area: area, fileUrl: fileUrl, headers: headers);
+      if (file == null) {
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        file = await _downloadOnce(
+            area: area, fileUrl: fileUrl, headers: headers);
+      }
+      return file;
+    }()
         .whenComplete(() => _inFlight.remove(key));
     _inFlight[key] = future;
     return future;
@@ -124,18 +139,39 @@ class MediaDiskCache {
     if (existing != null) return existing;
     try {
       final dir = await _dirFor(area);
-      final request = await _client.getUrl(Uri.parse(fileUrl));
-      headers.forEach(request.headers.set);
+      final uri = Uri.parse(fileUrl);
+      final request =
+          await _client.getUrl(uri).timeout(const Duration(seconds: 20));
+      // The public asset bucket rejects any Authorization header
+      // (401, verified 2026-12-14): session headers go only to our
+      // own backend, never to the bucket host.
+      final isPublicBucket = uri.host == 'storage.googleapis.com';
+      headers.forEach((name, value) {
+        if (isPublicBucket &&
+            name.toLowerCase() == HttpHeaders.authorizationHeader) {
+          return;
+        }
+        request.headers.set(name, value);
+      });
       request.headers.set('x-app-id', DisplayCache.appId);
-      final response = await request.close();
+      final response =
+          await request.close().timeout(const Duration(seconds: 20));
       if (response.statusCode < 200 || response.statusCode >= 300) return null;
-      final bytes = await response.fold<List<int>>(
-        <int>[],
-        (buffer, chunk) => buffer..addAll(chunk),
-      );
+      // Body wait is bounded too: a stalled stream used to hang the
+      // tile download forever with no error and no retry.
+      final bytes = await response
+          .fold<List<int>>(
+            <int>[],
+            (buffer, chunk) => buffer..addAll(chunk),
+          )
+          .timeout(const Duration(seconds: 20));
       if (bytes.isEmpty) return null;
       final file = File('${dir.path}/${fileNameFor(fileUrl)}');
-      await file.writeAsBytes(bytes, flush: true);
+      // Write via a temp file + rename so a killed download never
+      // leaves a half file that later reads as cached.
+      final tmp = File('${file.path}.tmp');
+      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.rename(file.path);
       _knownFiles[_key(area, fileUrl)] = file;
       return file;
     } catch (_) {
@@ -155,6 +191,7 @@ class MediaDiskCache {
     required MediaCacheArea area,
     required Iterable<String> fileUrls,
     Map<String, String> headers = const {},
+    int concurrency = 6,
   }) async {
     // Parallel prefetch (2026-12-13 perf): up to 6 downloads at once
     // instead of one-by-one; already-cached URLs skip the network.
@@ -172,7 +209,7 @@ class MediaDiskCache {
     }
 
     await Future.wait<void>([
-      for (var i = 0; i < 6 && i < urls.length; i++) worker(),
+      for (var i = 0; i < concurrency && i < urls.length; i++) worker(),
     ]);
   }
 
@@ -223,11 +260,17 @@ class MediaDiskCache {
         if (url.isNotEmpty) effectUrls.add(url);
       }
     }
-    await Future.wait<void>([
-      prefetch(area: MediaCacheArea.gift, fileUrls: urls, headers: headers),
-      prefetch(
-          area: MediaCacheArea.gift, fileUrls: effectUrls, headers: headers),
-    ]);
+    // Thumbs FIRST, effect videos after (2026-12-14): running both
+    // together let 24 big effect videos saturate the connection, so a
+    // fresh gift box sat blank for 30-70s even though each 19KB thumb
+    // alone loads in about 0.1s. Visible tile photos win the network;
+    // effect media trickles in behind them at low concurrency.
+    await prefetch(area: MediaCacheArea.gift, fileUrls: urls, headers: headers);
+    await prefetch(
+        area: MediaCacheArea.gift,
+        fileUrls: effectUrls,
+        headers: headers,
+        concurrency: 2);
     await pruneRemoved(
         area: MediaCacheArea.gift, keepUrls: {...urls, ...effectUrls});
   }
@@ -251,7 +294,8 @@ class MediaDiskCache {
       final request = await _client.getUrl(Uri.parse(pageUrl));
       headers.forEach(request.headers.set);
       request.headers.set('x-app-id', DisplayCache.appId);
-      final response = await request.close();
+      final response =
+          await request.close().timeout(const Duration(seconds: 20));
       if (response.statusCode < 200 || response.statusCode >= 300) return;
       final html = await response.transform(utf8.decoder).join();
       if (html.isEmpty) return;

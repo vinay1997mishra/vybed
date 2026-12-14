@@ -10374,6 +10374,7 @@ class _RoomScreenState extends State<RoomScreen>
                                 backend: widget.state.backend,
                                 videoKey: videoKey,
                                 assetKey: assetKey,
+                                fullSize: true,
                                 glbKey: glbKey,
                                 emoji: emoji,
                                 fit: BoxFit.contain,

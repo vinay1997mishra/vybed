@@ -34,8 +34,20 @@ void main() {
     expect(preview, contains('MediaDiskCache.download'));
     expect(preview, contains('MediaCacheArea.gift'));
     expect(preview, contains('Image.file'));
-    expect(preview, isNot(contains('Image.network')));
+    // Instant thumb while the disk copy downloads (2026-12-14): the
+    // gift box must show photos at once, never sit blank.
+    expect(preview, contains('Image.network'));
+    expect(preview, contains('giftThumbUrl'));
     expect(preview, isNot(contains('CircularProgressIndicator')));
+
+    // Thumb comes straight from the public asset bucket, and a
+    // committed GCloud gift send maps onto the fields the room
+    // reads, so coins-cut is never shown as "not sent".
+    final api = File('lib/infra/backend_api.dart').readAsStringSync();
+    expect(api, contains('assetBase'));
+    expect(api, contains('/gifts/thumb/'));
+    expect(api, contains('normalizeGiftSendResult'));
+    expect(api, contains('sender_coin_balance'));
 
     final cache = File('lib/infra/gift_media_cache.dart').readAsStringSync();
     expect(cache, contains("gift('gift_media')"));
@@ -44,6 +56,9 @@ void main() {
     expect(cache, contains('getApplicationDocumentsDirectory'));
     expect(cache, contains('pruneRemoved'));
     expect(cache, contains('syncGiftTiles'));
+    // Tile thumbs win the network; effect videos trickle behind.
+    expect(cache, contains('Thumbs FIRST'));
+    expect(cache, contains('concurrency: 2'));
     expect(cache, contains('precacheLampPageMedia'));
   });
 
