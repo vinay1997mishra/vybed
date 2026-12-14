@@ -3454,15 +3454,14 @@ async function refreshRoomPresence(db, ts = now(), env = null) {
   const cutoff = Number(ts) - ROOM_PRESENCE_TTL_MS;
   if (Number(ts) - lastWipeChatOfEmptyRoomsAt >= 60000) {
     lastWipeChatOfEmptyRoomsAt = Number(ts);
-    // Wipe best-effort cleanup hai — caller (rooms list poll) ko
-    // iske peeche mat roko (2026-12-14: list 13-17s, app timeout
-    // 15s, backendConnected false, room create block).
-    wipeChatOfEmptyRooms(db, env).catch(() => {
+    try {
+      await wipeChatOfEmptyRooms(db, env);
+    } catch (_) {
       // Best-effort: wiping an empty room's chat must never fail the
       // caller's request (the room list, the 3s state poll). A failed
       // wipe is retried on the next pass; the chat is only ever wiped
       // for rooms with zero members, so no live room is affected.
-    });
+    }
   }
   return cutoff;
 }
