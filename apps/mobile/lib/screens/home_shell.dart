@@ -1313,6 +1313,10 @@ class _RoomsHomeState extends State<_RoomsHome> {
           builder: (_) => RoomScreen(state: state, room: room),
         ),
       );
+      // Naya room bana kar bahar aaye to bhi online turant 0/offline,
+      // refresh peeche server ka asal count le aayega.
+      state.markRoomLeft(room.id);
+      unawaited(state.refreshRooms());
     } catch (error) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1336,6 +1340,8 @@ class _RoomsHomeState extends State<_RoomsHome> {
         builder: (_) => RoomScreen(state: state, room: room),
       ),
     ).then((result) async {
+      // Bahar aate hi online turant ghatao, refresh peeche chalega.
+      state.markRoomLeft(room.id);
       try {
         await state.refreshRooms();
         await _loadFollowedRooms();
@@ -2598,7 +2604,7 @@ class _TopRoomCard extends StatelessWidget {
               ),
             ),
             Text(
-              '${room.online} online',
+              room.online > 0 ? '${room.online} online' : 'offline',
               style: const TextStyle(
                 color: Color(0xFF8ECFFF),
                 fontSize: 9,
@@ -3137,6 +3143,8 @@ class _RoomCard extends StatelessWidget {
                       ),
                     ),
                   ),
+                  // Khali room par online chip nahi dikhega.
+                  if (room.online > 0)
                   Positioned(
                     top: 9,
                     right: 9,

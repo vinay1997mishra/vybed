@@ -2251,6 +2251,10 @@ class BackendApi {
         'GET',
         '/api/games/lucky777/state',
         returnErrorBody: true,
+        // Slow state page ke balance ko rok deta tha (~20 sec);
+        // 6 sec me na aaye to page apne default amounts se chalega
+        // aur balance turant maang lega.
+        timeout: const Duration(seconds: 6),
       );
 
   Future<Map<String, dynamic>?> lucky777MySpins() =>

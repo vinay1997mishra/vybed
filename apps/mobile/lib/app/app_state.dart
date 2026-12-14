@@ -932,6 +932,37 @@ class AppState extends ChangeNotifier {
     debugPrint('[CRASH-PROBE2] _loadRemoteData end (all resources done)');
   }
 
+  /// Room se bahar aate hi online count turant ghatao (2026-12-14):
+  /// server list refresh slow hai, isliye My room par online 1
+  /// dikhta rehta tha jabki user bahar aa chuka tha. Local count
+  /// ek ghata kar turant dikhao; peeche wala refreshRooms server
+  /// ka asal count le aayega.
+  void markRoomLeft(String roomId) {
+    var changed = false;
+    for (var i = 0; i < rooms.length; i++) {
+      final room = rooms[i];
+      if (room.id == roomId && room.online > 0) {
+        rooms[i] = RoomSummary(
+          id: room.id,
+          displayId: room.displayId,
+          name: room.name,
+          ownerName: room.ownerName,
+          ownerUserId: room.ownerUserId,
+          online: room.online - 1,
+          seatCount: room.seatCount,
+          avatarKey: room.avatarKey,
+          partyMode: room.partyMode,
+          roomMode: room.roomMode,
+          vipOnlyLevel: room.vipOnlyLevel,
+          pinPosition: room.pinPosition,
+          giftToday: room.giftToday,
+        );
+        changed = true;
+      }
+    }
+    if (changed) notifyListeners();
+  }
+
   Future<void> refreshRooms({bool notify = true}) async {
     final running = _roomsInFlight;
     if (running != null) {
