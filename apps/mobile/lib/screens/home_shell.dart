@@ -2427,18 +2427,16 @@ class _PartyGlowIcon extends StatelessWidget {
     required this.icon,
     this.size = 20,
     this.boxSize = 36,
-    this.color,
   });
 
   final IconData icon;
   final double size;
   final double boxSize;
-  final Color? color;
 
   @override
   Widget build(BuildContext context) {
     final semantic = VybeDIconPalette.forIcon(icon);
-    final primary = color ?? semantic.primary;
+    final primary = semantic.primary;
     final secondary = semantic.secondary;
 
     return Container(
