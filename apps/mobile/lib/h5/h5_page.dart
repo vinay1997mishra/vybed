@@ -29,6 +29,7 @@ enum H5Page {
   aviator,
   lucky777,
   megawheel,
+  dragontiger,
   rocketFly,
   partyBanners,
   roomEventsBanners,
@@ -94,6 +95,7 @@ class H5Urls {
       H5Page.aviator => 'aviator.html',
       H5Page.lucky777 => 'lucky777.html',
       H5Page.megawheel => 'megawheel.html',
+      H5Page.dragontiger => 'dragontiger.html',
       H5Page.rocketFly => 'rocket-fly.html',
       H5Page.partyBanners => 'party-banners.html',
       H5Page.roomEventsBanners => 'room-events-banners.html',
@@ -113,9 +115,12 @@ class H5Urls {
     // 2026-12-13 raat — app direct Cloudflare se connect na rahe).
     // Version-based URL (2026-12-13 perf): same URL every open, so
     // the WebView cache works; bump h5Version when the page changes.
-    // Lucky 777 / Mega Wheel identify the app in the URL itself
-    // (lucky777.html?app=vybed), same version cache as Aviator.
-    if (page == H5Page.lucky777 || page == H5Page.megawheel) {
+    // Lucky 777 / Mega Wheel / Dragon Tiger identify the app in
+    // the URL itself (dragontiger.html?app=vybed), same version
+    // cache as Aviator.
+    if (page == H5Page.lucky777 ||
+        page == H5Page.megawheel ||
+        page == H5Page.dragontiger) {
       return '$gcloudH5Base/${keyFor(page)}?app=${BackendApi.appId}&v=$h5Version';
     }
     return '$gcloudH5Base/${keyFor(page)}?v=$h5Version';
@@ -131,6 +136,7 @@ class H5Urls {
       H5Page.aviator => 'Aviator',
       H5Page.lucky777 => 'Lucky 777',
       H5Page.megawheel => 'Mega Wheel',
+      H5Page.dragontiger => 'Dragon Tiger',
       H5Page.rocketFly => 'Rocket',
       H5Page.partyBanners => 'Party',
       H5Page.roomEventsBanners => 'Events',
@@ -281,7 +287,8 @@ class H5WebViewState extends State<H5WebView> {
             widget.page == H5Page.greedyGirl ||
             widget.page == H5Page.aviator ||
             widget.page == H5Page.lucky777 ||
-            widget.page == H5Page.megawheel) &&
+            widget.page == H5Page.megawheel ||
+            widget.page == H5Page.dragontiger) &&
         widget.state != null) {
       final platformController = controller.platform;
       if (platformController is AndroidWebViewController) {
@@ -694,7 +701,10 @@ class H5WebViewState extends State<H5WebView> {
     final bool aviator = widget.page == H5Page.aviator;
     final bool lucky = widget.page == H5Page.lucky777;
     final bool wheel = widget.page == H5Page.megawheel;
-    if (!girls && !greedy && !aviator && !lucky && !wheel) return;
+    final bool dragon = widget.page == H5Page.dragontiger;
+    if (!girls && !greedy && !aviator && !lucky && !wheel && !dragon) {
+      return;
+    }
     try {
       Map<String, dynamic>? result;
       switch (action) {
@@ -821,16 +831,76 @@ class H5WebViewState extends State<H5WebView> {
           }
           break;
         case 'state':
-          if (!lucky && !wheel) {
+          if (!lucky && !wheel && !dragon) {
             result = <String, dynamic>{
               'ok': false,
               'error': 'unsupported_action',
             };
             break;
           }
-          result = wheel
-              ? await state.backend.megawheelState()
-              : await state.backend.lucky777State();
+          result = dragon
+              ? await state.backend.dragontigerState()
+              : wheel
+                  ? await state.backend.megawheelState()
+                  : await state.backend.lucky777State();
+          break;
+        case 'my_deals':
+          if (!dragon) {
+            result = <String, dynamic>{
+              'ok': false,
+              'error': 'unsupported_action',
+            };
+            break;
+          }
+          result = await state.backend.dragontigerMyDeals();
+          break;
+        case 'deal':
+          if (!dragon) {
+            result = <String, dynamic>{
+              'ok': false,
+              'error': 'unsupported_action',
+            };
+            break;
+          }
+          // Dragon Tiger deal: coins only, bet from 5,000. The
+          // server is the authority on the allowed amounts; the
+          // app only rejects a missing / non-positive amount, an
+          // unknown choice, or a missing request id (same as
+          // Mega Wheel spin).
+          final Object? rawAmount = msg['amount'];
+          final num? amountNum = rawAmount is num
+              ? rawAmount
+              : num.tryParse((rawAmount ?? '').toString());
+          final int? amount = (amountNum != null &&
+                  amountNum > 0 &&
+                  amountNum == amountNum.roundToDouble())
+              ? amountNum.toInt()
+              : null;
+          final String choice =
+              (msg['choice'] ?? '').toString().trim().toLowerCase();
+          final String requestId = (msg['request_id'] ?? '').toString();
+          const List<String> choices = <String>[
+            'dragon',
+            'tiger',
+            'tie',
+          ];
+          if (amount == null ||
+              !choices.contains(choice) ||
+              requestId.isEmpty ||
+              requestId.length > 80) {
+            result = <String, dynamic>{'ok': false, 'error': 'invalid_deal'};
+            break;
+          }
+          result = await state.backend.dragontigerDeal(
+            amount: amount,
+            choice: choice,
+            requestId: requestId,
+          );
+          if (result?['ok'] == true) {
+            // Wallet coins update live in the app; the backend
+            // reply itself goes to the page as-is.
+            await state.refreshWallet(notify: false);
+          }
           break;
         case 'my_spins':
           if (!lucky && !wheel) {
@@ -888,7 +958,7 @@ class H5WebViewState extends State<H5WebView> {
           }
           break;
         case 'open_recharge':
-          if (!lucky && !wheel) {
+          if (!lucky && !wheel && !dragon) {
             result = <String, dynamic>{
               'ok': false,
               'error': 'unsupported_action',
@@ -902,7 +972,7 @@ class H5WebViewState extends State<H5WebView> {
         default:
           result = <String, dynamic>{'ok': false, 'error': 'unsupported_action'};
       }
-      if ((lucky || wheel) && result != null) {
+      if ((lucky || wheel || dragon) && result != null) {
         // Backend reply as-is to the page; only the bridge req id is
         // added so the page can match its pending call.
         _gameResult(<String, dynamic>{'req': req, ...result});
@@ -923,7 +993,8 @@ class H5WebViewState extends State<H5WebView> {
   /// the sheet is up must not stack a second one.
   bool _rechargeSheetOpen = false;
 
-  /// Lucky 777 / Mega Wheel open_recharge: the recharge page
+  /// Lucky 777 / Mega Wheel / Dragon Tiger open_recharge: the
+  /// recharge page
   /// opens DIRECTLY as a bottom sheet sliding up from below (not a full page, and no
   /// popup/confirm before it). Resolves after the sheet closes with
   /// the fresh wallet coins, so the page balance updates at once.

@@ -7851,6 +7851,7 @@ class _RoomScreenState extends State<RoomScreen>
           onAviator: () => Navigator.pop(context, 'aviator'),
           onLucky777: () => Navigator.pop(context, 'lucky777'),
           onMegaWheel: () => Navigator.pop(context, 'megawheel'),
+          onDragonTiger: () => Navigator.pop(context, 'dragontiger'),
           onToggleMic: _toggleMic,
           micOn: () => mySeat != null && !muted,
           hasMicSeat: () => mySeat != null,
@@ -7924,6 +7925,15 @@ class _RoomScreenState extends State<RoomScreen>
       if (mounted) {
         setState(() {
           _overlayGamePage = H5Page.megawheel;
+          _overlayGameTop = null;
+        });
+      }
+    } else if (selection == 'dragontiger') {
+      // Solo card game: result comes back on the bridge reply
+      // itself, no live game channel needed.
+      if (mounted) {
+        setState(() {
+          _overlayGamePage = H5Page.dragontiger;
           _overlayGameTop = null;
         });
       }
