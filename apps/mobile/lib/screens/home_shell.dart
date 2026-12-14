@@ -1197,13 +1197,11 @@ class _RoomsHomeState extends State<_RoomsHome> {
   Future<void> _createRoom(BuildContext context) async {
     // Refresh before deciding that the owner has no room. A stale/empty local
     // list must never offer a second room after app restart or room exit.
-    if (state.backendConnected) {
-      try {
-        await state.refreshRooms(notify: false);
-      } catch (_) {
-        // Continue using the persistent local owner-room cache if the network
-        // is temporarily unavailable; server create remains idempotent too.
-      }
+    try {
+      await state.refreshRooms(notify: false);
+    } catch (_) {
+      // Continue using the persistent local owner-room cache if the network
+      // is temporarily unavailable; server create remains idempotent too.
     }
     // My room is permanent: tapping create again should reopen it, not create
     // another setup flow or a duplicate local entry.
@@ -1376,7 +1374,7 @@ class _RoomsHomeState extends State<_RoomsHome> {
                               _BuiltInBannerCard(
                                 badge: 'OFFICIAL',
                                 title: 'VYBED OFFICIALS',
-                                subtitle: 'Official contact number and ID information',
+                                subtitle: 'Verified official information',
                                 icon: Icons.verified_rounded,
                                 accent: const Color(0xFFB1A6FF),
                                 onTap: _openOfficialInfoPage,
@@ -2429,18 +2427,16 @@ class _PartyGlowIcon extends StatelessWidget {
     required this.icon,
     this.size = 20,
     this.boxSize = 36,
-    this.color,
   });
 
   final IconData icon;
   final double size;
   final double boxSize;
-  final Color? color;
 
   @override
   Widget build(BuildContext context) {
     final semantic = VybeDIconPalette.forIcon(icon);
-    final primary = color ?? semantic.primary;
+    final primary = semantic.primary;
     final secondary = semantic.secondary;
 
     return Container(
@@ -2835,7 +2831,7 @@ class _OfficialInfoPage extends StatelessWidget {
                 const SizedBox(height: 8),
                 const Center(
                   child: Text(
-                    'Verified official contact details will appear here.',
+                    'Verified official information from VybeD.',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: Color(0xFFD3DCFF),
@@ -2844,81 +2840,9 @@ class _OfficialInfoPage extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(height: 20),
-                const _OfficialDetailPlaceholder(
-                  icon: Icons.call_rounded,
-                  label: 'Official Contact Number',
-                ),
-                const SizedBox(height: 10),
-                const _OfficialDetailPlaceholder(
-                  icon: Icons.badge_rounded,
-                  label: 'Official ID Number',
-                ),
-                const SizedBox(height: 16),
-                const TinniPanel(
-                  child: Text(
-                    'Official number and ID details will be added later. No official contact details are published on this page yet.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: Color(0xFFB7C2E8),
-                      fontSize: 12,
-                      height: 1.4,
-                    ),
-                  ),
-                ),
               ],
             ),
           ),
-        ),
-      );
-}
-
-class _OfficialDetailPlaceholder extends StatelessWidget {
-  const _OfficialDetailPlaceholder({
-    required this.icon,
-    required this.label,
-  });
-
-  final IconData icon;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) => TinniPanel(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        child: Row(
-          children: [
-            _PartyGlowIcon(
-              icon: icon,
-              size: 20,
-              boxSize: 40,
-              color: const Color(0xFF70E8FF),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    label,
-                    style: const TextStyle(
-                      color: Color(0xFFD3DCFF),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  const Text(
-                    'Coming soon',
-                    style: TextStyle(
-                      color: Color(0xFF70E8FF),
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
         ),
       );
 }

@@ -774,27 +774,11 @@ class _SharedGameRoomScreenState extends State<SharedGameRoomScreen> {
             childAspectRatio: 2.1,
             children: [
               _GameRoomTool(
-                icon: Icons.sports_esports_rounded,
-                label: 'Play Games',
-                onTap: () {
-                  Navigator.pop(sheetContext);
-                  unawaited(_openGames());
-                },
-              ),
-              _GameRoomTool(
                 icon: Icons.people_alt_rounded,
                 label: 'Members',
                 onTap: () {
                   Navigator.pop(sheetContext);
                   unawaited(_showMembers());
-                },
-              ),
-              _GameRoomTool(
-                icon: Icons.mark_chat_unread_rounded,
-                label: 'Messages',
-                onTap: () {
-                  Navigator.pop(sheetContext);
-                  unawaited(_openInbox());
                 },
               ),
               _GameRoomTool(
@@ -892,16 +876,6 @@ class _SharedGameRoomScreenState extends State<SharedGameRoomScreen> {
         ),
         child: Row(
           children: [
-            IconButton(
-              key: const Key('game-room-play-games-button'),
-              tooltip: 'Play Games',
-              onPressed: _openGames,
-              icon: const TinniGlowIcon(
-                icon: Icons.sports_esports_rounded,
-                size: 20,
-                boxSize: 36,
-              ),
-            ),
             IconButton(
               key: const Key('game-room-mic-button'),
               tooltip: muted ? 'Turn microphone on' : 'Turn microphone off',

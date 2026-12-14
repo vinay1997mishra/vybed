@@ -3543,15 +3543,21 @@ async function wipeChatOfEmptyRooms(db, env) {
 
 // Public lists hide empty rooms; once created, an owner's permanent room always remains recoverable in My room.
 async function listRooms(db, viewerUserId, env = null) {
-  await ensureOwnerControlSchema(db);
-  await ensureRoomPinSchema(db);
-  await ensureGiftEventsLuckyColumn(db);
-  await ensureImageTables(db);
-  await ensureRoomSettingsTable(db);
-  await ensureVipSchema(db);
-  const viewer = await db.prepare(
-    "SELECT country_code FROM users WHERE id=? LIMIT 1"
-  ).bind(viewerUserId).first();
+  // Saare ensure ek saath (alag-alag table, koi dependency nahi) —
+  // ek-ek karke cold isolate par list 13-17s le rahi thi.
+  const [, viewer] = await Promise.all([
+    Promise.all([
+      ensureOwnerControlSchema(db),
+      ensureRoomPinSchema(db),
+      ensureGiftEventsLuckyColumn(db),
+      ensureImageTables(db),
+      ensureRoomSettingsTable(db),
+      ensureVipSchema(db),
+    ]),
+    db.prepare(
+      "SELECT country_code FROM users WHERE id=? LIMIT 1"
+    ).bind(viewerUserId).first(),
+  ]);
   const viewerCountry = String(viewer?.country_code ?? "").trim().toUpperCase();
   const presenceCutoff = await refreshRoomPresence(db, now(), env);
   const giftDayWindow = istPeriodWindow("day", now());

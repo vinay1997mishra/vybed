@@ -7,7 +7,6 @@ import '../h5/h5_page.dart';
 import '../ui/tinni_style.dart';
 import 'fruit_party_screen.dart';
 import 'greedy_girl_screen.dart';
-import 'local_ludo_screen.dart';
 import '../utils/nav_guard.dart';
 
 /// Room id from a Ludo board banner tap (DvxBanners channel): the H5
@@ -229,15 +228,6 @@ class _GamesScreenState extends State<GamesScreen> {
     );
   }
 
-  Future<void> _openLocalLudo(int playerCount) async {
-    await NavGuard.push<void>(
-      context,
-      MaterialPageRoute<void>(
-        builder: (_) => LocalLudoScreen(playerCount: playerCount),
-      ),
-    );
-  }
-
   /// 2-player cross-pair choice: Red vs Yellow or Blue vs Green.
   Future<void> _pickOnlinePair() async {
     final pair = await NavGuard.showSheet<String>(
@@ -284,43 +274,9 @@ class _GamesScreenState extends State<GamesScreen> {
   }
 
   Future<void> _openLudo() async {
-    final roomId = widget.roomId?.trim() ?? '';
-    // No room: play on this phone (local Ludo, 2 or 4 players).
-    if (roomId.isEmpty) {
-      final count = await NavGuard.showSheet<int>(
-        context: context,
-        showDragHandle: true,
-        builder: (sheetContext) => SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const ListTile(
-                title: Text('Play on this phone'),
-                subtitle: Text('No room needed — pass the phone around'),
-              ),
-              ListTile(
-                key: const Key('ludo-local-2p'),
-                leading: const Text('👥', style: TextStyle(fontSize: 28)),
-                title: const Text('2 Players'),
-                subtitle: const Text('Red vs Yellow'),
-                onTap: () => Navigator.pop(sheetContext, 2),
-              ),
-              ListTile(
-                key: const Key('ludo-local-4p'),
-                leading: const Text('👥👥', style: TextStyle(fontSize: 28)),
-                title: const Text('4 Players'),
-                subtitle: const Text('Red, Green, Yellow, Blue'),
-                onTap: () => Navigator.pop(sheetContext, 4),
-              ),
-            ],
-          ),
-        ),
-      );
-      if (count == null || !mounted) return;
-      await _openLocalLudo(count);
-      return;
-    }
-    // In a room: online Ludo, pick 2 or 4 players first.
+    // Sirf online (server) Ludo — local/pass-the-phone demo game
+    // hata diya (Mr. Wrong: demo nahi, duplicate nahi).
+    // Online Ludo: pick 2 or 4 players first.
     final count = await NavGuard.showSheet<int>(
       context: context,
       showDragHandle: true,

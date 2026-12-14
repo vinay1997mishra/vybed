@@ -1901,9 +1901,11 @@ class AppState extends ChangeNotifier {
     final cleanName = name.trim().isEmpty ? 'New Room' : name.trim();
     final allowedSeats =
         seatCount.clamp(8, VipPolicy.maxRoomSeats(vipLevel)).toInt();
-    if (!backendConnected) {
-      throw StateError('Server connection is required to create a room.');
-    }
+    // NO backendConnected gate (2026-12-14): ek slow rooms-list poll
+    // (13-17s, app timeout 15s) flag false kar deta tha aur create
+    // POST server tak jata hi nahi tha — sheet band, room nahi.
+    // refreshRooms/inbox wala hi rule: hamesha try karo, server ka
+    // asal jawab/error neeche map hota hai.
     final result = await backend.createRoomResult(
       ownerUserId: userId,
       ownerName: displayName,
