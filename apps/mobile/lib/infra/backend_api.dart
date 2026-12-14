@@ -288,6 +288,26 @@ class BackendApi {
     return '$origin/api/files?key=${Uri.encodeQueryComponent(key)}';
   }
 
+  /// Small tile thumbnail for a gift image (2026-12-14): the catalog
+  /// art is a ~2MB PNG, so a first gift-box open stayed blank for
+  /// about a minute while ten tiles downloaded. Tiles load the
+  /// 256px WebP thumb (~30KB) instead; callers fall back to the
+  /// full-size fileUrl when no thumb exists (new uploads).
+  String giftThumbUrl(String assetKey) {
+    final key = assetKey.trim();
+    final lower = key.toLowerCase();
+    final isImage = lower.endsWith('.png') ||
+        lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.webp');
+    if (!key.startsWith('gifts/') || key.startsWith('gifts/thumb/') || !isImage) {
+      return fileUrl(key);
+    }
+    final dot = key.lastIndexOf('.');
+    final thumbKey = 'gifts/thumb/${key.substring(6, dot)}.webp';
+    return fileUrl(thumbKey);
+  }
+
   /// URL of a private user-ID file (bucket "darkvibex-id-info"). The
   /// file is served ONLY through the Worker with the user's session —
   /// there is no public R2 URL for it. [key] must be the user's own

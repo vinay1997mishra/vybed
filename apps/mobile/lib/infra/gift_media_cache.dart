@@ -124,10 +124,13 @@ class MediaDiskCache {
     if (existing != null) return existing;
     try {
       final dir = await _dirFor(area);
-      final request = await _client.getUrl(Uri.parse(fileUrl));
+      final request = await _client
+          .getUrl(Uri.parse(fileUrl))
+          .timeout(const Duration(seconds: 20));
       headers.forEach(request.headers.set);
       request.headers.set('x-app-id', DisplayCache.appId);
-      final response = await request.close();
+      final response =
+          await request.close().timeout(const Duration(seconds: 20));
       if (response.statusCode < 200 || response.statusCode >= 300) return null;
       final bytes = await response.fold<List<int>>(
         <int>[],
@@ -251,7 +254,8 @@ class MediaDiskCache {
       final request = await _client.getUrl(Uri.parse(pageUrl));
       headers.forEach(request.headers.set);
       request.headers.set('x-app-id', DisplayCache.appId);
-      final response = await request.close();
+      final response =
+          await request.close().timeout(const Duration(seconds: 20));
       if (response.statusCode < 200 || response.statusCode >= 300) return;
       final html = await response.transform(utf8.decoder).join();
       if (html.isEmpty) return;

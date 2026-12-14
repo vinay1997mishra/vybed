@@ -18,6 +18,7 @@ class GiftMediaPreview extends StatefulWidget {
     this.glbKey = '',
     this.localAsset = '',
     this.fit = BoxFit.cover,
+    this.fullSize = false,
   });
 
   final BackendApi backend;
@@ -29,6 +30,9 @@ class GiftMediaPreview extends StatefulWidget {
   // a gift never falls back to a flat emoji when its catalog call fails.
   final String localAsset;
   final BoxFit fit;
+  // Big seat effect keeps the full-size art; small tiles use the
+  // 256px thumb so the gift box never sits blank (2026-12-14).
+  final bool fullSize;
 
   @override
   State<GiftMediaPreview> createState() => _GiftMediaPreviewState();
@@ -67,16 +71,25 @@ class _GiftMediaPreviewState extends State<GiftMediaPreview> {
   Future<void> _loadCachedTile() async {
     final assetKey = widget.assetKey.trim();
     if (assetKey.isEmpty) return;
-    final url = widget.backend.fileUrl(assetKey);
-    final file = await MediaDiskCache.download(
+    final fullUrl = widget.backend.fileUrl(assetKey);
+    final url = widget.fullSize
+        ? fullUrl
+        : widget.backend.giftThumbUrl(assetKey);
+    var file = await MediaDiskCache.download(
       area: MediaCacheArea.gift,
       fileUrl: url,
       headers: widget.backend.fileHeaders,
     );
+    // No thumb yet (new upload): fall back to the full-size art.
+    if (file == null && url != fullUrl) {
+      file = await MediaDiskCache.download(
+        area: MediaCacheArea.gift,
+        fileUrl: fullUrl,
+        headers: widget.backend.fileHeaders,
+      );
+    }
     if (!mounted || file == null) return;
-    // The tile may have changed while downloading; only keep the file
-    // for the URL this widget is still showing.
-    if (widget.backend.fileUrl(widget.assetKey.trim()) != url) return;
+    if (widget.assetKey.trim() != assetKey) return;
     setState(() => _cachedTile = file);
   }
 
