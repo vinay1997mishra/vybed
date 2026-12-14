@@ -1740,9 +1740,19 @@ class _RoomScreenState extends State<RoomScreen>
   Future<bool> _ensureLegalAgreement() async {
     final consentKey = '${widget.state.userId}:$_legalVersion';
     if (_acceptedLegalInSession.contains(consentKey)) return true;
+    // Permanent room-open fix (2026-12-14): consent accepted once is
+    // cached on the phone, so entering a room never waits on a consent
+    // round-trip again (it blocked the join on every app restart).
+    // A terms-version bump changes the key and asks again.
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool('legal_consent.$consentKey') == true) {
+      _acceptedLegalInSession.add(consentKey);
+      return true;
+    }
     if (widget.state.backendConnected &&
         await widget.state.backend.legalConsentAccepted(version: _legalVersion)) {
       _acceptedLegalInSession.add(consentKey);
+      unawaited(prefs.setBool('legal_consent.$consentKey', true));
       return true;
     }
     if (!mounted) return false;
@@ -1828,6 +1838,7 @@ class _RoomScreenState extends State<RoomScreen>
     }
     final saved = await widget.state.backend.acceptLegalConsent(version: _legalVersion);
     _acceptedLegalInSession.add(consentKey);
+    unawaited(prefs.setBool('legal_consent.$consentKey', true));
     if (!saved && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Agreement is active for this session; server sync is unavailable.')),
