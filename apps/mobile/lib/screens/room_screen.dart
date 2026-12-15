@@ -3424,6 +3424,9 @@ class _RoomScreenState extends State<RoomScreen>
 
   Future<void> _connectVoice() async {
     if (!await _ensureLegalAgreement()) return;
+    // Speed (2026-12-15): mic permission join ke SAATH parallel --
+    // pehle join+loaders ke baad serial chalta tha, voice late aati thi.
+    final voicePermissionFuture = _ensureRoomVoicePermission(request: true);
     if (widget.state.backendConnected) {
       // Retest fix, 2026-12-10 (extended retest-2, 2026-12-10): a
       // transient join failure used to exit the room at once as "This
@@ -3503,12 +3506,13 @@ class _RoomScreenState extends State<RoomScreen>
         unawaited(_loadRoomMessages());
         unawaited(_loadRoomGiftEvents());
       }
-      await _loadRoomSettings();
-      await widget.state.refreshIdLevel(notify: false);
+      // Speed (2026-12-15): settings/ID level voice ko block nahi
+      // karenge -- peeche parallel load honge, voice turant judegi.
+      unawaited(_loadRoomSettings());
+      unawaited(widget.state.refreshIdLevel(notify: false));
     }
 
-    final voicePermissionGranted =
-        await _ensureRoomVoicePermission(request: true);
+    final voicePermissionGranted = await voicePermissionFuture;
     if (!voicePermissionGranted && mounted) {
       setState(() {
         voiceStatus = 'Listen-only • allow microphone for voice';

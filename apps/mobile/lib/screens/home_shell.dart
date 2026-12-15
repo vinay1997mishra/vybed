@@ -1043,8 +1043,11 @@ class _RoomsHomeState extends State<_RoomsHome> {
     if (!state.backendConnected) return;
     try {
       if (tab == 0) {
-        await state.refreshRooms();
-        await _loadFollowedRooms();
+        // Speed (2026-12-15): dono parallel, serial wait nahi.
+        await Future.wait<void>([
+          state.refreshRooms(),
+          _loadFollowedRooms(),
+        ]);
       } else if (tab == 1) {
         await Future.wait<void>([
           state.refreshRooms(),

@@ -495,6 +495,8 @@ class BackendApi {
         authToken: token,
         body: const <String, dynamic>{},
         returnErrorBody: true,
+        // Speed (2026-12-15): background verify hai, 15s latka nahi.
+        timeout: const Duration(seconds: 8),
       );
 
   Future<Map<String, dynamic>?> startGoogleSession({
