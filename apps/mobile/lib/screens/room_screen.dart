@@ -430,11 +430,14 @@ class _RoomScreenState extends State<RoomScreen>
   bool chatBanned = false;
   // Room sound (Room sound): self-mute of the room's voice + music.
   bool roomSoundMuted = false;
-  bool charmCounterEnabled = false;
+  // Calculator heart is ON from room entry (Mr. Wrong, 2026-12-16):
+  // heart + count show under every occupied seat name and gifts
+  // calculate without first opening Counter. Counter tool can
+  // still reset / turn it off.
+  bool charmCounterEnabled = true;
   // 'all' = Unlimited (count every gift), 'coin' = Coin gifts only.
   String charmCounterScope = 'all';
   final Map<String, int> charmCountsByUserId = <String, int>{};
-  int _lastCharmToastMs = 0;
   int roomVipOnly = 0;
   final Set<int> lockedSeats = <int>{};
   final Set<int> roomMutedSeats = <int>{};
@@ -507,8 +510,8 @@ class _RoomScreenState extends State<RoomScreen>
   // are sent, a big number (N) shows in the screen centre and climbs
   // live as more are sent (30 -> "30", 50 -> "50"). Minimum 2.0x gift
   // size is separate — this number is the sent-gift count.
-  bool _showLiveSendCount = false;
   Timer? _liveSendCountTimer;
+  OverlayEntry? _countBubbleOverlay;
   // Press-level Lucky win total: each gift×recipient pair of one press
   // rolls separately; the strip shows the press total once, after the
   // press lands (not one strip per pair).
@@ -1754,18 +1757,9 @@ class _RoomScreenState extends State<RoomScreen>
       // Lucky 20% rule (Mr. Wrong, 2026-12-09): a Lucky gift counts only
       // 20% toward the seat-heart charm counter, like diamonds, ranking
       // and Rocket. The server sends is_lucky on every gift event.
-      final charmReceiverId = event['receiver_user_id']?.toString() ?? '';
-      final charmCoinCost =
-          int.tryParse(event['coin_cost']?.toString() ?? '') ?? 0;
-      final charmCount =
-          (int.tryParse(event['count']?.toString() ?? '') ?? 1).clamp(1, 7777);
-      final charmTotal = charmCoinCost * charmCount;
-      final isLuckyCharmGift =
-          event['is_lucky'] == true || event['is_lucky'] == 1;
-      _recordCharm(
-        charmReceiverId,
-        isLuckyCharmGift ? charmTotal ~/ 5 : charmTotal,
-      );
+      // Server coin_cost is already the combo TOTAL (unit x count),
+      // so it must not be multiplied by count again.
+      _recordCharmForGiftEvent(event);
       // The sender already plays the animation immediately after the
       // successful send response. Do not play the same event twice locally.
       if (event['sender_user_id']?.toString() == widget.state.userId) continue;
@@ -2360,22 +2354,105 @@ class _RoomScreenState extends State<RoomScreen>
   /// that arrive while the counter is on (live/current-session counter).
   /// Lucky gifts count only 20% (Mr. Wrong, 2026-12-09) — the caller
   /// already applies the 20% before calling here.
+  /// One charm calculation for every gift path (poll, LiveKit live
+  /// packet, own send). coin_cost / sent total is already unit x
+  /// count; Lucky counts 20% only.
+  void _recordCharmForGiftEvent(Map<String, dynamic> event) {
+    final receiverId = event['receiver_user_id']?.toString() ?? '';
+    final total =
+        (num.tryParse(event['coin_cost']?.toString() ?? '') ?? 0).toInt();
+    final category = (event['category'] ??
+            event['gift_category'] ??
+            event['type'] ??
+            '')
+        .toString()
+        .toLowerCase();
+    final isLucky = event['is_lucky'] == true ||
+        event['is_lucky'] == 1 ||
+        event['is_lucky']?.toString() == '1' ||
+        category == 'lucky';
+    _recordCharm(receiverId, isLucky ? total ~/ 5 : total);
+  }
+
   void _recordCharm(String receiverId, int coinCost, {bool coinGift = true}) {
     if (!charmCounterEnabled) return;
     if (charmCounterScope == 'coin' && !coinGift) return;
     if (coinCost <= 0) return;
+    final newTotal = (charmCountsByUserId[receiverId] ?? 0) + coinCost;
     setState(() {
-      charmCountsByUserId[receiverId] =
-          (charmCountsByUserId[receiverId] ?? 0) + coinCost;
+      charmCountsByUserId[receiverId] = newTotal;
     });
+    // No bottom black notification strip (Mr. Wrong, 2026-12-16).
+    // Gola bubble upar: blue round bubble, andar sirf counting
+    // number, 3-4 sec — har calculation par.
+    _showCountBubble(newTotal);
+  }
 
-    // Status reminder ("Charm counter active" again after a gift);
-    // throttled so it does not spam on every gift.
-    final now = DateTime.now().millisecondsSinceEpoch;
-    if (now - _lastCharmToastMs > 10000) {
-      _lastCharmToastMs = now;
-      _showRoomToast('Charm counter active');
-    }
+  void _showCountBubble(int number) {
+    if (!mounted) return;
+    _liveSendCountTimer?.cancel();
+    _countBubbleOverlay?.remove();
+    _countBubbleOverlay?.dispose();
+    final overlay = Overlay.of(context, rootOverlay: true);
+    final entry = OverlayEntry(
+      builder: (context) => Positioned(
+        top: 90,
+        left: 0,
+        right: 0,
+        child: IgnorePointer(
+          child: Center(
+            child: Material(
+              color: Colors.transparent,
+              child: Container(
+                key: const Key('room-live-count-bubble'),
+                width: 150,
+                height: 150,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: const RadialGradient(
+                    colors: [
+                      Color(0xFF4FC3F7),
+                      Color(0xFF1565C0),
+                      Color(0xFF0D47A1),
+                    ],
+                    stops: [0.0, 0.6, 1.0],
+                  ),
+                  border: Border.all(
+                    color: const Color(0xFFFFD700),
+                    width: 2,
+                  ),
+                  boxShadow: const <BoxShadow>[
+                    BoxShadow(
+                      color: Color(0x884FC3F7),
+                      blurRadius: 30,
+                      spreadRadius: 8,
+                    ),
+                  ],
+                ),
+                child: Text(
+                  _compactCharm(number),
+                  style: const TextStyle(
+                    fontSize: 56,
+                    fontWeight: FontWeight.w900,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    _countBubbleOverlay = entry;
+    overlay.insert(entry);
+    _liveSendCountTimer = Timer(const Duration(seconds: 4), () {
+      if (_countBubbleOverlay == entry) {
+        entry.remove();
+        entry.dispose();
+        _countBubbleOverlay = null;
+      }
+    });
   }
 
   String _compactRoomCoins(int value) {
@@ -3701,6 +3778,9 @@ class _RoomScreenState extends State<RoomScreen>
       }
     }
     if (verified == null || !_seenGiftEventIds.add(eventId)) return;
+    // This path marks the event seen, so the poll path will skip it;
+    // calculate the seat heart here or it never counts.
+    _recordCharmForGiftEvent(verified);
     // Capture the promoted non-null event before entering the async queue
     // callback; Dart cannot preserve nullable promotion across closures.
     final verifiedEvent = verified;
@@ -3843,6 +3923,10 @@ class _RoomScreenState extends State<RoomScreen>
       rocketOverlay.remove();
       rocketOverlay.dispose();
     }
+    _liveSendCountTimer?.cancel();
+    _countBubbleOverlay?.remove();
+    _countBubbleOverlay?.dispose();
+    _countBubbleOverlay = null;
     roomPollTimer?.cancel();
     _rulesBannerTimer?.cancel();
     _familyTaskTimer?.cancel();
@@ -5276,24 +5360,10 @@ class _RoomScreenState extends State<RoomScreen>
     unawaited(widget.state.refreshWallet());
     unawaited(_loadRoomGiftRanking());
     unawaited(widget.state.refreshIdLevel(notify: false));
-    // One summary snackbar for the whole send (not one per recipient).
+    // No black bottom notification patti on gift send
+    // (Mr. Wrong, 2026-12-16): gola bubble + chat line hi dikhega.
     final chargedTotal = batchTotals.fold<int>(0, (sum, value) => sum + value);
     final firstGift = selectedGifts.first;
-    final sendGiftName = comboCount > 1
-        ? '${firstGift['name'] ?? 'Gift'} x$comboCount'
-        : (firstGift['name'] ?? 'Gift').toString();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          (firstGift['emoji']?.toString() ?? '🎁') +
-              ' ' +
-              sendGiftName +
-              ' sent • ' +
-              chargedTotal.toString() +
-              ' coins',
-        ),
-      ),
-    );
     // The whole bulk send landed: show the combo button so the same gift
     // can be sent again to the same users. It hides by itself after 5s
     // without a touch, and every touch restarts the 5s timer.
@@ -9953,11 +10023,7 @@ class _RoomScreenState extends State<RoomScreen>
       comboCount: int.tryParse(event['count']?.toString() ?? '') ?? 1,
       winCoins: winCoins,
     );
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(luckyText),
-      ),
-    );
+    // No black bottom notification patti on Lucky win either.
   }
 
   /// Lucky send strip (video-style, Vinay 2026-12-08): bright blue strip
@@ -10093,13 +10159,10 @@ class _RoomScreenState extends State<RoomScreen>
   /// screen centre (30 -> "30", 50 -> "50") and climbs live as more
   /// are sent. Auto-hides after 3s; the next press shows it again.
   void _flashLiveSendCount() {
-    if (!mounted) return;
-    _liveSendCountTimer?.cancel();
-    setState(() => _showLiveSendCount = true);
-    _liveSendCountTimer = Timer(const Duration(seconds: 3), () {
-      if (!mounted) return;
-      setState(() => _showLiveSendCount = false);
-    });
+    // Gola bubble calculation par hi dikhta hai (_showCountBubble);
+    // combo press usi bubble ko dobara nahi badalta.
+    if (!mounted || _countBubbleOverlay != null) return;
+    _showCountBubble(_giftComboTotal);
   }
 
   /// Win orb widget (video-style, Mr. Wrong 2026-12-08): blue glowing
@@ -12060,7 +12123,6 @@ class _RoomScreenState extends State<RoomScreen>
       return;
     }
     setState(() => charmCounterEnabled = true);
-    _showRoomToast('Charm counter active');
   }
 
   Future<void> _showCounterSettings() async {
@@ -13076,7 +13138,16 @@ class _RoomScreenState extends State<RoomScreen>
       }
       final committedEventId = result?['event_id']?.toString() ?? '';
       if (committedEventId.isNotEmpty) {
-        _seenGiftEventIds.add(committedEventId);
+        // Own send marks the event seen, so the poll path will skip
+        // it; calculate the receiver's seat heart here exactly once.
+        if (_seenGiftEventIds.add(committedEventId)) {
+          _recordCharmForGiftEvent(<String, dynamic>{
+            'receiver_user_id': receiverId,
+            'coin_cost': sentTotal,
+            'is_lucky': result?['is_lucky'],
+            'category': gift['category'] ?? gift['gift_category'] ?? gift['type'],
+          });
+        }
         final adapter = rtc;
         if (adapter != null) {
           unawaited(adapter.publishGiftEvent(<String, dynamic>{
@@ -13172,24 +13243,7 @@ class _RoomScreenState extends State<RoomScreen>
         if (!mounted) return false;
         unawaited(_loadRoomGiftRanking());
       }
-      if (!silent && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              // Lucky win (Vinay, 2026-11-22): the sender's win is the
-              // headline — it replaces the plain "sent" snackbar.
-              luckyWinCoins > 0
-                  ? '🎉 Lucky win! You won $luckyWinCoins coins (${luckyMultiplier}×)!'
-                  : (gift['emoji']?.toString() ?? '🎁') +
-                      ' ' +
-                      displayGiftName +
-                      ' sent • ' +
-                      sentTotal.toString() +
-                      ' coins',
-            ),
-          ),
-        );
-      }
+      // No black bottom notification patti on gift send.
       return true;
     }
     if (!mounted) return false;
@@ -13438,24 +13492,7 @@ class _RoomScreenState extends State<RoomScreen>
       _pressLuckyWinMultiplier = 0;
       _pressLuckyWinGift = null;
     }
-    // One summary snackbar for the whole press (not one per send).
-    final chargedTotal = batchTotals.fold<int>(0, (sum, value) => sum + value);
-    final firstGift = gifts.first;
-    final pressGiftName = _giftComboCount > 1
-        ? '${firstGift['name'] ?? 'Gift'} x$_giftComboCount'
-        : (firstGift['name'] ?? 'Gift').toString();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          (firstGift['emoji']?.toString() ?? '🎁') +
-              ' ' +
-              pressGiftName +
-              ' sent • ' +
-              chargedTotal.toString() +
-              ' coins',
-        ),
-      ),
-    );
+    // No black bottom notification patti on combo press.
     return sentCopies;
   }
 
@@ -14894,17 +14931,15 @@ class _RoomScreenState extends State<RoomScreen>
                                 color: TinniPalette.cream,
                               ),
                             ),
-                          if (member == null)
+                          if (member == null && !mine)
                             Container(
                               margin: const EdgeInsets.only(top: 1),
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 7,
                                 vertical: 1,
                               ),
-                              decoration: BoxDecoration(
-                                color: Colors.black,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
+                              // No black strip under the name.
+                              decoration: const BoxDecoration(),
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
@@ -14926,19 +14961,41 @@ class _RoomScreenState extends State<RoomScreen>
                                 ],
                               ),
                             ),
-                          // Seat ke neeche sirf naam; charm count
-                          // sirf Counter khud ON karne par.
-                          // Charm counter: 💓 + count under the seat name.
-                          if (charmCounterEnabled && member != null)
-                            Text(
-                              '💓 ${_compactCharm(charmCountsByUserId[seatUserId] ?? 0)}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: compactSeats ? 8 : 10,
-                                color: const Color(0xFFFF9ECF),
-                                fontWeight: FontWeight.w700,
+                          // Calculator heart: same heart pill as the
+                          // empty seat, under the occupied seat name,
+                          // with the live calculated count.
+                          if (charmCounterEnabled &&
+                              (member != null || mine))
+                            Container(
+                              margin: const EdgeInsets.only(top: 1),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 1,
+                              ),
+                              // No black strip under the name.
+                              decoration: const BoxDecoration(),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.favorite_rounded,
+                                    size: compactSeats ? 8 : 10,
+                                    color: const Color(0xFFFF5C8A),
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    _compactCharm(
+                                      charmCountsByUserId[seatUserId] ?? 0,
+                                    ),
+                                    style: TextStyle(
+                                      fontSize: compactSeats ? 8 : 10,
+                                      // Counting blue par.
+                                      color: const Color(0xFF4FC3F7),
+                                      fontWeight: FontWeight.w700,
+                                      height: 1,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           if (mine &&
@@ -15728,33 +15785,6 @@ class _RoomScreenState extends State<RoomScreen>
           // running sent-gift total as a big number in the screen centre
           // (30 -> "30", 50 -> "50"). IgnorePointer — it never blocks
           // taps on the room below.
-          if (_showLiveSendCount && _giftComboTotal > 0)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: Center(
-                  child: Text(
-                    '$_giftComboTotal',
-                    style: const TextStyle(
-                      fontSize: 96,
-                      fontWeight: FontWeight.w900,
-                      color: Color(0xFF4FC3F7),
-                      shadows: [
-                        Shadow(
-                          color: Color(0xFFFFD700),
-                          blurRadius: 2,
-                          offset: Offset(2, 2),
-                        ),
-                        Shadow(
-                          color: Colors.black,
-                          blurRadius: 12,
-                          offset: Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
           // Win orb (video-style, Mr. Wrong 2026-12-08): blue glowing orb
           // above the screen centre on every Lucky win. IgnorePointer —
           // it never blocks taps on the room below.
@@ -15790,124 +15820,8 @@ class _RoomScreenState extends State<RoomScreen>
                 child: _buildLuckyPackagesBanner(),
               ),
             ),
-          if (activeGiftEffect != null && effectsEnabled && giftEffectsEnabled)
-            Positioned(
-              left: 24,
-              right: 24,
-              bottom: 154,
-              child: IgnorePointer(
-                child: Container(
-                  key: const Key('room-gift-effect'),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 12,
-                  ),
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: <Color>[
-                        Color(0xEE25102F),
-                        Color(0xEE5A2D65),
-                        Color(0xEE1A1022),
-                      ],
-                    ),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: TinniPalette.gold),
-                    boxShadow: const <BoxShadow>[
-                      BoxShadow(
-                        color: Color(0x55FFD45A),
-                        blurRadius: 18,
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    children: [
-                      SizedBox(
-                        width: 48,
-                        height: 48,
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            Positioned.fill(
-                              child: CircleAvatar(
-                                backgroundColor: TinniPalette.panel2,
-                                backgroundImage:
-                                    activeGiftReceiverAvatarKey != null &&
-                                            activeGiftReceiverAvatarKey!
-                                                .isNotEmpty
-                                        ? NetworkImage(
-                                            widget.state.backend.fileUrl(
-                                              activeGiftReceiverAvatarKey!,
-                                            ),
-                                            headers:
-                                                widget.state.backend.fileHeaders,
-                                          )
-                                        : null,
-                                child: activeGiftReceiverAvatarKey == null ||
-                                        activeGiftReceiverAvatarKey!.isEmpty
-                                    ? const Icon(Icons.person_rounded)
-                                    : null,
-                              ),
-                            ),
-                            Positioned(
-                              right: -5,
-                              bottom: -5,
-                              child: Container(
-                                width: 25,
-                                height: 25,
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: const Color(0xFF35103F),
-                                  border: Border.all(
-                                    color: TinniPalette.brightGold,
-                                  ),
-                                ),
-                                // Ribbon badge shows the gift's image, never
-                                // an emoji (Vinay, 2026-12-07: "Emoji mat
-                                // laga") — empty when the gift has no image.
-                                child: SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: GiftMediaPreview(
-                                    backend: widget.state.backend,
-                                    videoKey:
-                                        activeGiftEffect?['video_key']
-                                                ?.toString() ??
-                                            '',
-                                    assetKey:
-                                        activeGiftEffect?['asset_key']
-                                                ?.toString() ??
-                                            '',
-                                    glbKey: activeGiftEffect?['glb_key']
-                                            ?.toString() ??
-                                        '',
-                                    emoji: '',
-                                    fit: BoxFit.contain,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          activeGiftEffect?['name']?.toString() ?? 'Gift',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: TinniPalette.cream,
-                            fontWeight: FontWeight.w900,
-                            fontSize: 16,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+          // Purple gift strip removed (Mr. Wrong, 2026-12-16):
+          // gift still flies to the seat, no purple patti below.
           // VIP entry banner (entry effect, Vehicle Effect toggle):
           // the Game Banner toggle controls the 2-line top banner,
           // not this entry effect — it is gated by the vehicle

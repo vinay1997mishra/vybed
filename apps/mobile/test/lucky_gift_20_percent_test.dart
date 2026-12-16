@@ -13,13 +13,9 @@ void main() {
   test('seat-heart charm counter counts only 20% for a Lucky gift', () {
     final source = File('lib/screens/room_screen.dart').readAsStringSync();
     expect(source, contains("event['is_lucky'] == true"));
-    expect(source, contains('isLuckyCharmGift ? charmTotal ~/ 5 : charmTotal'));
-    expect(
-      source,
-      contains(
-        '_recordCharm(\n        charmReceiverId,\n        isLuckyCharmGift ? charmTotal ~/ 5 : charmTotal,\n      )',
-      ),
-    );
+    // coin_cost is already the combo total; Lucky counts 20% of it.
+    expect(source, contains('_recordCharm(receiverId, isLucky ? total ~/ 5 : total);'));
+    expect(source, contains('_recordCharmForGiftEvent(event);'));
   });
 
   test('gift-events feed carries is_lucky for the charm counter', () {

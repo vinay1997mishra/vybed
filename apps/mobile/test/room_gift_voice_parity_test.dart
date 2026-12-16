@@ -233,8 +233,9 @@ void main() {
     expect(send, contains("result?['lucky_win_coins']"));
     // The room chat message carries the win, so the whole room sees it.
     expect(send, contains('Lucky win: +\$luckyWinCoins coins'));
-    // The sender's win snackbar replaces the plain "sent" snackbar.
-    expect(send, contains('Lucky win! You won \$luckyWinCoins coins'));
+    // No black bottom notification patti (Mr. Wrong, 2026-12-16):
+    // neither the plain "sent" snackbar nor a win snackbar shows.
+    expect(send, isNot(contains('Lucky win! You won \$luckyWinCoins coins')));
 
     // The win banner helper exists and is wired into both receiver
     // paths (the 3s poll and the LiveKit live event), so every member
