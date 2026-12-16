@@ -193,7 +193,7 @@ void main() {
     // sender, within 600ms) into the effect already playing instead of
     // restarting it.
     final playStart = room.indexOf('void _playGiftEffect(');
-    final playEnd = room.indexOf('/// Shows the VIP gift ribbon', playStart);
+    final playEnd = room.indexOf('// Top banner slide', playStart);
     expect(playStart, greaterThanOrEqualTo(0));
     expect(playEnd, greaterThan(playStart));
     final play = room.substring(playStart, playEnd);

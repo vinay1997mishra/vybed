@@ -38,20 +38,11 @@ void main() {
         isNot(contains("title: const Text('Rocket Draw Notice')")),
       );
 
-      // Gift Banner gates the gift ribbon (not Gift Effects any more).
-      expect(
-        roomSource,
-        contains(
-          'if (!mounted || !effectsEnabled || !giftBannerEnabled) return;\n'
-          '    final int vipLevel = giftRibbonVipLevelFromEvent(event);',
-        ),
-      );
-      expect(
-        roomSource,
-        contains(
-          'if (activeGiftRibbon != null && effectsEnabled && giftBannerEnabled)',
-        ),
-      );
+      // Gold VIP gift ribbon room se hat gayi (Mr. Wrong, 2026-12-17):
+      // room screen me uska state/render bilkul nahi bacha.
+      expect(roomSource, isNot(contains('activeGiftRibbon')));
+      expect(roomSource, isNot(contains('GiftRibbonBanner')));
+      expect(roomSource, isNot(contains('room-gift-ribbon')));
 
       // Gift Banner gates the Lucky win announcement.
       expect(
