@@ -5,6 +5,7 @@
 // app direct Cloudflare se connect nahi karta).
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpClient;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -52,8 +53,65 @@ class H5Urls {
 
   // Version-based cache (2026-12-13 perf): pages load with ?v=<this>
   // instead of a fresh timestamp, so the WebView cache serves repeat
-  // opens instantly. Bump this when H5 pages change.
-  static const String h5Version = '2026-12-14-1';
+  // opens instantly.
+  //
+  // Live fix (2026-12-16): the version is NOT baked into the APK any
+  // more. The server file live/vybed.json (no-cache) carries the
+  // current h5Version; refreshLiveVersion() reads it in the
+  // background and the next page open uses it. Fixing an H5 page on
+  // the server + bumping that one small file makes the fix show in
+  // the already-installed app — no new APK. The value below is only
+  // the offline fallback until the first refresh lands. The H5 HTML
+  // itself is also served no-cache, so even before a refresh the
+  // WebView revalidates and picks up a changed page.
+  static String h5Version = '2026-12-14-1';
+
+  static Future<void>? _liveRefreshInFlight;
+
+  /// Reads the live H5 version from the server (best-effort, never
+  /// throws). Safe to call often: concurrent callers share the one
+  /// in-flight request, so a page open can await it briefly and use
+  /// the fresh version on that very open.
+  static Future<void> refreshLiveVersion() {
+    return _liveRefreshInFlight ??= _refreshLiveVersion().whenComplete(() {
+      _liveRefreshInFlight = null;
+    });
+  }
+
+  static Future<void> _refreshLiveVersion() async {
+    HttpClient? client;
+    try {
+      client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+      final request = await client
+          .getUrl(Uri.parse('$gcloudH5Base/live/vybed.json'))
+          .timeout(const Duration(seconds: 3));
+      request.headers.set('Cache-Control', 'no-cache');
+      final response = await request.close().timeout(
+            const Duration(seconds: 3),
+          );
+      if (response.statusCode == 200) {
+        final String body = await response
+            .transform(utf8.decoder)
+            .join()
+            .timeout(const Duration(seconds: 3));
+        final Object? decoded = jsonDecode(body);
+        if (decoded is Map) {
+          final Object? v = decoded['h5Version'];
+          if (v is String &&
+              RegExp(r'^[A-Za-z0-9._-]{1,64}$').hasMatch(v)) {
+            h5Version = v;
+          }
+        }
+      }
+      debugPrint('[live-h5] version=$h5Version status=${response.statusCode}');
+    } catch (e) {
+      debugPrint('[live-h5] refresh failed: $e');
+      // Offline / server hiccup: keep the fallback version. The
+      // no-cache HTML still revalidates on the next open.
+    } finally {
+      client?.close(force: true);
+    }
+  }
 
   static String get base => gcloudH5Base;
 
@@ -113,8 +171,9 @@ class H5Urls {
     // banners/events (2026-12-10), Chess/Ludo/Uno (2026-12-11) and
     // now VIP/Store/Girls Party/Greedy Girl/Rocket too (Mr. Wrong,
     // 2026-12-13 raat — app direct Cloudflare se connect na rahe).
-    // Version-based URL (2026-12-13 perf): same URL every open, so
-    // the WebView cache works; bump h5Version when the page changes.
+    // Version-based URL: same URL while the live version is the
+    // same, so the WebView cache works; a server-side fix bumps
+    // live/vybed.json and the next open loads the new URL.
     // Lucky 777 / Mega Wheel / Dragon Tiger identify the app in
     // the URL itself (dragontiger.html?app=vybed), same version
     // cache as Aviator.
@@ -212,6 +271,7 @@ class H5WebViewState extends State<H5WebView> {
   // page opens without the engine-start delay.
   static WebViewController? _warmedController;
   static void warmUp() {
+    unawaited(H5Urls.refreshLiveVersion());
     if (_warmedController != null) return;
     try {
       _warmedController = WebViewController()
@@ -310,6 +370,7 @@ class H5WebViewState extends State<H5WebView> {
       );
       _startOfferBridge();
     }
+    unawaited(H5Urls.refreshLiveVersion());
     unawaited(_loadPage());
   }
 
@@ -470,6 +531,15 @@ class H5WebViewState extends State<H5WebView> {
     final WebViewController? controller = _controller;
     if (controller == null) return;
     _loadAttempts++;
+    if (_loadAttempts == 1) {
+      // Fresh-on-reopen: give the tiny live-version read a brief
+      // chance to land so THIS open already uses a server-side fix,
+      // but never let a slow network hold the page hostage.
+      try {
+        await H5Urls.refreshLiveVersion().timeout(const Duration(seconds: 1));
+      } catch (_) {}
+      if (!mounted) return;
+    }
     final bool isGame = H5Urls.isGCloudPage(widget.page);
     final String? token = BackendApi.sessionToken;
     final Map<String, String> extra = <String, String>{
@@ -500,7 +570,22 @@ class H5WebViewState extends State<H5WebView> {
       // bhejta hai, caller override nahi kar sakta.
       'app': BackendApi.appId,
     });
+    debugPrint('[live-h5] load ${widget.page} v=${H5Urls.h5Version}');
     controller.loadRequest(url);
+    if (_loadAttempts == 1) {
+      // If the live-version read was still in flight when this page
+      // loaded (slow network) and it lands with a newer version,
+      // reload once so THIS open already shows the server fix.
+      final String versionUsed = H5Urls.h5Version;
+      unawaited(H5Urls.refreshLiveVersion().then((_) {
+        if (mounted &&
+            H5Urls.h5Version != versionUsed &&
+            _loadAttempts == 1) {
+          _loadAttempts = 0;
+          unawaited(_loadPage());
+        }
+      }));
+    }
   }
 
   /// Measures the page's `.topbar` top edge and reports it to
