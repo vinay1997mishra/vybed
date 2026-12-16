@@ -285,11 +285,9 @@ jobs:
           # 3.50.1 (dispatch run 2088 failed on it). Skia comes from the main
           # manifest meta-data, which is already in the release build.
 
-          # Universal APK: one file for direct download on all supported ABIs.
-          flutter build apk "${BUILD_ARGS[@]}"
-
-          # ABI-split APKs: smaller downloads for phones that use one CPU ABI.
-          flutter build apk --split-per-abi "${BUILD_ARGS[@]}"
+          # ABI-split APKs only (no universal): the arm64-v8a split is the
+          # main direct-download APK, armeabi-v7a stays for older phones.
+          flutter build apk --split-per-abi --target-platform android-arm,android-arm64 "${BUILD_ARGS[@]}"
 
           # Play Store bundle: Google Play generates device-specific APK splits.
           flutter build appbundle "${BUILD_ARGS[@]}"
@@ -311,10 +309,8 @@ jobs:
           echo "| Package | Size |" >> "$GITHUB_STEP_SUMMARY"
           echo "|---|---:|" >> "$GITHUB_STEP_SUMMARY"
           for file in \
-            apps/mobile/build/app/outputs/flutter-apk/app-release.apk \
             apps/mobile/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk \
             apps/mobile/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
-            apps/mobile/build/app/outputs/flutter-apk/app-x86_64-release.apk \
             apps/mobile/build/app/outputs/bundle/release/app-release.aab; do
             test -f "$file"
             size="$(du -h "$file" | cut -f1)"
@@ -327,7 +323,7 @@ jobs:
         run: |
           set -u
           if [ -n "${ANDROID_KEYSTORE_PATH:-}" ]; then
-            apk_path="apps/mobile/build/app/outputs/flutter-apk/app-release.apk"
+            apk_path="apps/mobile/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
             echo "APK type: signed release (stable signing key, if key is unchanged)"
           else
             apk_path="apps/mobile/build/app/outputs/flutter-apk/app-debug.apk"
@@ -365,10 +361,8 @@ jobs:
           name: VybeD-APK-${{ github.run_number }}
           path: |
             apps/mobile/build/app/outputs/flutter-apk/app-debug.apk
-            apps/mobile/build/app/outputs/flutter-apk/app-release.apk
             apps/mobile/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
             apps/mobile/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-            apps/mobile/build/app/outputs/flutter-apk/app-x86_64-release.apk
             apps/mobile/build/app/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           retention-days: 14
@@ -383,7 +377,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "${ANDROID_KEYSTORE_PATH:-}" ]; then
-            apk="apps/mobile/build/app/outputs/flutter-apk/app-release.apk"
+            apk="apps/mobile/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
             asset_name="VybeD-latest-release.apk"
           else
             apk="apps/mobile/build/app/outputs/flutter-apk/app-debug.apk"
@@ -395,21 +389,18 @@ jobs:
           fi
           cp "$apk" "$RUNNER_TEMP/$asset_name"
 
-          # Publish the ABI-specific installers and Play Store AAB alongside
-          # the universal APK. Missing outputs fail the release rather than
-          # silently publishing an incomplete set.
+          # Publish the ABI-specific installers and Play Store AAB. The main
+          # VybeD-latest-release.apk (copied above) is the arm64-v8a split.
+          # Missing outputs fail the release rather than silently publishing
+          # an incomplete set.
           if [ -n "${ANDROID_KEYSTORE_PATH:-}" ]; then
             out="apps/mobile/build/app/outputs/flutter-apk"
             bundle="apps/mobile/build/app/outputs/bundle/release/app-release.aab"
-            test -f "$out/app-release.apk"
             test -f "$out/app-arm64-v8a-release.apk"
             test -f "$out/app-armeabi-v7a-release.apk"
-            test -f "$out/app-x86_64-release.apk"
             test -f "$bundle"
-            cp "$out/app-release.apk" "$RUNNER_TEMP/VybeD-latest-release.apk"
             cp "$out/app-arm64-v8a-release.apk" "$RUNNER_TEMP/VybeD-arm64-v8a-release.apk"
             cp "$out/app-armeabi-v7a-release.apk" "$RUNNER_TEMP/VybeD-armeabi-v7a-release.apk"
-            cp "$out/app-x86_64-release.apk" "$RUNNER_TEMP/VybeD-x86_64-release.apk"
             cp "$bundle" "$RUNNER_TEMP/VybeD-latest-release.aab"
           fi
 
@@ -430,9 +421,10 @@ jobs:
             gh release upload vybed-latest \
               "$RUNNER_TEMP/VybeD-arm64-v8a-release.apk" \
               "$RUNNER_TEMP/VybeD-armeabi-v7a-release.apk" \
-              "$RUNNER_TEMP/VybeD-x86_64-release.apk" \
               "$RUNNER_TEMP/VybeD-latest-release.aab" \
               --clobber
+            # Drop the stale x86_64 asset from older universal-era builds.
+            gh release delete-asset vybed-latest VybeD-x86_64-release.apk --yes || true
           fi
           if [ "$uploaded" != true ]; then
             echo "Existing release asset could not be replaced; recreating rolling Release."
@@ -446,7 +438,6 @@ jobs:
               gh release upload vybed-latest \
                 "$RUNNER_TEMP/VybeD-arm64-v8a-release.apk" \
                 "$RUNNER_TEMP/VybeD-armeabi-v7a-release.apk" \
-                "$RUNNER_TEMP/VybeD-x86_64-release.apk" \
                 "$RUNNER_TEMP/VybeD-latest-release.aab"
             fi
           fi
@@ -497,11 +488,19 @@ jobs:
           mkdir -p "$RUNNER_TEMP/dvx-apk"
           gh release download vybed-latest \
             --repo "$GITHUB_REPOSITORY" \
-            --pattern "VybeD-latest-*.apk" \
+            --pattern "VybeD-latest-release.apk" \
             --dir "$RUNNER_TEMP/dvx-apk" \
-            --clobber
-          apk="$(find "$RUNNER_TEMP/dvx-apk" -maxdepth 1 -type f -name '*.apk' | head -n 1)"
-          test -n "$apk"
+            --clobber || true
+          apk="$RUNNER_TEMP/dvx-apk/VybeD-latest-release.apk"
+          if [ ! -f "$apk" ]; then
+            gh release download vybed-latest \
+              --repo "$GITHUB_REPOSITORY" \
+              --pattern "VybeD-latest-debug.apk" \
+              --dir "$RUNNER_TEMP/dvx-apk" \
+              --clobber
+            apk="$RUNNER_TEMP/dvx-apk/VybeD-latest-debug.apk"
+          fi
+          test -f "$apk"
           cp "$apk" "$RUNNER_TEMP/VybeD-latest.apk"
 
           # If replacing the alias hits a persistent GitHub asset API 5xx,
