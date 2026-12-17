@@ -34,4 +34,14 @@ void main() {
     expect(room, contains('(jeevantCost * 20) ~/ 100'));
     expect(room, contains('_jeevantChatGiftCard'));
   });
+
+  test('bada gift screen overlay me, seat tile me band nahi', () {
+    // Emulator 2026-12-18: seat ke andar Positioned.fill ne 62% gift
+    // ko seat size par clamp kar diya tha, gift chhota dikha.
+    expect(room, contains('_giftEffects'));
+    expect(room, contains('while (_giftEffects.length > 4)'));
+    expect(room, contains('_giftFlightTargetOffset'));
+    expect(room, isNot(contains('activeGiftEffect')));
+    expect(room, isNot(contains('showGiftImpact')));
+  });
 }
