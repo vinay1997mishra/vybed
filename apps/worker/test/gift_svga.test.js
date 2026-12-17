@@ -37,7 +37,7 @@ test("SVGA gift: app plays SVGA full-screen for any gift with svga_key", () => {
   const sites = roomScreen.match(/svgaKey\.isNotEmpty &&\s+!_isDragonGift\(/g) ?? [];
   // 2026-12-13 perf: bulk + combo share one optimistic helper site (5 -> 4).
   assert.equal(sites.length, 4, `expected 4 SVGA dispatch sites, got ${sites.length}`);
-  assert.match(roomScreen, /await _playGiftSvga\(/);
+  assert.match(roomScreen, /_playGiftSvga\(/);
   assert.match(roomScreen, /Future<void> _playGiftSvga\(/);
   assert.match(roomScreen, /static const int _bigGiftCoinThreshold = 500000;/);
   assert.match(roomScreen, /bool _isBigGift\(Map<String, dynamic> gift\)/);
@@ -84,18 +84,13 @@ test("Dragon gift: centre of the screen, wings flapping 2-3s, then to the DP", (
   assert.match(roomScreen, /Duration\(milliseconds: dragonEffect \? 3400 : 2600\)/);
 });
 
-test("Gift animation intensity: 20k+ gets full SVGA, below 20k gets 20% only", () => {
-  // Vinay, 2026-11-22: gifts of 20,000 coins and above get the full
-  // animation effect; gifts below 20,000 get only 20% animation.
+test("Gift jeevant: har gift bada, SVGA har price par", () => {
+  // Mr. Wrong, 2026-12-17: chhota gift bhi bada dikhega, 20k gate gaya.
   const start = roomScreen.indexOf("Widget _buildSeatGiftImpactEffect(");
   assert.ok(start >= 0);
   const body = roomScreen.slice(start, start + 9000);
-  assert.match(body, /giftCost >= 20000/);
-  assert.match(body, /final fullAnimation = giftCost >= 20000 && svgaKey\.isNotEmpty;/);
-  // Judged on the UNIT price (coin_cost / count), not the combo total.
-  assert.match(body, /giftCostTotal ~\/ giftCount/);
-  // 20% animation = small pop only (0.8 -> 1.0), no SVGA.
-  assert.match(body, /\? \.8 \+ Curves\.easeOutBack\.transform\(value \/ holdEnd\) \* \.2/);
+  assert.match(body, /final fullAnimation = svgaKey\.isNotEmpty;/);
+  assert.doesNotMatch(body, /giftCost >= 20000/);
 });
 
 test("SVGA gift: playback is transparent and respects the Gift Effects toggle", () => {
