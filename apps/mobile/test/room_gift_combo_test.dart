@@ -78,6 +78,10 @@ void main() {
     expect(source, contains('TweenAnimationBuilder<double>('));
     expect(source, contains('duration: const Duration(seconds: 5),'));
     expect(source, contains('onEnd: _hideGiftCombo,'));
+    // Repeat pakka 5s me ruke (Mr. Wrong, 2026-12-17): ring rebuild
+    // par duration dobara gin sakti hai, asli hide Timer se hai.
+    expect(source, contains('Timer? _giftComboHideTimer;'));
+    expect(source, contains('_giftComboHideTimer = Timer(const Duration(seconds: 5), _hideGiftCombo);'));
     expect(source, contains('CircularProgressIndicator('));
 
     // The combo send re-uses the same gifts, recipients and count, and
@@ -125,7 +129,7 @@ void main() {
     expect(source, contains('x\$giftCount'));
   });
 
-  test('the 5s ring cannot kill a combo whose send is still running', () {
+  test('the 5s ring hides Repeat on time even while a send is still running', () {
     final source = File('lib/screens/room_screen.dart').readAsStringSync();
     // The ring is wall-clock, but a multi-recipient send takes longer
     // than 5s (two round trips per copy): the ring firing mid-send
@@ -136,7 +140,10 @@ void main() {
     final hideStart = source.indexOf('void _hideGiftCombo()');
     final hideEnd = source.indexOf('/// Gift combo', hideStart);
     final hide = source.substring(hideStart, hideEnd);
-    expect(hide, contains('if (!mounted || _giftComboSending) return;'));
+    // Repeat sahi time par ruke (2026-12-17): ring khatam = hide,
+    // send background me chalta rahe; queued taps drop nahi hote.
+    expect(hide, contains('if (!mounted) return;'));
+    expect(hide, isNot(contains('_giftComboSending')));
 
     final sendStart = source.indexOf('Future<void> _sendGiftCombo() async {');
     final sendEnd = source.indexOf('Future<void> _sendGift()', sendStart);
