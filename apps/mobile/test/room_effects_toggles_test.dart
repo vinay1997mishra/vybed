@@ -61,12 +61,19 @@ void main() {
           '    if (glbKey.trim().isEmpty) return;',
         ),
       );
+      // Jeevant (Mr. Wrong, 2026-12-17): gate ke turant baad counting
+      // strip register hota hai, fir video controller banta hai —
+      // toggle off ho to dono nahi chalte.
       expect(
         roomSource,
         contains(
           'if (!mounted || !effectsEnabled || !giftEffectsEnabled) return;\n'
-          '    gift_video.VideoPlayerController? controller;',
+          '    if (registerJeevant) {',
         ),
+      );
+      expect(
+        roomSource,
+        contains('gift_video.VideoPlayerController? controller;'),
       );
 
       // Rocket Banner gates only the rocket launch overlay.

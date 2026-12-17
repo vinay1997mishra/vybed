@@ -166,11 +166,15 @@ void main() {
     expect(effect, contains('GiftMediaPreview('));
     expect(effect, contains('assetKey: assetKey'));
     expect(effect, contains('fit: BoxFit.contain'));
-    // No emoji fallback (Vinay, 2026-12-07): the emoji value is still
-    // passed through to the preview, but it is never rendered — an
-    // image-less gift shows empty, never a Text(emoji).
-    expect(effect, contains("gift['emoji']"));
+    // No emoji fallback (Vinay, 2026-12-07): emoji hamesha khali,
+    // kabhi render nahi hota — never a Text(emoji). Jeevant
+    // (Mr. Wrong, 2026-12-17): photo na ho to khali ki jagah bada
+    // designed fallback dikhta hai, gift screen width ka 62%.
+    expect(effect, contains("const emoji = '';"));
+    expect(effect, isNot(contains("gift['emoji']")));
     expect(effect, isNot(contains('Text(emoji')));
+    expect(effect, contains('JeevantGiftFallback('));
+    expect(effect, contains('MediaQuery.of(context).size.width * .62'));
 
     // The DM gift picker shows the same 3D image, not just the emoji.
     final dm = File('lib/screens/conversation_screen.dart').readAsStringSync();
@@ -246,8 +250,12 @@ void main() {
     expect(room, contains('void _showLuckyWinAnnouncement('));
     expect(room, contains("event['lucky_win_coins']"));
     expect(room, contains('won \$winCoins coins on a Lucky \$giftName'));
-    expect(room, contains('_showLuckyWinAnnouncement(\n          event,'));
-    expect(room, contains('_showLuckyWinAnnouncement(\n        verifiedEvent,'));
+    expect(room, contains('_showLuckyWinAnnouncement(\n        event,'));
+    expect(room, contains('_showLuckyWinAnnouncement(\n      verifiedEvent,'));
+    // Jeevant gate (Mr. Wrong, 2026-12-17): win orb / banner sirf
+    // 5x se upar; 1x-5x par sirf counting strip + chat card.
+    expect(room, contains('multiplier > 5 &&'));
+    expect(room, contains('if (multiplier <= 5) return;'));
 
     // A Lucky DM gift wins too — the sender sees the win snackbar.
     final dm = File('lib/screens/conversation_screen.dart').readAsStringSync();

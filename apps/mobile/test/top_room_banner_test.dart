@@ -78,9 +78,14 @@ void main() {
       expect(roomSource, contains('gameBannerEnabled &&'));
       expect(roomSource, contains("_currentTopBanner != null"));
 
-      // Every event joins the queue: gift sends (Lucky Bag too),
-      // Lucky wins, Rocket launches, VIP entries.
-      expect(roomSource, contains("'🎁 \$senderName sent"));
+      // Jeevant (Mr. Wrong, 2026-12-17): chhote gift send par top
+      // banner nahi — counting strip + chat card carry karte hain;
+      // top banner sirf bade win / rocket / VIP entry ke liye.
+      expect(roomSource, isNot(contains("'🎁 \$senderName sent")));
+      expect(
+        roomSource,
+        contains('No top banner for a small gift send'),
+      );
       expect(roomSource, contains("'🎉 \$senderName won"));
       expect(roomSource, contains("'🚀 Rocket Lv.\$level launched"));
       expect(roomSource, contains("'👑 \$entryName (VIP\$entryVipLevel)"));
