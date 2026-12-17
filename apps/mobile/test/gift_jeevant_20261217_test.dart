@@ -53,4 +53,10 @@ void main() {
     expect(room, contains('if (multiplier < 100) return;'));
     expect(room, isNot(contains('totalCost < 400000')));
   });
+
+  test('combo press parallel, 100 gift 30 sec ke liye queue nahi rukti', () {
+    // Mr. Wrong, 2026-12-18: 30 sec me 100 gift, har gift show.
+    expect(room, contains('inFlight.length < 6'));
+    expect(room, contains('pressWinBox'));
+  });
 }

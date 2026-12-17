@@ -5390,11 +5390,9 @@ class _RoomScreenState extends State<RoomScreen>
         mediaGifts.add(gift);
       }
     }
-    // Fresh press: reset the press-level Lucky win total (the strip
-    // shows the press total once, after the press lands).
-    _pressLuckyWinCoins = 0;
-    _pressLuckyWinMultiplier = 0;
-    _pressLuckyWinGift = null;
+    // Fresh press: apna alag Lucky win total (parallel presses
+    // ek dusre ka hisab nahi bigadte, 2026-12-18).
+    final pressWinBox = <int>[0, 0];
     final batchTotals = <int>[];
     final resultsFuture = Future.wait<bool>([
       for (final gift in selectedGifts)
@@ -5408,6 +5406,7 @@ class _RoomScreenState extends State<RoomScreen>
             batchMode: true,
             batchTotals: batchTotals,
             charmCounted: true,
+            pressWinBox: pressWinBox,
           ),
     ]);
     // Counting + effect turant, server confirm background me.
@@ -13007,6 +13006,10 @@ class _RoomScreenState extends State<RoomScreen>
     // charged total here, so the driver can show one true summary.
     List<int>? batchTotals,
     bool charmCounted = false,
+    // Parallel combo presses (2026-12-18): each press carries its
+    // own win total [coins, maxMultiplier] so concurrent presses
+    // never mix each other's Lucky win hisab.
+    List<int>? pressWinBox,
   }) async {
     final giftId = gift['id']?.toString() ?? '';
     final giftCost = int.tryParse(gift['coin_cost']?.toString() ?? '') ?? 0;
@@ -13067,10 +13070,17 @@ class _RoomScreenState extends State<RoomScreen>
       // press rolls separately; the strip shows the press total once,
       // after the press lands (not one strip per pair).
       if (batchMode && luckyWinCoins > 0) {
-        _pressLuckyWinCoins += luckyWinCoins;
-        _pressLuckyWinGift ??= Map<String, dynamic>.from(displayGift);
-        if (luckyMultiplier > _pressLuckyWinMultiplier) {
-          _pressLuckyWinMultiplier = luckyMultiplier;
+        if (pressWinBox != null) {
+          pressWinBox[0] += luckyWinCoins;
+          if (luckyMultiplier > pressWinBox[1]) {
+            pressWinBox[1] = luckyMultiplier;
+          }
+        } else {
+          _pressLuckyWinCoins += luckyWinCoins;
+          _pressLuckyWinGift ??= Map<String, dynamic>.from(displayGift);
+          if (luckyMultiplier > _pressLuckyWinMultiplier) {
+            _pressLuckyWinMultiplier = luckyMultiplier;
+          }
         }
       }
       final committedEventId = result?['event_id']?.toString() ?? '';
@@ -13293,30 +13303,50 @@ class _RoomScreenState extends State<RoomScreen>
     _giftComboSending = true;
     var lastSentCopies = -1;
     try {
-      // Continue (Mr. Wrong, 2026-12-07): the driver keeps running
-      // while presses are queued — sending goes on continuously,
-      // lagatar, bina ruke, until the queue is empty.
-      while (_giftComboQueuedPresses > 0 && mounted) {
-        _giftComboQueuedPresses--;
-        lastSentCopies = await _runSingleComboPress(gifts, recipientIds);
-        final doneCost = gifts.fold<int>(
-              0,
-              (total, gift) =>
-                  total +
-                  (int.tryParse(gift['coin_cost']?.toString() ?? '') ?? 0),
-            ) *
-            recipientIds.length *
-            _giftComboCount;
-        _giftComboPendingCost =
-            math.max(0, _giftComboPendingCost - doneCost);
-        if (lastSentCopies == 0) {
+      // Continue + tez (Mr. Wrong, 2026-12-07/18): 100 gift 30 sec
+      // me. Presses queue me ek-ek karke server ka wait nahi karte —
+      // 6 press ek saath parallel chalte hain. Har press ka apna
+      // idempotency key aur server par conditional debit hai, isliye
+      // charge exactly-once rehta hai, hisab galat nahi hota.
+      final inFlight = <Future<int>>[];
+      var failed = false;
+      while ((_giftComboQueuedPresses > 0 || inFlight.isNotEmpty) &&
+          mounted) {
+        while (_giftComboQueuedPresses > 0 &&
+            inFlight.length < 6 &&
+            !failed &&
+            mounted) {
+          _giftComboQueuedPresses--;
+          late final Future<int> press;
+          press = _runSingleComboPress(gifts, recipientIds).then((copies) {
+            inFlight.remove(press);
+            lastSentCopies = copies;
+            final doneCost = gifts.fold<int>(
+                  0,
+                  (total, gift) =>
+                      total +
+                      (int.tryParse(gift['coin_cost']?.toString() ?? '') ??
+                          0),
+                ) *
+                recipientIds.length *
+                _giftComboCount;
+            _giftComboPendingCost =
+                math.max(0, _giftComboPendingCost - doneCost);
+            if (copies == 0) failed = true;
+            return copies;
+          });
+          inFlight.add(press);
+        }
+        if (failed) {
           // Cannot send any more (no connection / not enough coins) —
           // drop the rest of the queue instead of spamming errors.
           _giftComboQueuedPresses = 0;
-          _giftComboPendingCost = 0;
-          break;
+        }
+        if (inFlight.isNotEmpty) {
+          await Future.any(inFlight);
         }
       }
+      if (failed) _giftComboPendingCost = 0;
     } finally {
       _giftComboSending = false;
       // Nothing was sent and the ring already drained while the send
@@ -13372,11 +13402,9 @@ class _RoomScreenState extends State<RoomScreen>
     // 2026-12-07): no cap on recipients — every (gift x recipient)
     // pair goes out in the same Future.wait, chahe 4 log ho ya 10 ya
     // kitne bhi.
-    // Fresh press: reset the press-level Lucky win total (the strip
-    // shows the press total once, after the press lands).
-    _pressLuckyWinCoins = 0;
-    _pressLuckyWinMultiplier = 0;
-    _pressLuckyWinGift = null;
+    // Fresh press: apna alag Lucky win total (parallel presses
+    // ek dusre ka hisab nahi bigadte, 2026-12-18).
+    final pressWinBox = <int>[0, 0];
     final batchTotals = <int>[];
     final resultsFuture = Future.wait<bool>([
       for (final gift in gifts)
@@ -13390,6 +13418,7 @@ class _RoomScreenState extends State<RoomScreen>
             batchMode: true,
             batchTotals: batchTotals,
             charmCounted: true,
+            pressWinBox: pressWinBox,
           ),
     ]);
     // Effect har tap par turant _sendGiftCombo me dikhta hai
@@ -13438,7 +13467,7 @@ class _RoomScreenState extends State<RoomScreen>
     // button bohot der tak screen par rehta tha. Ring sirf tap se
     // chalegi; queue wale taps phir bhi poore honge.
     // Jeevant: no counting gola, no blue strip (see press path).
-    if (_pressLuckyWinCoins > 0) {
+    if (pressWinBox[0] > 0) {
       final singleReceiver = recipientIds.length == 1
           ? membersBySeat.values.firstWhere(
               (member) => member['user_id']?.toString() == recipientIds.first,
@@ -13458,16 +13487,13 @@ class _RoomScreenState extends State<RoomScreen>
       // coin rain + packages + top banner only on the gate (77 combo or
       // total >= 400,000). Must run before the press totals reset.
       _showOwnLuckyWinCelebration(
-        winCoins: _pressLuckyWinCoins,
-        multiplier: _pressLuckyWinMultiplier,
+        winCoins: pressWinBox[0],
+        multiplier: pressWinBox[1],
         totalCost: totalCost,
         comboCount: _giftComboCount,
         giftName: (gifts.first['name'] ?? 'Gift').toString(),
         receiverLabel: receiverLabel,
       );
-      _pressLuckyWinCoins = 0;
-      _pressLuckyWinMultiplier = 0;
-      _pressLuckyWinGift = null;
     }
     // No black bottom notification patti on combo press.
     return sentCopies;
