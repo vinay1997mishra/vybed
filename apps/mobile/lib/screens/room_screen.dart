@@ -10474,7 +10474,9 @@ class _RoomScreenState extends State<RoomScreen>
                       ) *
                       .65
               : 1.0;
-          final scale = popScale * (1.0 - flight * 0.82);
+          final scale = popScale *
+              (isDragon ? 1.0 - flight * 0.8 : 1.0) *
+              (isDragon ? 1.0 : 1.0 - flight * 0.82);
           final rise = math.sin(math.pi * flight) * seatDiameter * .42;
           return Transform.translate(
             offset: Offset(
