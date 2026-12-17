@@ -97,17 +97,27 @@ class TopRoomBanner extends StatelessWidget {
     };
   }
 
-  /// Lucky win banner gradient per multiplier (Mr. Wrong, 2026-12-08):
-  /// the banner colour changes with the multiplier — ×100-200 purple,
-  /// ×250-300 purple-gold, ×400-500 gold-orange, ×550-750 red-orange,
-  /// ×1000+ special red-gold.
-  static List<Color> luckyGradientForMultiplier(int multiplier) {
+  /// Lucky win banner luxury tier (Mr. Wrong, 2026-12-18): "har
+  /// banne winn ke sath luxury hota jayega" — win badi, banner aur
+  /// luxury. 100x aam sunehra, fir purple-gold, red-orange,
+  /// red-gold chamak, sabse badi 2500-5000x sabse luxury royal.
+  static int luckyLuxuryTier(int multiplier) {
     return switch (multiplier) {
-      <= 200 => [const Color(0xFF8E24AA), const Color(0xFF7B1FA2)],
-      <= 300 => [const Color(0xFF8E24AA), const Color(0xFFFFB300)],
-      <= 500 => [const Color(0xFFFFB300), const Color(0xFFFF6D00)],
-      <= 750 => [const Color(0xFFD32F2F), const Color(0xFFFF6D00)],
-      _ => [const Color(0xFFB71C1C), const Color(0xFFFFD700)],
+      < 200 => 1,
+      < 500 => 2,
+      < 1000 => 3,
+      < 2500 => 4,
+      _ => 5,
+    };
+  }
+
+  static List<Color> luckyGradientForMultiplier(int multiplier) {
+    return switch (luckyLuxuryTier(multiplier)) {
+      1 => [const Color(0xFFFFB300), const Color(0xFFFF8F00)],
+      2 => [const Color(0xFF8E24AA), const Color(0xFFFFB300)],
+      3 => [const Color(0xFFD32F2F), const Color(0xFFFF6D00)],
+      4 => [const Color(0xFFB71C1C), const Color(0xFFFFD700)],
+      _ => [const Color(0xFF4A148C), const Color(0xFFFFD700)],
     };
   }
 
@@ -146,11 +156,18 @@ class TopRoomBanner extends StatelessWidget {
             end: Alignment.centerRight,
           ),
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: const Color(0xFFFFD700), width: 2),
+          // Luxury tier ke saath kinari moti + chamak zyada.
+          border: Border.all(
+            color: const Color(0xFFFFD700),
+            width: 1.5 + luckyLuxuryTier(multiplier ?? 0) * 0.7,
+          ),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(0.45),
-              blurRadius: 6,
+              color: const Color(0xFFFFD700).withOpacity(
+                0.25 + luckyLuxuryTier(multiplier ?? 0) * 0.12,
+              ),
+              blurRadius: 6 + luckyLuxuryTier(multiplier ?? 0) * 5,
+              spreadRadius: luckyLuxuryTier(multiplier ?? 0) * 0.8,
               offset: const Offset(0, 2),
             ),
           ],

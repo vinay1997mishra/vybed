@@ -70,4 +70,12 @@ void main() {
     final pubspec = File('pubspec.yaml').readAsStringSync();
     expect(pubspec, contains('assets/gifts/lucky/'));
   });
+
+  test('banner win badi to aur luxury, 100 se 5000 tak', () {
+    final banner =
+        File('lib/widgets/top_room_banner.dart').readAsStringSync();
+    expect(banner, contains('luckyLuxuryTier'));
+    expect(banner, contains('< 200 => 1'));
+    expect(banner, contains('< 2500 => 4'));
+  });
 }
