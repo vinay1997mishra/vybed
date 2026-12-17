@@ -65,9 +65,11 @@ void main() {
     expect(categoryRow, greaterThanOrEqualTo(0));
     expect(recipientRow, greaterThan(categoryRow));
 
-    expect(source, contains('activeGiftReceiverIds.contains(memberId)'));
+    // Jeevant overlay (2026-12-18): bada gift seat tile ke andar
+    // nahi, screen overlay me har receiver copy ke saath.
+    expect(source, contains('for (final effect in _giftEffects)'));
     expect(source, contains('_buildSeatGiftImpactEffect'));
-    expect(source, contains('activeGiftReceiverAvatarKey'));
+    expect(source, contains('_giftFlightTargetOffset'));
     expect(source, contains('speakingLevelsListenable'));
     expect(source, contains('_LiveMicWaves'));
     expect(source, contains('_LiveMicWavePainter'));
@@ -190,10 +192,11 @@ void main() {
     // same holds for a combo re-send of the same batch.
     final room = File('lib/screens/room_screen.dart').readAsStringSync();
 
-    // The effect tracks a SET of receivers, not one receiver.
-    expect(room, contains('Set<String> activeGiftReceiverIds'));
-    expect(room, isNot(contains('String? activeGiftReceiverId;')));
-    expect(room, contains('activeGiftReceiverIds.contains(memberId)'));
+    // The effect tracks a SET of receivers per parallel gift entry,
+    // not one receiver, and renders one copy per receiver.
+    expect(room, contains("'receiver_ids': ids"));
+    expect(room, contains("(effect['receiver_ids'] as Set<String>)"));
+    expect(room, contains('for (final effect in _giftEffects)'));
 
     // _playGiftEffect takes all receiver ids + the sender, and
     // coalesces the other copies of the same batch (same gift, same
@@ -206,9 +209,9 @@ void main() {
     final play = room.substring(playStart, playEnd);
     expect(play, contains('List<String>? receiverIds'));
     expect(play, contains('String? senderId'));
-    expect(play, contains('activeGiftReceiverIds.addAll(ids)'));
+    expect(play, contains("(entry['receiver_ids'] as Set<String>).addAll(ids)"));
     expect(play, contains('inMilliseconds < 600'));
-    expect(play, contains('activeGiftSenderId'));
+    expect(play, contains("e['sender_id'] == senderId"));
 
     // Bulk sends suppress the per-recipient effect and play ONE split
     // effect for the whole batch (gift box + combo button). Fast combo
