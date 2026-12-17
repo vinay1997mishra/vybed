@@ -1445,6 +1445,7 @@ const GLOBAL_BANNER_WINDOW_MS = 10 * 60 * 1000;
 const GLOBAL_BANNER_LIMIT = 20;
 const BIG_GIFT_COIN_THRESHOLD = 1_000_000;
 const LUCKY_WIN_CROSS_ROOM_MULTIPLIER = 100;
+const LUCKY_WIN_CROSS_ROOM_MAX_MULTIPLIER = 5000;
 const GAME_WIN_CROSS_ROOM_COINS = 30_000_000;
 async function globalBannerFeed(db, ts = now()) {
   const since = ts - GLOBAL_BANNER_WINDOW_MS;
@@ -1495,9 +1496,10 @@ async function globalBannerFeed(db, ts = now()) {
     const roomId = String(row.room_id ?? "");
     const winCoins = Number(row.lucky_win_coins ?? 0);
     const multiplier = Number(row.lucky_multiplier ?? 0);
-    // Cross-room Lucky wins are 100x+ only (Vinay, 2026-11-22) —
-    // smaller wins stay in the room where the gift was sent.
-    if (winCoins > 0 && multiplier >= LUCKY_WIN_CROSS_ROOM_MULTIPLIER) {
+    // Cross-room Lucky win banner 100x se 5000x tak (Mr. Wrong,
+    // 2026-12-18) — isse neeche/upar banner nahi chalta.
+    if (winCoins > 0 && multiplier >= LUCKY_WIN_CROSS_ROOM_MULTIPLIER &&
+        multiplier <= LUCKY_WIN_CROSS_ROOM_MAX_MULTIPLIER) {
       items.push({
         kind: "lucky",
         text: `🎉 ${senderName} won ${winCoins} coins on a Lucky ${giftName} (${multiplier}×) for ${receiverName} in ${roomName} (Room ID: ${roomId})!`,

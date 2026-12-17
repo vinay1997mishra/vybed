@@ -257,7 +257,7 @@ void main() {
     expect(room, contains('_showLuckyWinAnnouncement(\n      verifiedEvent,'));
     // Jeevant gate (Mr. Wrong, 2026-12-17/18): win orb 5x se upar;
     // bada top banner sirf 100x ya usse upar, global sabhi rooms me.
-    expect(room, contains('final passesBannerGate = multiplier >= 100;'));
+    expect(room, contains('final passesBannerGate = multiplier >= 100 && multiplier <= 5000;'));
     expect(room, contains('if (multiplier <= 5) return;'));
 
     // A Lucky DM gift wins too — the sender sees the win snackbar.

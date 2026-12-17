@@ -1218,9 +1218,9 @@ class _RoomScreenState extends State<RoomScreen>
         _ => TopBannerKind.event,
       };
       // Lucky wins from the global feed (Mr. Wrong, 2026-12-18):
-      // 100x ya usse upar ki jeet ka banner SABHI rooms me chalega,
-      // jis room me jeet hui wahan bhi. 100x se neeche bada banner
-      // nahi. Same-room Lucky wins are not tappable.
+      // banner 100x se 5000x tak SABHI rooms me chalega, jis room
+      // me jeet hui wahan bhi. 100x se neeche aur 5000x se upar
+      // bada banner nahi. Same-room Lucky wins are not tappable.
       if (kind == 'lucky') {
         final parsed = _parseGlobalLuckyBannerText(text);
         if (parsed == null) continue;
@@ -1228,7 +1228,7 @@ class _RoomScreenState extends State<RoomScreen>
         final multiplier = parsed['multiplier'] as int? ?? 0;
         if (winCoins <= 0 || multiplier <= 0) continue;
         final totalCost = winCoins ~/ multiplier;
-        if (multiplier < 100) continue;
+        if (multiplier < 100 || multiplier > 5000) continue;
         _enqueueTopBanner(
           text: text,
           roomId: roomId == widget.room.id ? null : roomId,
@@ -10188,7 +10188,7 @@ class _RoomScreenState extends State<RoomScreen>
     // aur wo banner global feed se sabhi rooms me bhi chalta hai.
     final totalCost =
         int.tryParse(event['coin_cost']?.toString() ?? '') ?? 0;
-    final passesBannerGate = multiplier >= 100;
+    final passesBannerGate = multiplier >= 100 && multiplier <= 5000;
     _updateJeevantWin(
       multiplier: multiplier,
       winCoins: winCoins,
@@ -10301,7 +10301,7 @@ class _RoomScreenState extends State<RoomScreen>
     _updateJeevantWin(multiplier: multiplier, winCoins: winCoins);
     _showWinOrb(winCoins: winCoins, multiplier: multiplier);
     if (multiplier <= 5) return;
-    if (multiplier < 100) return;
+    if (multiplier < 100 || multiplier > 5000) return;
     _triggerGoldCoinRain();
     _triggerLuckyPackagesBanner();
     // Own-win top banner (sender = me). Shared win identity: if this

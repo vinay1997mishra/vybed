@@ -48,9 +48,9 @@ void main() {
   test('100x win banner global, 100x se neeche bada banner nahi', () {
     // Mr. Wrong, 2026-12-18: kisi bhi room me 100x+ jeet ho to
     // banner sabhi rooms me; 100x se neeche bada banner nahi.
-    expect(room, contains('final passesBannerGate = multiplier >= 100;'));
-    expect(room, contains('if (multiplier < 100) continue;'));
-    expect(room, contains('if (multiplier < 100) return;'));
+    expect(room, contains('final passesBannerGate = multiplier >= 100 && multiplier <= 5000;'));
+    expect(room, contains('if (multiplier < 100 || multiplier > 5000) continue;'));
+    expect(room, contains('if (multiplier < 100 || multiplier > 5000) return;'));
     expect(room, isNot(contains('totalCost < 400000')));
   });
 
