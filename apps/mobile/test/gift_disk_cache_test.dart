@@ -79,7 +79,7 @@ void main() {
     // hold, aur continuous combo par har press restart.
     expect(room, contains('transparent bilkul nahi'));
     expect(room, contains('1.0 - 0.65'));
-    expect(room, contains('isBigGift ? 1.86 : 1.24'));
+    expect(room, contains('isBigGift ? 3.0 : 2.2'));
     expect(room, contains('isDragon ? 3000 : 2200'));
     expect(room, contains('continuous sending'));
     // SVGA dialog: photo peeche + band hone ka timer, transparent

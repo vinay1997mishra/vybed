@@ -97,7 +97,8 @@ void main() {
       source,
       contains('_sendGiftByDefinition(\n            gift,\n            id,\n            count: _giftComboCount,\n            playEffect: false,\n            silent: true,\n            batchMode: true,'),
     );
-    expect(source, contains('setState(() => _giftComboTotal += sentCopies);'));
+    expect(source, contains('_giftComboTotal += gifts.length * recipientIds.length * _giftComboCount'));
+    expect(source, contains('_recordOptimisticCharm(gifts, recipientIds, _giftComboCount)'));
 
     // The button: below the Rocket, slightly right, a BIG circle (Bigo's
     // large red "Combo" button), with the count above it and a 5s ring.
@@ -162,7 +163,7 @@ void main() {
     // (lastSentCopies) across the queue loop.
     expect(send, contains('if (mounted && lastSentCopies == 0) _hideGiftCombo();'));
     // A successful send still restarts the ring.
-    expect(send, contains('setState(() => _giftComboTotal += sentCopies);'));
+    expect(send, contains('_recordOptimisticCharm(gifts, recipientIds, _giftComboCount)'));
     expect(send, contains('_startGiftComboTimer();'));
   });
 }
