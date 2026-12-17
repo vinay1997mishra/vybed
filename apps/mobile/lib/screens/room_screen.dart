@@ -2429,7 +2429,9 @@ class _RoomScreenState extends State<RoomScreen>
   }
 
   void _showCountBubble(int number) {
-    if (!mounted) return;
+    // Combo hide ke baad total 0 ho jata hai; queue wala send complete
+    // hone par gola bubble me 0 kabhi nahi dikhna chahiye.
+    if (!mounted || number <= 0) return;
     _liveSendCountTimer?.cancel();
     _countBubbleOverlay?.remove();
     _countBubbleOverlay?.dispose();
