@@ -68,6 +68,10 @@ flutter:
     - assets/images/throne_host_luxury.png
     - assets/images/throne_guest_luxury.png
     - assets/images/gold_lamp.png
+    # Lucky gifts bundled (Mr. Wrong, 2026-12-18): Lucky gift app ke
+    # andar hi, server wait nahi, turant dikhe. Bade Normal gift
+    # server se hi aayenge, naye server gift bhi band nahi.
+    - assets/gifts/lucky/
     # Official room theme (Mr. Wrong, 2026-12-06): 3D black dragon,
     # red eyes, purple-gold — default room background for new rooms.
     - assets/images/room_theme_official.webp

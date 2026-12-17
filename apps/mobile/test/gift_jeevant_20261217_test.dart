@@ -59,4 +59,15 @@ void main() {
     expect(room, contains('inFlight.length < 6'));
     expect(room, contains('pressWinBox'));
   });
+
+  test('Lucky gift app me bundled, bade Normal server se', () {
+    // Mr. Wrong, 2026-12-18: Lucky turant dikhe, server wait nahi.
+    final preview =
+        File('lib/widgets/gift_media_preview.dart').readAsStringSync();
+    expect(preview, contains('bundledLuckyGiftIds'));
+    expect(preview, contains("'glass-balloon'"));
+    expect(preview, contains('bundledLuckyAssetForKey'));
+    final pubspec = File('pubspec.yaml').readAsStringSync();
+    expect(pubspec, contains('assets/gifts/lucky/'));
+  });
 }
