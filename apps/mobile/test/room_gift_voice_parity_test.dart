@@ -37,7 +37,10 @@ void main() {
     expect(picker, contains('for (final person in recipients)'));
     expect(picker, contains("Key('room-gift-total-coins')"));
     expect(picker, contains("Key('room-gift-send-button')"));
-    expect(picker, contains("fetchedMembers = widget.state.backendConnected"));
+    // Speed (2026-12-17): box network wait nahi karta — catalog
+    // cache se turant, wallet/members background refresh.
+    expect(picker, contains('_giftCatalogCache'));
+    expect(picker, contains('unawaited(() async {'));
     expect(
       picker,
       contains("await widget.state.backend.roomMembers(roomId: widget.room.id)"),
@@ -193,7 +196,7 @@ void main() {
     // sender, within 600ms) into the effect already playing instead of
     // restarting it.
     final playStart = room.indexOf('void _playGiftEffect(');
-    final playEnd = room.indexOf('/// Shows the VIP gift ribbon', playStart);
+    final playEnd = room.indexOf('// Top banner slide', playStart);
     expect(playStart, greaterThanOrEqualTo(0));
     expect(playEnd, greaterThan(playStart));
     final play = room.substring(playStart, playEnd);

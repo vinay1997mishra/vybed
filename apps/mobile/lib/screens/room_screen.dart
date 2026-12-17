@@ -39,7 +39,6 @@ import '../vip/vip_visual_assets.dart';
 import '../widgets/vip_animated_frame.dart';
 import '../widgets/seat_panda_emote.dart';
 import '../widgets/vip_entry_effect_banner.dart';
-import '../widgets/gift_ribbon_banner.dart';
 import '../widgets/top_room_banner.dart';
 import '../widgets/level_medal.dart';
 import '../widgets/vip_tag_image.dart';
@@ -137,6 +136,10 @@ class _RoomScreenState extends State<RoomScreen>
   var selectedComboCount = 1;
   final Set<String> selectedReceiverIds = <String>{};
   final Set<String> selectedGiftIds = <String>{};
+  // Gift catalog cache (speed, 2026-12-17): pehli baar server se,
+  // uske baad Gift Box turant khulta hai; fresh catalog background
+  // me aakar cache update kar deta hai.
+  List<Map<String, dynamic>> _giftCatalogCache = <Map<String, dynamic>>[];
   bool muted = true;
   // Stale-poll guard: a members poll carrying the old mic_muted=1
   // must not auto-mute right after a local unmute.
@@ -475,12 +478,6 @@ class _RoomScreenState extends State<RoomScreen>
   String? activeGiftReceiverAvatarKey;
   int giftEffectSequence = 0;
   Timer? giftEffectTimer;
-  // Gift ribbon banner (VIP gift banner, shown with the gift display):
-  // tier image for the sender's VIP level with the VIP level BIG and
-  // bold, sender -> receiver, and the gift name. Cleared on its own
-  // timer so it also shows after a gift video/GLB dialog closes.
-  Map<String, dynamic>? activeGiftRibbon;
-  Timer? giftRibbonTimer;
   // Top-of-room banner (Vinay, 2026-11-22): ONE 2-line banner at the
   // top, gift-banner style, for every event — gift sends (incl. Lucky
   // Bag), Lucky wins, big gifts, Rocket launches, VIP entries,
@@ -560,6 +557,10 @@ class _RoomScreenState extends State<RoomScreen>
   // while a send runs are queued, not dropped — the driver runs them
   // back-to-back, so rapid taps each send a batch with no gap.
   int _giftComboQueuedPresses = 0;
+  // Coins already committed by queued combo taps whose server confirm
+  // has not landed yet — immediate effect sirf tab jab wallet pending
+  // taps ke baad bhi is tap ko cover kare.
+  int _giftComboPendingCost = 0;
   final Map<String, String> activeSeatReactions = <String, String>{};
   final Map<String, String> activeSeatReactionMessageIds = <String, String>{};
   final Set<String> seenSeatReactionMessageIds = <String>{};
@@ -1811,14 +1812,6 @@ class _RoomScreenState extends State<RoomScreen>
             senderId: event['sender_user_id']?.toString(),
           );
         }
-        // Gift ribbon banner (sender's VIP tier, basic for VIP0):
-        // shown with the gift display, after any video/GLB dialog.
-        _showGiftRibbon(
-          event: event,
-          senderName: senderName,
-          receiverName: receiverName,
-          giftName: gift['name']?.toString() ?? 'Gift',
-        );
         // Top-of-room banner (Vinay, 2026-11-22): every gift send
         // joins the top banner queue (Lucky Bag too — same banner).
         _enqueueTopBanner(
@@ -3825,14 +3818,6 @@ class _RoomScreenState extends State<RoomScreen>
       } else {
         _playGiftEffect(gift, receiverId: receiverId, senderId: senderIdentity);
       }
-      // Gift ribbon banner (sender's VIP tier, basic for VIP0):
-      // shown with the gift display, after any video/GLB dialog.
-      _showGiftRibbon(
-        event: verifiedEvent,
-        senderName: senderName,
-        receiverName: receiverName,
-        giftName: gift['name']?.toString() ?? 'Gift',
-      );
       // Lucky win announcement (Vinay, 2026-11-22): a win on this
       // gift is announced to the room when the gift plays.
       _showLuckyWinAnnouncement(
@@ -3947,7 +3932,6 @@ class _RoomScreenState extends State<RoomScreen>
     unawaited(_disconnectGameLive());
     arrivalEffectTimer?.cancel();
     giftEffectTimer?.cancel();
-    giftRibbonTimer?.cancel();
     _topBannerTimer?.cancel();
     _roomEventsAutoSlideTimer?.cancel();
     _roomEventsPageController.dispose();
@@ -4463,24 +4447,44 @@ class _RoomScreenState extends State<RoomScreen>
     // even tried the fetch (reopen did not help either). Attempt the
     // fetch; on failure the box opens with an empty catalog and the
     // last known balance.
-    try {
-      await widget.state.refreshWallet(notify: false);
-      catalog = await widget.state.backend.giftCatalog(
-        userId: widget.state.userId,
-      );
-    } catch (_) {
-      // A network drop must not kill the Gift Box — it opens with an
-      // empty catalog and the last known balance.
-      catalog = <Map<String, dynamic>>[];
-    }
-    if (!mounted) return;
-    List<Map<String, dynamic>> fetchedMembers;
-    try {
-      fetchedMembers = widget.state.backendConnected
-          ? await widget.state.backend.roomMembers(roomId: widget.room.id)
-          : roomMembers;
-    } catch (_) {
-      fetchedMembers = roomMembers;
+    // Speed (Mr. Wrong, 2026-12-17): wallet + catalog + members ek
+    // saath parallel — pehle teeno ek ke baad ek network wait karte
+    // the, isliye Gift Box khulne me hi 2 sec+ lag jata tha.
+    List<Map<String, dynamic>> fetchedMembers = roomMembers;
+    // Wallet/members background me refresh — box unka wait nahi
+    // karta (roomMembers aur last known balance pehle se hain).
+    unawaited(() async {
+      try {
+        await widget.state.refreshWallet(notify: false);
+      } catch (_) {}
+    }());
+    unawaited(() async {
+      try {
+        if (widget.state.backendConnected) {
+          fetchedMembers =
+              await widget.state.backend.roomMembers(roomId: widget.room.id);
+        }
+      } catch (_) {}
+    }());
+    if (_giftCatalogCache.isNotEmpty) {
+      catalog = _giftCatalogCache;
+      unawaited(() async {
+        try {
+          final fresh = await widget.state.backend.giftCatalog(
+            userId: widget.state.userId,
+          );
+          if (fresh.isNotEmpty) _giftCatalogCache = fresh;
+        } catch (_) {}
+      }());
+    } else {
+      try {
+        catalog = await widget.state.backend.giftCatalog(
+          userId: widget.state.userId,
+        );
+        if (catalog.isNotEmpty) _giftCatalogCache = catalog;
+      } catch (_) {
+        catalog = <Map<String, dynamic>>[];
+      }
     }
     if (!mounted) return;
     final availableMembers =
@@ -9692,7 +9696,7 @@ class _RoomScreenState extends State<RoomScreen>
                 SwitchListTile(
                   title: const Text('Gift Banner'),
                   subtitle: const Text(
-                    'Gift ribbon banner and Lucky win announcement.',
+                    'Lucky win announcement and gift banners.',
                   ),
                   value: giftBannerEnabled,
                   onChanged: (value) {
@@ -9849,14 +9853,6 @@ class _RoomScreenState extends State<RoomScreen>
     });
   }
 
-  /// Shows the VIP gift ribbon banner for a gift event, for a few
-  /// seconds, ALONGSIDE (never instead of) the existing gift display
-  /// (emoji fly-in / video / GLB). The banner is the tier image for the
-  /// SENDER's VIP level (basic Sleek Gold for VIP0/no-VIP), with the VIP
-  /// level BIG and bold, sender -> receiver, and the gift name. The
-  /// server ribbon (gift_ribbon.url) is preferred; without it the local
-  /// mapping by sender VIP level is used. It has its own timer so it
-  /// also shows after a gift video/GLB dialog closes.
   // Top banner slide (Mr. Wrong, 2026-12-08 13:35-13:37 IST): the banner
   // slides in from the right, holds for 2s, then slides out to the
   // left. Total 2.7s (0.35s in + 2.0s hold + 0.35s out). Applies to
@@ -9918,32 +9914,6 @@ class _RoomScreenState extends State<RoomScreen>
     _topBannerTimer = Timer(const Duration(milliseconds: 3200), () {
       if (!mounted) return;
       _showNextTopBanner();
-    });
-  }
-
-  void _showGiftRibbon({
-    required Map<String, dynamic> event,
-    required String senderName,
-    required String receiverName,
-    required String giftName,
-  }) {
-    if (!mounted || !effectsEnabled || !giftBannerEnabled) return;
-    final int vipLevel = giftRibbonVipLevelFromEvent(event);
-    giftRibbonTimer?.cancel();
-    setState(() {
-      activeGiftRibbon = <String, dynamic>{
-        'vip_level': vipLevel,
-        'sender_name': senderName,
-        'receiver_name': receiverName,
-        'gift_name': giftName,
-        'ribbon_url': giftRibbonUrlFromEvent(event),
-      };
-    });
-    giftRibbonTimer = Timer(const Duration(milliseconds: 4000), () {
-      if (!mounted) return;
-      setState(() {
-        activeGiftRibbon = null;
-      });
     });
   }
 
@@ -12823,7 +12793,7 @@ class _RoomScreenState extends State<RoomScreen>
   /// the dialog is transparent too — the room shows through behind the
   /// gift, unlike the black video dialog. Plays once, then closes.
   /// Falls back to the simple effect if the SVGA cannot load.
-  /// Optimistic gift effects (2026-12-13 perf): effect + ribbon play
+  /// Optimistic gift effects (2026-12-13 perf): effect plays
   /// the moment the send starts; the server confirm runs in the
   /// background. Combo stays parallel/continuous and the 2.0x /
   /// big-gift size rule inside the effect players is unchanged.
@@ -12879,27 +12849,6 @@ class _RoomScreenState extends State<RoomScreen>
           senderId: widget.state.userId,
         );
       }
-    }
-    if (mounted) {
-      final firstReceiver = membersBySeat.values.firstWhere(
-        (member) => member['user_id']?.toString() == recipientIds.first,
-        orElse: () => <String, dynamic>{},
-      );
-      final firstReceiverName = (firstReceiver['display_name'] ??
-              firstReceiver['name'] ??
-              firstReceiver['nickname'] ??
-              (recipientIds.first == widget.state.userId
-                  ? widget.state.displayName
-                  : recipientIds.first))
-          .toString();
-      _showGiftRibbon(
-        event: <String, dynamic>{
-          'gift_name': giftName,
-        },
-        senderName: widget.state.displayName,
-        receiverName: firstReceiverName,
-        giftName: giftName,
-      );
     }
   }
 
@@ -13226,15 +13175,6 @@ class _RoomScreenState extends State<RoomScreen>
             senderId: widget.state.userId,
           );
         }
-        // Gift ribbon banner (sender's VIP tier from the send response,
-        // basic for VIP0): shown with the gift display, after any
-        // video/GLB dialog.
-        _showGiftRibbon(
-          event: result ?? <String, dynamic>{},
-          senderName: widget.state.displayName,
-          receiverName: receiverName,
-          giftName: giftName,
-        );
       }
       // Batch mode: the combo driver refreshes level + ranking once
       // for the whole press and shows one summary snackbar.
@@ -13270,13 +13210,14 @@ class _RoomScreenState extends State<RoomScreen>
   }
 
   void _hideGiftCombo() {
-    // The 5s ring is wall-clock: on a slow connection a multi-
-    // recipient combo send takes longer than 5s, and the ring firing
-    // mid-send used to null the combo state — the post-send timer
-    // restart could not resurrect the button, so the combo died after
-    // one press (Vinay, 2026-11-22). Ignore the ring while a send is
-    // running; the send restarts the ring when it lands.
-    if (!mounted || _giftComboSending) return;
+    // Repeat sahi time par ruke (Mr. Wrong, 2026-12-17): pehle send
+    // chalte time 5s ring khatam hoti to hide ignore ho jata tha aur
+    // onEnd dobara fire nahi hota tha — Repeat button bohot der tak
+    // screen par atka rehta tha. Ab ring khatam = button hide, chahe
+    // server send background me chal raha ho. Jo taps pehle se queue
+    // me hain wo drop nahi hote — loop ke paas gifts/recipients ki
+    // apni copy hai, wo poore honge; sirf naya tap nahi lagega.
+    if (!mounted) return;
     setState(() {
       _giftComboGifts = null;
       _giftComboRecipientIds = null;
@@ -13310,6 +13251,43 @@ class _RoomScreenState extends State<RoomScreen>
     // a send runs, presses queue up and run back-to-back after it.
     _giftComboQueuedPresses++;
     _startGiftComboTimer();
+    // Speed (Mr. Wrong, 2026-12-17): har combo tap par gift TURANT
+    // dikhe. Pehle dusra tap pehle press ke server confirm (2 sec+)
+    // ke baad hi dikhta tha, kyunki effect queue ke andar tha.
+    // Server send ab bhi queue me ek-ek karke jata hai (duplicate
+    // charge nahi), sirf dikhna tap ke saath hota hai.
+    final pressCost = gifts.fold<int>(
+          0,
+          (total, gift) =>
+              total + (int.tryParse(gift['coin_cost']?.toString() ?? '') ?? 0),
+        ) *
+        recipientIds.length *
+        _giftComboCount;
+    if (widget.state.backendConnected &&
+        widget.state.coins >= _giftComboPendingCost + pressCost) {
+      _giftComboPendingCost += pressCost;
+      final flyGifts = <Map<String, dynamic>>[];
+      final mediaGifts = <Map<String, dynamic>>[];
+      for (final gift in gifts) {
+        final isFlyGift =
+            (gift['video_key']?.toString().trim() ?? '').isEmpty &&
+                (gift['glb_key']?.toString().trim() ?? '').isEmpty;
+        if (isFlyGift) {
+          flyGifts.add(gift);
+        } else {
+          mediaGifts.add(gift);
+        }
+      }
+      _playOptimisticSendEffects(
+        flyGifts: flyGifts,
+        mediaGifts: mediaGifts,
+        recipientIds: recipientIds,
+        comboCount: _giftComboCount,
+        giftName: _giftComboCount > 1
+            ? '${gifts.first['name'] ?? 'Gift'} x$_giftComboCount'
+            : (gifts.first['name'] ?? 'Gift').toString(),
+      );
+    }
     // A second tap while a send is still running must not start a
     // second loop (it would send — and charge — the batch twice).
     // Queued presses run in the same loop, one at a time.
@@ -13323,10 +13301,21 @@ class _RoomScreenState extends State<RoomScreen>
       while (_giftComboQueuedPresses > 0 && mounted) {
         _giftComboQueuedPresses--;
         lastSentCopies = await _runSingleComboPress(gifts, recipientIds);
+        final doneCost = gifts.fold<int>(
+              0,
+              (total, gift) =>
+                  total +
+                  (int.tryParse(gift['coin_cost']?.toString() ?? '') ?? 0),
+            ) *
+            recipientIds.length *
+            _giftComboCount;
+        _giftComboPendingCost =
+            math.max(0, _giftComboPendingCost - doneCost);
         if (lastSentCopies == 0) {
           // Cannot send any more (no connection / not enough coins) —
           // drop the rest of the queue instead of spamming errors.
           _giftComboQueuedPresses = 0;
+          _giftComboPendingCost = 0;
           break;
         }
       }
@@ -13379,18 +13368,6 @@ class _RoomScreenState extends State<RoomScreen>
     // the centre that splits to every receiver's DP); video/GLB gifts
     // play ONE dialog per gift below (not one per recipient any more —
     // the per-recipient dialogs were the "bohot show" repeat).
-    final flyGifts = <Map<String, dynamic>>[];
-    final mediaGifts = <Map<String, dynamic>>[];
-    for (final gift in gifts) {
-      final isFlyGift =
-          (gift['video_key']?.toString().trim() ?? '').isEmpty &&
-              (gift['glb_key']?.toString().trim() ?? '').isEmpty;
-      if (isFlyGift) {
-        flyGifts.add(gift);
-      } else {
-        mediaGifts.add(gift);
-      }
-    }
     // All recipients of this press go out together — one round-trip
     // instead of one per recipient (4 users = 3-4s before).
     // Kitne bhi logo ko gift bheje, ek saath jana chahiye (Mr. Wrong,
@@ -13416,17 +13393,9 @@ class _RoomScreenState extends State<RoomScreen>
             batchTotals: batchTotals,
           ),
     ]);
-    // Effect turant har combo press par, confirm background me
-    // (2026-12-13 perf) — combo parallel/continuous hi rehta hai.
-    _playOptimisticSendEffects(
-      flyGifts: flyGifts,
-      mediaGifts: mediaGifts,
-      recipientIds: recipientIds,
-      comboCount: _giftComboCount,
-      giftName: _giftComboCount > 1
-          ? '${gifts.first['name'] ?? 'Gift'} x$_giftComboCount'
-          : (gifts.first['name'] ?? 'Gift').toString(),
-    );
+    // Effect har tap par turant _sendGiftCombo me dikhta hai
+    // (2026-12-17 speed fix) — yahan dobara nahi, warna ek tap par
+    // gift do baar restart hota.
     final results = await resultsFuture;
     if (!mounted) return 0;
     final sentCopies =
@@ -13446,7 +13415,11 @@ class _RoomScreenState extends State<RoomScreen>
     unawaited(widget.state.refreshIdLevel(notify: false));
     // Count climbs live the moment the press lands.
     setState(() => _giftComboTotal += sentCopies);
-    _startGiftComboTimer();
+    // Repeat sahi time par ruke (2026-12-17): send complete hone par
+    // 5s ring RESTART nahi hogi. Pehle har queued press ke land hone
+    // par ring phir se 5s chalti thi, isliye last tap ke baad bhi
+    // button bohot der tak screen par rehta tha. Ring sirf tap se
+    // chalegi; queue wale taps phir bhi poore honge.
     // Big live send count (video-style): the running total shows as a
     // big number in the screen centre (30 -> "30", 50 -> "50").
     _flashLiveSendCount();
@@ -15743,36 +15716,8 @@ class _RoomScreenState extends State<RoomScreen>
                 ],
               ),
             ),
-          if (activeGiftRibbon != null && effectsEnabled && giftBannerEnabled)
-            Positioned(
-              // Gift ribbon banner (sender's VIP tier): full-width
-              // banner with the VIP level BIG and bold, sender ->
-              // receiver, and the gift name. An addition to the gift
-              // effect bar below — never a replacement for it.
-              left: 12,
-              right: 12,
-              bottom: 220,
-              child: IgnorePointer(
-                child: GiftRibbonBanner(
-                  key: const Key('room-gift-ribbon'),
-                  vipLevel: int.tryParse(
-                        activeGiftRibbon?['vip_level']?.toString() ?? '',
-                      ) ??
-                      0,
-                  senderName: activeGiftRibbon?['sender_name']?.toString() ??
-                      'User',
-                  receiverName:
-                      activeGiftRibbon?['receiver_name']?.toString() ??
-                          'User',
-                  giftName:
-                      activeGiftRibbon?['gift_name']?.toString() ?? 'Gift',
-                  ribbonUrl:
-                      activeGiftRibbon?['ribbon_url']?.toString(),
-                ),
-              ),
-            ),
           // Lucky send strip (video-style, Vinay 2026-12-08): bright
-          // blue strip above the gift ribbon — sender + "All mics",
+          // blue strip — sender + "All mics",
           // gift + big ×N, red-gold "+coins" + receive (dismiss).
           if (_luckySendStrip != null && effectsEnabled && giftBannerEnabled)
             Positioned(
