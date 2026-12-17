@@ -287,7 +287,7 @@ jobs:
 
           # ABI-split APKs only (no universal): the arm64-v8a split is the
           # main direct-download APK, armeabi-v7a stays for older phones.
-          flutter build apk --split-per-abi --target-platform android-arm,android-arm64 "${BUILD_ARGS[@]}"
+          flutter build apk --split-per-abi --target-platform android-arm,android-arm64,android-x64 "${BUILD_ARGS[@]}"
 
           # Play Store bundle: Google Play generates device-specific APK splits.
           flutter build appbundle "${BUILD_ARGS[@]}"
@@ -363,6 +363,7 @@ jobs:
             apps/mobile/build/app/outputs/flutter-apk/app-debug.apk
             apps/mobile/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
             apps/mobile/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+            apps/mobile/build/app/outputs/flutter-apk/app-x86_64-release.apk
             apps/mobile/build/app/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           retention-days: 14
