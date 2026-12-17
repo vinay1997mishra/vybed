@@ -1217,11 +1217,10 @@ class _RoomScreenState extends State<RoomScreen>
         'game' => TopBannerKind.game,
         _ => TopBannerKind.event,
       };
-      // Lucky wins from the global feed (Mr. Wrong, 2026-12-08): the
-      // feed text carries the win; parse it, derive the total send
-      // value (win / multiplier), and show the banner only when the
-      // total is 400,000+. A 77 combo cannot show from the feed (no
-      // count field). Same-room Lucky wins are not tappable.
+      // Lucky wins from the global feed (Mr. Wrong, 2026-12-18):
+      // 100x ya usse upar ki jeet ka banner SABHI rooms me chalega,
+      // jis room me jeet hui wahan bhi. 100x se neeche bada banner
+      // nahi. Same-room Lucky wins are not tappable.
       if (kind == 'lucky') {
         final parsed = _parseGlobalLuckyBannerText(text);
         if (parsed == null) continue;
@@ -1229,7 +1228,7 @@ class _RoomScreenState extends State<RoomScreen>
         final multiplier = parsed['multiplier'] as int? ?? 0;
         if (winCoins <= 0 || multiplier <= 0) continue;
         final totalCost = winCoins ~/ multiplier;
-        if (totalCost < 400000) continue;
+        if (multiplier < 100) continue;
         _enqueueTopBanner(
           text: text,
           roomId: roomId == widget.room.id ? null : roomId,
@@ -10184,16 +10183,15 @@ class _RoomScreenState extends State<RoomScreen>
     if (winCoins <= 0) return;
     final multiplier =
         int.tryParse(event['lucky_multiplier']?.toString() ?? '') ?? 0;
-    // Jeevant gate (Mr. Wrong, 2026-12-17): 1x-5x par bada orb /
-    // banner nahi, sirf counting strip + chat card. Win orb, top
-    // banner, rain and packages only above 5x (banner also keeps the
-    // old 77-combo / 400,000 gate).
+    // Jeevant gate (Mr. Wrong, 2026-12-17/18): 1x-5x par bada orb /
+    // banner nahi, sirf counting strip + chat card. Win orb above
+    // 5x; top banner + rain + packages sirf 100x ya usse upar,
+    // aur wo banner global feed se sabhi rooms me bhi chalta hai.
     final totalCost =
         int.tryParse(event['coin_cost']?.toString() ?? '') ?? 0;
     final comboCount =
         int.tryParse(event['count']?.toString() ?? '') ?? 1;
-    final passesBannerGate =
-        multiplier > 5 && (comboCount == 77 || totalCost >= 400000);
+    final passesBannerGate = multiplier >= 100;
     _updateJeevantWin(
       multiplier: multiplier,
       winCoins: winCoins,
@@ -10291,7 +10289,7 @@ class _RoomScreenState extends State<RoomScreen>
 
   /// The sender's own Lucky win celebration (Mr. Wrong, 2026-12-17):
   /// win orb only above 5x; rain, packages and the own-win top banner
-  /// only above 5x and on the old gate (77 combo or total >= 400,000).
+  /// sirf 100x ya usse upar (2026-12-18, global banner niyam).
   /// The counting strip is registered at tap time by the caller.
   void _showOwnLuckyWinCelebration({
     required int winCoins,
@@ -10306,7 +10304,7 @@ class _RoomScreenState extends State<RoomScreen>
     _updateJeevantWin(multiplier: multiplier, winCoins: winCoins);
     _showWinOrb(winCoins: winCoins, multiplier: multiplier);
     if (multiplier <= 5) return;
-    if (comboCount != 77 && totalCost < 400000) return;
+    if (multiplier < 100) return;
     _triggerGoldCoinRain();
     _triggerLuckyPackagesBanner();
     // Own-win top banner (sender = me). Shared win identity: if this
