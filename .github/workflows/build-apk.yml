@@ -310,7 +310,6 @@ jobs:
           for file in \
             apps/mobile/build/app/outputs/flutter-apk/app-x86_64-release.apk \
             apps/mobile/build/app/outputs/flutter-apk/app-x86_64-release.apk \
-            apps/mobile/build/app/outputs/bundle/release/app-release.aab; do
             test -f "$file"
             size="$(du -h "$file" | cut -f1)"
             echo "| $(basename "$file") | $size |" >> "$GITHUB_STEP_SUMMARY"
@@ -362,7 +361,6 @@ jobs:
             apps/mobile/build/app/outputs/flutter-apk/app-debug.apk
             apps/mobile/build/app/outputs/flutter-apk/app-x86_64-release.apk
             apps/mobile/build/app/outputs/flutter-apk/app-x86_64-release.apk
-            apps/mobile/build/app/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           retention-days: 14
 
@@ -394,7 +392,6 @@ jobs:
           # an incomplete set.
           if [ -n "${ANDROID_KEYSTORE_PATH:-}" ]; then
             out="apps/mobile/build/app/outputs/flutter-apk"
-            bundle="apps/mobile/build/app/outputs/bundle/release/app-release.aab"
             test -f "$out/app-x86_64-release.apk"
             test -f "$out/app-x86_64-release.apk"
             test -f "$bundle"
