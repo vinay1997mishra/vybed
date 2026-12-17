@@ -1,0 +1,37 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  final room = File('lib/screens/room_screen.dart').readAsStringSync();
+  final jeevant = File('lib/screens/gift_jeevant.dart').readAsStringSync();
+
+  test('jeevant gift bada, gold border nahi, fallback hai', () {
+    expect(room, contains('size.width * .62'));
+    expect(room, contains('size.width * .55'));
+    expect(room, contains('JeevantGiftFallback'));
+    expect(room, contains('final fullAnimation = svgaKey.isNotEmpty;'));
+    expect(room, isNot(contains('seatDiameter * (isBigGift')));
+    expect(jeevant, contains('JeevantRain'));
+    expect(jeevant, contains('JeevantCountingStrip'));
+    expect(jeevant, contains('JeevantChatWinCard'));
+  });
+
+  test('gola + blue strip gaya, counting strip milestone ke saath', () {
+    expect(room, isNot(contains('_showCountBubble')));
+    expect(room, isNot(contains('_luckySendStrip')));
+    expect(room, isNot(contains("'receive'")));
+    expect(jeevant, contains('milestones'));
+    expect(jeevant, contains(r"'+$coins'"));
+    expect(room, contains('_registerJeevantEffect'));
+    expect(room, contains('_rollbackJeevantEffect'));
+  });
+
+  test('win orb sirf 5x upar, parallel gift, lucky 20 percent', () {
+    expect(room, contains('multiplier <= 5'));
+    expect(room, isNot(contains('_giftPlaybackQueue')));
+    expect(room, contains('while (_jeevantEffects.length > 4)'));
+    expect(room, contains('(jeevantCost * 20) ~/ 100'));
+    expect(room, contains('_jeevantChatGiftCard'));
+  });
+}

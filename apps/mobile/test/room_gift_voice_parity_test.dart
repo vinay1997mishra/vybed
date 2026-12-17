@@ -88,7 +88,7 @@ void main() {
     expect(source, contains('unawaited(_loadRoomGiftEvents())'));
     expect(source, contains('event[\'sender_user_id\']?.toString() == widget.state.userId'));
     expect(source, contains('_seenGiftEventIds.add(eventId)'));
-    expect(source, contains('_giftPlaybackQueue'));
+    expect(source, isNot(contains('_giftPlaybackQueue'))); // jeevant parallel, no queue
     expect(source, contains('senderName: senderName'));
     expect(source, contains('required String videoKey'));
   });

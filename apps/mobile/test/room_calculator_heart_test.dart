@@ -33,14 +33,14 @@ void main() {
     expect(room, contains('// No black strip under the name.'));
   });
 
-  test('purple patti nahi, blue counting upar sirf number 3 sec', () {
+  test('counting gola nahi, seat heart + chhoti counting strip', () {
+    // Jeevant (Mr. Wrong, 2026-12-17): bada neela gola gaya.
     expect(room, isNot(contains('room-gift-effect')));
-    expect(room, contains('// Counting blue par.'));
-    expect(room, contains('top: 90,'));
-    expect(room, contains('_liveSendCountTimer = Timer(const Duration(seconds: 4)'));
-    expect(room, contains('_showCountBubble(newTotal);'));
-    expect(room, contains('room-live-count-bubble'));
-    expect(room, contains('shape: BoxShape.circle'));
+    expect(room, contains('// Counting blue par, saaf contrast.'));
+    expect(room, isNot(contains('_showCountBubble')));
+    expect(room, isNot(contains('room-live-count-bubble')));
+    expect(room, contains('_jeevantEffects'));
+    expect(room, contains('JeevantCountingStrip'));
   });
 
   test('coin_cost total hai, count se dobara multiply nahi', () {
