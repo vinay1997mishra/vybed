@@ -10189,8 +10189,6 @@ class _RoomScreenState extends State<RoomScreen>
     // aur wo banner global feed se sabhi rooms me bhi chalta hai.
     final totalCost =
         int.tryParse(event['coin_cost']?.toString() ?? '') ?? 0;
-    final comboCount =
-        int.tryParse(event['count']?.toString() ?? '') ?? 1;
     final passesBannerGate = multiplier >= 100;
     _updateJeevantWin(
       multiplier: multiplier,
