@@ -24,7 +24,7 @@ void main() {
     expect('_recordCharmForGiftEvent('.allMatches(room).length, 4);
     expect(room, contains('_recordCharmForGiftEvent(event);'));
     expect(room, contains('_recordCharmForGiftEvent(verified);'));
-    expect(room, contains('if (_seenGiftEventIds.add(committedEventId))'));
+    expect(room, contains('if (_seenGiftEventIds.add(committedEventId) && !charmCounted)'));
   });
 
   test('niche black patti notification nahi hai', () {

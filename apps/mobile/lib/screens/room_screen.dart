@@ -2386,6 +2386,48 @@ class _RoomScreenState extends State<RoomScreen>
     _showCountBubble(newTotal);
   }
 
+  int _charmValueForGift(Map<String, dynamic> gift, int comboCount) {
+    final total =
+        (int.tryParse(gift['coin_cost']?.toString() ?? '') ?? 0) * comboCount;
+    final category =
+        (gift['category'] ?? gift['gift_category'] ?? gift['type'] ?? '')
+            .toString()
+            .toLowerCase();
+    return category == 'lucky' ? total ~/ 5 : total;
+  }
+
+  /// Counting turant (Mr. Wrong, 2026-12-17: "gift ki counting
+  /// bohot slow chal rahi hai"): tap ke saath hi seat heart aur
+  /// gola bubble badh jata hai, server confirm ka wait nahi.
+  /// Server confirm par dobara count nahi hota (charmCounted),
+  /// aur send fail ho to rollback ho jata hai — duplicate ya
+  /// galat count nahi.
+  void _recordOptimisticCharm(
+    List<Map<String, dynamic>> gifts,
+    List<String> recipientIds,
+    int comboCount,
+  ) {
+    for (final gift in gifts) {
+      for (final id in recipientIds) {
+        _recordCharm(id, _charmValueForGift(gift, comboCount));
+      }
+    }
+  }
+
+  void _rollbackOptimisticCharm(
+    Map<String, dynamic> gift,
+    String receiverId,
+    int comboCount,
+  ) {
+    if (!charmCounterEnabled) return;
+    final value = _charmValueForGift(gift, comboCount);
+    if (value <= 0 || !mounted) return;
+    setState(() {
+      final next = (charmCountsByUserId[receiverId] ?? 0) - value;
+      charmCountsByUserId[receiverId] = next < 0 ? 0 : next;
+    });
+  }
+
   void _showCountBubble(int number) {
     if (!mounted) return;
     _liveSendCountTimer?.cancel();
@@ -5341,9 +5383,11 @@ class _RoomScreenState extends State<RoomScreen>
             silent: true,
             batchMode: true,
             batchTotals: batchTotals,
+            charmCounted: true,
           ),
     ]);
-    // Effect turant, server confirm background me (2026-12-13 perf).
+    // Counting + effect turant, server confirm background me.
+    _recordOptimisticCharm(selectedGifts, recipientIds, comboCount);
     _playOptimisticSendEffects(
       flyGifts: flyGifts,
       mediaGifts: mediaGifts,
@@ -5355,6 +5399,15 @@ class _RoomScreenState extends State<RoomScreen>
     );
     final results = await resultsFuture;
     if (!mounted) return;
+    var pairIndex = 0;
+    for (final gift in selectedGifts) {
+      for (final id in recipientIds) {
+        if (pairIndex < results.length && !results[pairIndex]) {
+          _rollbackOptimisticCharm(gift, id, comboCount);
+        }
+        pairIndex++;
+      }
+    }
     final sentCopies =
         results.where((sent) => sent).length * comboCount;
     if (sentCopies <= 0) {
@@ -10561,7 +10614,17 @@ class _RoomScreenState extends State<RoomScreen>
               origin.dx * (1 - flight),
               origin.dy * (1 - flight) - rise,
             ),
-            child: Transform.scale(
+            child: Transform(
+              // Bada 3D look (Mr. Wrong, 2026-12-17): halka
+              // perspective tilt, gift centre me 3D jaisa ghumta
+              // hua lage, seat tak jaate hue seedha ho jaye.
+              // Design same hai, sirf dikhna 3D hai.
+              alignment: Alignment.center,
+              transform: Matrix4.identity()
+                ..setEntry(3, 2, 0.0012)
+                ..rotateY((1 - flight) * 0.45 * math.sin(value * math.pi))
+                ..rotateX((1 - flight) * -0.12),
+              child: Transform.scale(
               scale: scale,
               child: Opacity(
                 opacity: fade,
@@ -10576,8 +10639,8 @@ class _RoomScreenState extends State<RoomScreen>
                     boxShadow: const <BoxShadow>[
                       BoxShadow(
                         color: Color(0x99FFD45A),
-                        blurRadius: 14,
-                        spreadRadius: 2,
+                        blurRadius: 22,
+                        spreadRadius: 4,
                       ),
                     ],
                   ),
@@ -10586,15 +10649,16 @@ class _RoomScreenState extends State<RoomScreen>
                           // Dragon: BIG in the centre (85% of screen
                           // width), looping so the wings keep flapping
                           // while it flies to the DP. Other gifts: big
-                          // gifts (total > 200,000) show at 2.0x
-                          // (0.62 -> 1.24, 0.744 -> 1.488, Mr. Wrong
-                          // 2026-12-08); smaller gifts at 1.0x.
+                          // gifts (total > 200,000) show bigger than
+                          // smaller gifts. Bada gift (Mr. Wrong,
+                          // 2026-12-17: "Gift ko bada kar"): SVGA
+                          // chhota 1.32x, bada 2.4x seat.
                           width: isDragon
                               ? MediaQuery.of(context).size.width * .85
-                              : seatDiameter * (isBigGift ? 1.488 : 0.744),
+                              : seatDiameter * (isBigGift ? 2.4 : 1.32),
                           height: isDragon
                               ? MediaQuery.of(context).size.width * .85
-                              : seatDiameter * (isBigGift ? 1.488 : 0.744),
+                              : seatDiameter * (isBigGift ? 2.4 : 1.32),
                           child: SVGAEasyPlayer(
                             resUrl: widget.state.backend.fileUrl(svgaKey),
                             loops: isDragon,
@@ -10602,12 +10666,12 @@ class _RoomScreenState extends State<RoomScreen>
                         )
                       : assetKey.isNotEmpty
                           ? SizedBox(
-                              // Bada + saaf (2026-12-14 raat): pehle
-                              // 0.62x seat (~35dp) itna chhota tha ki
-                              // gift dikhta hi nahi tha. Ab chhota
-                              // gift 1.24x, bada gift 1.86x seat.
-                              width: seatDiameter * (isBigGift ? 1.86 : 1.24),
-                              height: seatDiameter * (isBigGift ? 1.86 : 1.24),
+                              // Bada + saaf (Mr. Wrong, 2026-12-17:
+                              // "Gift ko bada kar"): chhota gift
+                              // 2.2x seat (~125dp), bada gift 3.0x
+                              // seat. Design same, sirf size bada.
+                              width: seatDiameter * (isBigGift ? 3.0 : 2.2),
+                              height: seatDiameter * (isBigGift ? 3.0 : 2.2),
                               child: GiftMediaPreview(
                                 backend: widget.state.backend,
                                 videoKey: videoKey,
@@ -10620,6 +10684,7 @@ class _RoomScreenState extends State<RoomScreen>
                             )
                           : const SizedBox.shrink(),
                 ),
+              ),
               ),
             ),
           );
@@ -12916,8 +12981,8 @@ class _RoomScreenState extends State<RoomScreen>
                     if (svgaAssetKey.isNotEmpty)
                       Center(
                         child: SizedBox(
-                          width: 180,
-                          height: 180,
+                          width: 280,
+                          height: 280,
                           child: GiftMediaPreview(
                             backend: widget.state.backend,
                             videoKey: '',
@@ -13025,6 +13090,7 @@ class _RoomScreenState extends State<RoomScreen>
     // Batch totals (combo only): each landed send appends the actual
     // charged total here, so the driver can show one true summary.
     List<int>? batchTotals,
+    bool charmCounted = false,
   }) async {
     final giftId = gift['id']?.toString() ?? '';
     final giftCost = int.tryParse(gift['coin_cost']?.toString() ?? '') ?? 0;
@@ -13095,7 +13161,7 @@ class _RoomScreenState extends State<RoomScreen>
       if (committedEventId.isNotEmpty) {
         // Own send marks the event seen, so the poll path will skip
         // it; calculate the receiver's seat heart here exactly once.
-        if (_seenGiftEventIds.add(committedEventId)) {
+        if (_seenGiftEventIds.add(committedEventId) && !charmCounted) {
           _recordCharmForGiftEvent(<String, dynamic>{
             'receiver_user_id': receiverId,
             'coin_cost': sentTotal,
@@ -13297,6 +13363,12 @@ class _RoomScreenState extends State<RoomScreen>
             ? '${gifts.first['name'] ?? 'Gift'} x$_giftComboCount'
             : (gifts.first['name'] ?? 'Gift').toString(),
       );
+      // Har tap par counting turant (2026-12-17): seat heart,
+      // gola bubble aur xN count tap ke saath badhte hain.
+      _recordOptimisticCharm(gifts, recipientIds, _giftComboCount);
+      setState(() {
+        _giftComboTotal += gifts.length * recipientIds.length * _giftComboCount;
+      });
     }
     // A second tap while a send is still running must not start a
     // second loop (it would send — and charge — the batch twice).
@@ -13401,6 +13473,7 @@ class _RoomScreenState extends State<RoomScreen>
             silent: true,
             batchMode: true,
             batchTotals: batchTotals,
+            charmCounted: true,
           ),
     ]);
     // Effect har tap par turant _sendGiftCombo me dikhta hai
@@ -13408,6 +13481,23 @@ class _RoomScreenState extends State<RoomScreen>
     // gift do baar restart hota.
     final results = await resultsFuture;
     if (!mounted) return 0;
+    var pairIndex = 0;
+    var failedPairs = 0;
+    for (final gift in gifts) {
+      for (final id in recipientIds) {
+        if (pairIndex < results.length && !results[pairIndex]) {
+          failedPairs++;
+          _rollbackOptimisticCharm(gift, id, _giftComboCount);
+        }
+        pairIndex++;
+      }
+    }
+    if (failedPairs > 0 && mounted) {
+      setState(() {
+        _giftComboTotal =
+            math.max(0, _giftComboTotal - failedPairs * _giftComboCount);
+      });
+    }
     final sentCopies =
         results.where((sent) => sent).length * _giftComboCount;
     if (sentCopies <= 0) {
@@ -13423,8 +13513,8 @@ class _RoomScreenState extends State<RoomScreen>
     unawaited(widget.state.refreshWallet());
     unawaited(_loadRoomGiftRanking());
     unawaited(widget.state.refreshIdLevel(notify: false));
-    // Count climbs live the moment the press lands.
-    setState(() => _giftComboTotal += sentCopies);
+    // xN count tap par hi badh gaya tha (optimistic) — yahan
+    // dobara nahi, warna double count hoga.
     // Repeat sahi time par ruke (2026-12-17): send complete hone par
     // 5s ring RESTART nahi hogi. Pehle har queued press ke land hone
     // par ring phir se 5s chalti thi, isliye last tap ke baad bhi
