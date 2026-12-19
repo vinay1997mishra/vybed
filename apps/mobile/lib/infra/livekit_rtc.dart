@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:livekit_client/livekit_client.dart';
 
 import 'backend_http.dart';
+import 'crash_reporter.dart';
 import 'realtime.dart';
 
 /// LiveKit RTC adapter — the only voice engine in the app.
@@ -149,6 +150,11 @@ class LiveKitRtcAdapter implements RtcAdapter {
       _scheduleRenewal(credentials['expires_at']);
     } catch (_) {
       _state = RtcConnectionState.failed;
+      unawaited(CrashReporter.reportProblem(
+        type: 'voice_join_fail',
+        route: '/room',
+        roomId: roomId,
+      ));
       await _destroyRoom();
       rethrow;
     }
@@ -165,6 +171,19 @@ class LiveKitRtcAdapter implements RtcAdapter {
     _room = room;
     room.addListener(_onRoomChanged);
     _roomEvents = room.createListener();
+    _roomEvents!.on<RoomDisconnectedEvent>((_) {
+      // Khud leave/refresh par _destroyRoom pehle _room null kar deta
+      // hai, isliye ye sirf asal awaaz tootne par chalega.
+      if (_disposed || !identical(_room, room)) return;
+      if (_state != RtcConnectionState.joined) return;
+      _state = RtcConnectionState.failed;
+      unawaited(CrashReporter.reportProblem(
+        type: 'voice_break',
+        route: '/room',
+        roomId: _lastRoomId,
+      ));
+      _notifyMediaChanged();
+    });
     _roomEvents!.on<DataReceivedEvent>((event) {
       if (event.topic != 'gift') return;
       try {
@@ -189,6 +208,17 @@ class LiveKitRtcAdapter implements RtcAdapter {
       roomOptions: const RoomOptions(
         adaptiveStream: true,
         dynacast: true,
+        // Background noise (Mr. Wrong, 2026-12-19): shor hatana,
+        // goonj band, awaaz barabar aur typing ka shor — sab pakka
+        // on, SDK ke bharose chhoda nahi. Phone par jo hissa chale
+        // wahi lagega, baki chup chaap chhod diya jata hai.
+        defaultAudioCaptureOptions: AudioCaptureOptions(
+          noiseSuppression: true,
+          echoCancellation: true,
+          autoGainControl: true,
+          voiceIsolation: true,
+          typingNoiseDetection: true,
+        ),
       ),
     );
     _state = RtcConnectionState.joined;
@@ -334,6 +364,11 @@ class LiveKitRtcAdapter implements RtcAdapter {
       try {
         await _publishMic(true);
       } catch (_) {
+        unawaited(CrashReporter.reportProblem(
+          type: 'mic_fail',
+          route: '/room',
+          roomId: _lastRoomId,
+        ));
         throw StateError('Mic could not turn on. Try again.');
       }
     }

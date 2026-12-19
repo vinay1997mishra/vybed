@@ -8,6 +8,92 @@ import 'package:video_player/video_player.dart';
 import '../infra/backend_api.dart';
 import '../infra/gift_media_cache.dart';
 
+/// Bundled Lucky gifts (Mr. Wrong, 2026-12-18): aam Lucky gift app
+/// ke andar hi rakhe hain taaki gift turant dikhe, server se aane ka
+/// wait na ho. Bade Normal gift server se hi aate hain, aur server
+/// par naya Lucky gift aaye to wo bhi network se dikhega — bundled
+/// sirf pehchane hue purane Lucky gift hain, design wahi hai.
+const Set<String> bundledLuckyGiftIds = <String>{
+    'glass-autumn-leaf',
+    'glass-balloon',
+    'glass-bee',
+    'glass-butterfly',
+    'glass-car',
+    'glass-castle',
+    'glass-cat',
+    'glass-cherry',
+    'glass-cloud',
+    'glass-coral',
+    'glass-crab',
+    'glass-crown',
+    'glass-crystal-ball',
+    'glass-cupcake',
+    'glass-deer',
+    'glass-diamond',
+    'glass-dog',
+    'glass-dolphin',
+    'glass-dragon',
+    'glass-elephant',
+    'glass-fireworks',
+    'glass-fox',
+    'glass-frog',
+    'glass-golden-key',
+    'glass-guitar',
+    'glass-heart',
+    'glass-horse',
+    'glass-hot-air-balloon',
+    'glass-ice-cream',
+    'glass-jellyfish',
+    'glass-koala',
+    'glass-lightning',
+    'glass-lion',
+    'glass-lotus',
+    'glass-magic-wand',
+    'glass-mango',
+    'glass-moon',
+    'glass-mushroom',
+    'glass-music-note',
+    'glass-octopus',
+    'glass-owl',
+    'glass-panda',
+    'glass-peacock',
+    'glass-penguin',
+    'glass-phoenix',
+    'glass-pot',
+    'glass-rabbit',
+    'glass-rainbow',
+    'glass-rocket',
+    'glass-rose',
+    'glass-seahorse',
+    'glass-snowflake',
+    'glass-snowman',
+    'glass-star',
+    'glass-starfish',
+    'glass-strawberry',
+    'glass-sun',
+    'glass-sunflower',
+    'glass-swan',
+    'glass-tiger',
+    'glass-treasure-chest',
+    'glass-tulip',
+    'glass-turtle',
+    'glass-unicorn',
+    'glass-whale',
+};
+
+/// Bundled asset path for a Lucky gift image key, or '' when this
+/// gift is not bundled (server se aayega).
+String bundledLuckyAssetForKey(String assetKey) {
+  final key = assetKey.trim();
+  if (!key.startsWith('gifts/glass/')) return '';
+  final file = key.substring('gifts/glass/'.length);
+  final dot = file.lastIndexOf('.');
+  if (dot <= 0) return '';
+  final id = 'glass-${file.substring(0, dot)}';
+  if (!bundledLuckyGiftIds.contains(id)) return '';
+  return 'assets/gifts/lucky/$id.webp';
+}
+
 class GiftMediaPreview extends StatefulWidget {
   const GiftMediaPreview({
     super.key,
@@ -184,7 +270,9 @@ class _GiftMediaPreviewState extends State<GiftMediaPreview> {
     // Bundled image wins: it renders with no network at all, so the gift
     // never shows a flat emoji when the catalog call fails (Vinay,
     // 2026-11-23: paint ek dum hata de — the Magic Lamp is always gold).
-    final localAsset = widget.localAsset.trim();
+    final localAsset = widget.localAsset.trim().isNotEmpty
+        ? widget.localAsset.trim()
+        : bundledLuckyAssetForKey(widget.assetKey);
     if (localAsset.isNotEmpty) {
       return Image.asset(localAsset, fit: widget.fit);
     }

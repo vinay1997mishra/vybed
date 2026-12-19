@@ -20,6 +20,7 @@ class _FakeReportBackend extends BackendApi {
 
   final List<Map<String, dynamic>> submitCalls = [];
   final List<Map<String, dynamic>> crashCalls = [];
+  final List<Map<String, dynamic>> problemCalls = [];
 
   @override
   Future<List<Map<String, dynamic>>> feedbackHistory({
@@ -62,6 +63,31 @@ class _FakeReportBackend extends BackendApi {
       'route': route,
       'device_info': deviceInfo,
       'app_version': appVersion,
+    });
+    return true;
+  }
+
+  @override
+  Future<bool> submitProblemReport({
+    required String userId,
+    required String type,
+    String route = '',
+    int? durationMs,
+    String errorCode = '',
+    String giftId = '',
+    String roomId = '',
+    String message = '',
+    String deviceInfo = '',
+    String appVersion = '',
+  }) async {
+    problemCalls.add(<String, dynamic>{
+      'user_id': userId,
+      'type': type,
+      'route': route,
+      'duration_ms': durationMs,
+      'error_code': errorCode,
+      'gift_id': giftId,
+      'room_id': roomId,
     });
     return true;
   }
@@ -213,6 +239,50 @@ void main() {
       userId: () => 'user-1',
     );
     expect(await CrashReporter.report('boom'), isFalse);
+    CrashReporter.resetForTest();
+  });
+
+  test('ghost2 problem report sends once and dedupes repeats', () async {
+    final backend = _FakeReportBackend();
+    CrashReporter.resetForTest();
+    CrashReporter.configure(backend: backend, userId: () => 'user-1');
+    expect(
+      await CrashReporter.reportProblem(
+        type: 'gift_stuck',
+        route: '/api/gifts/send',
+        durationMs: 12000,
+        giftId: 'g1',
+        roomId: 'r1',
+      ),
+      isTrue,
+    );
+    expect(backend.problemCalls.length, 1);
+    expect(backend.problemCalls.first['type'], 'gift_stuck');
+    expect(
+      await CrashReporter.reportProblem(
+        type: 'gift_stuck',
+        route: '/api/gifts/send',
+        durationMs: 13000,
+        giftId: 'g1',
+        roomId: 'r1',
+      ),
+      isFalse,
+    );
+    expect(backend.problemCalls.length, 1);
+    expect(
+      BackendApi.problemRoute('/api/rooms/1234567890123456789012345/poll?x=1'),
+      '/api/rooms/:id/poll',
+    );
+    // Background noise pakka on + awaaz problem hooks (2026-12-19).
+    final adapter = File('lib/infra/livekit_rtc.dart').readAsStringSync();
+    expect(adapter, contains('noiseSuppression: true'));
+    expect(adapter, contains('echoCancellation: true'));
+    expect(adapter, contains('autoGainControl: true'));
+    expect(adapter, contains('voiceIsolation: true'));
+    expect(adapter, contains('typingNoiseDetection: true'));
+    expect(adapter, contains("'voice_break'"));
+    expect(adapter, contains("'voice_join_fail'"));
+    expect(adapter, contains("'mic_fail'"));
     CrashReporter.resetForTest();
   });
 }

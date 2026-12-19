@@ -91,7 +91,9 @@ void main() {
     // recipients in parallel inside _runSingleComboPress.
     expect(source, contains('Future<void> _sendGiftCombo() async {'));
     expect(source, contains('_giftComboQueuedPresses++;'));
-    expect(source, contains('while (_giftComboQueuedPresses > 0 && mounted) {'));
+    // Parallel presses (2026-12-18): 100 gift 30 sec me, queue
+    // ek-ek karke server ka wait nahi karti.
+    expect(source, contains('inFlight.length < 6'));
     expect(source, contains('Future<int> _runSingleComboPress('));
     expect(
       source,
