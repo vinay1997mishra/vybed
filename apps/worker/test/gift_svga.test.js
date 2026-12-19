@@ -43,15 +43,19 @@ test("SVGA gift: app plays SVGA full-screen for any gift with svga_key", () => {
   assert.match(roomScreen, /bool _isBigGift\(Map<String, dynamic> gift\)/);
 });
 
-test("SVGA gift: small gifts pause at the screen centre before flying", () => {
-  // The seat impact effect holds the gift at the centre first (hold
-  // phase), then flies it to the receiver's DP. Dragons hold longer
-  // (2s of 3s); other gifts hold 45% of the tween.
+test("Lucky gift: niche se turant seat DP, hold nahi, 1/4 size, parda nahi", () => {
+  // Mr. Wrong final 2026-12-19: Lucky gift send karte hi turant
+  // niche se seat DP ki taraf, beech me rukna nahi (hold 0), normal
+  // size chaudai karib 1/4, peeche background/yellow parda bilkul
+  // nahi permanent remove. Bada Normal centre hold rakhta hai.
   const start = roomScreen.indexOf("Widget _buildSeatGiftImpactEffect(");
   assert.ok(start >= 0);
   const body = roomScreen.slice(start, start + 9000);
-  assert.match(body, /final holdEnd = isDragon \? 0\.67 : 0\.55;/);
+  assert.match(body, /final holdEnd = isDragon \? 0\.67 : isLuckyGift \? 0\.0 : 0\.55;/);
   assert.match(body, /final flight = value < holdEnd/);
+  assert.match(body, /MediaQuery\.sizeOf\(context\)\.height \* \.30/);
+  assert.match(body, /\(isLuckyGift \? \.25 : \.62\)/);
+  assert.doesNotMatch(roomScreen, /0x66FFD45A/);
 });
 
 test("Dragon gift: centre of the screen, wings flapping 2-3s, then to the DP", () => {
@@ -77,11 +81,11 @@ test("Dragon gift: centre of the screen, wings flapping 2-3s, then to the DP", (
   const start = roomScreen.indexOf("Widget _buildSeatGiftImpactEffect(");
   assert.ok(start >= 0);
   const body = roomScreen.slice(start, start + 9000);
-  assert.match(body, /duration: Duration\(milliseconds: isDragon \? 3000 : 2200\)/);
-  assert.match(body, /MediaQuery\.of\(context\)\.size\.width \* \.85/);
+  assert.match(body, /milliseconds: isDragon \? 3000 : isLuckyGift \? 1100 : 2200/);
+  assert.match(body, /\(isDragon \? \.85 : isLuckyGift \? \.25 : \.62\)/);
   assert.match(body, /loops: isDragon,/);
-  assert.match(body, /\(isDragon \? 1\.0 - flight \* 0\.8 : 1\.0\)/);
-  assert.match(roomScreen, /Duration\(milliseconds: dragonEffect \? 3400 : 2600\)/);
+  assert.match(body, /isDragon\s+\? 1\.0 - flight \* 0\.8/);
+  assert.match(roomScreen, /milliseconds: dragonEffect \? 3400 : luckyEffect \? 1300 : 2600/);
 });
 
 test("Gift jeevant: har gift bada, SVGA har price par", () => {
