@@ -10060,10 +10060,13 @@ class _RoomScreenState extends State<RoomScreen>
     // centre for 2 seconds, then 1 second to the receiver's DP —
     // the effect lives 3.2s in total, not 2.2s.
     final dragonEffect = _isDragonGift(gift);
+    final luckyEffect = _isLuckyGift(gift) && !dragonEffect;
     void armTimer(Map<String, dynamic> entry) {
       (entry['timer'] as Timer?)?.cancel();
-      entry['timer'] =
-          Timer(Duration(milliseconds: dragonEffect ? 3400 : 2600), () {
+      entry['timer'] = Timer(
+          Duration(
+              milliseconds: dragonEffect ? 3400 : luckyEffect ? 1300 : 2600),
+          () {
         if (!mounted) return;
         setState(() => _giftEffects.remove(entry));
       });
@@ -10394,9 +10397,12 @@ class _RoomScreenState extends State<RoomScreen>
     return centre - Offset(screen.width / 2, screen.height / 2);
   }
 
-  /// Screen-level big gift: centre me bada (62% width) pop-in, hold,
-  /// fir receiver ki seat tak flight. [flightTarget] is the seat
-  /// centre offset from the screen centre.
+  /// Screen-level gift flight. Lucky gift (Mr. Wrong, 2026-12-19
+  /// final): send karte hi turant niche se receiver ki seat DP ki
+  /// taraf, beech me rukna nahi, normal size (chaudai karib 1/4),
+  /// peeche koi background/parda bilkul nahi. Bada Normal/Dragon
+  /// gift centre me bada (62%/85% width) pop-in, hold, fir seat tak.
+  /// [flightTarget] is the seat centre offset from the screen centre.
   Widget _buildSeatGiftImpactEffect(
     double seatDiameter, {
     required Map<String, dynamic> gift,
@@ -10424,6 +10430,7 @@ class _RoomScreenState extends State<RoomScreen>
     // Dragon gifts (Vinay, 2026-11-22): BIG in the screen centre,
     // wings flapping for 2 seconds, then flying to the receiver's DP.
     final isDragon = _isDragonGift(gift);
+    final isLuckyGift = _isLuckyGift(gift) && !isDragon;
     return IgnorePointer(
       child: TweenAnimationBuilder<double>(
         key: ValueKey<int>(seq),
@@ -10432,7 +10439,8 @@ class _RoomScreenState extends State<RoomScreen>
         // before the gift photo even decoded, gift pure
         // transparent dikhta tha. Ab gift centre me saaf rukta
         // hai, fir seat ki taraf jata hai.
-        duration: Duration(milliseconds: isDragon ? 3000 : 2200),
+        duration: Duration(
+            milliseconds: isDragon ? 3000 : isLuckyGift ? 1100 : 2200),
         curve: Curves.easeOutCubic,
         builder: (context, value, child) {
           // Small gifts (Vinay, 2026-11-22): the gift goes to the
@@ -10441,7 +10449,8 @@ class _RoomScreenState extends State<RoomScreen>
           // tween stays at the centre (pop-in only); flight starts
           // after that. Dragons hold longer: 2 of the 3 seconds in
           // the centre, wings flapping, then 1 second to the DP.
-          final holdEnd = isDragon ? 0.67 : 0.55;
+          // Lucky: hold bilkul nahi — pehle frame se seat ki taraf.
+          final holdEnd = isDragon ? 0.67 : isLuckyGift ? 0.0 : 0.55;
           final flight = value < holdEnd
               ? 0.0
               : ((value - holdEnd) / (1 - holdEnd))
@@ -10462,21 +10471,38 @@ class _RoomScreenState extends State<RoomScreen>
           // the full pop.
           // Pop-in .35 -> 1 (easeOutBack) during the centre hold,
           // then shrink towards seat size while flying to the seat.
-          final popScale = value < holdEnd
-              ? .35 +
+          final popScale = isLuckyGift
+              ? .72 +
                   Curves.easeOutBack.transform(
-                        (value / holdEnd).clamp(0.0, 1.0),
+                        (value / .18).clamp(0.0, 1.0),
                       ) *
-                      .65
-              : 1.0;
+                      .28
+              : value < holdEnd
+                  ? .35 +
+                      Curves.easeOutBack.transform(
+                            (value / holdEnd).clamp(0.0, 1.0),
+                          ) *
+                          .65
+                  : 1.0;
           final scale = popScale *
-              (isDragon ? 1.0 - flight * 0.8 : 1.0) *
-              (isDragon ? 1.0 : 1.0 - flight * 0.82);
+              (isDragon
+                  ? 1.0 - flight * 0.8
+                  : isLuckyGift
+                      ? 1.0 - flight * 0.45
+                      : 1.0 - flight * 0.82);
           final rise = math.sin(math.pi * flight) * seatDiameter * .42;
+          // Lucky gift niche se shuru hota hai (screen centre se
+          // neeche) aur seedha seat DP tak jaata hai; bada gift
+          // centre se shuru hota hai.
+          final startOffset = isLuckyGift
+              ? Offset(0, MediaQuery.sizeOf(context).height * .30)
+              : Offset.zero;
           return Transform.translate(
             offset: Offset(
-              flightTarget.dx * flight,
-              flightTarget.dy * flight - rise,
+              startOffset.dx + (flightTarget.dx - startOffset.dx) * flight,
+              startOffset.dy +
+                  (flightTarget.dy - startOffset.dy) * flight -
+                  rise,
             ),
             child: Transform(
               // Bada 3D look (Mr. Wrong, 2026-12-17): halka
@@ -10492,19 +10518,11 @@ class _RoomScreenState extends State<RoomScreen>
               scale: scale,
               child: Opacity(
                 opacity: fade,
+                // Peeche koi background/parda nahi (Mr. Wrong,
+                // 2026-12-19 final, permanent): gift seedha room
+                // ke upar dikhta hai, koi shadow/glow backdrop nahi.
                 child: Container(
                   alignment: Alignment.center,
-                  decoration: const BoxDecoration(
-                    // Jeevant: gol gold border hata diya, gift apne
-                    // design me bada dikhega.
-                    boxShadow: <BoxShadow>[
-                      BoxShadow(
-                        color: Color(0x66FFD45A),
-                        blurRadius: 26,
-                        spreadRadius: 2,
-                      ),
-                    ],
-                  ),
                   child: fullAnimation
                       ? SizedBox(
                           // Dragon: BIG in the centre (85% of screen
@@ -10514,12 +10532,10 @@ class _RoomScreenState extends State<RoomScreen>
                           // smaller gifts. Bada gift (Mr. Wrong,
                           // 2026-12-17: "Gift ko bada kar"): SVGA
                           // chhota 1.32x, bada 2.4x seat.
-                          width: isDragon
-                              ? MediaQuery.of(context).size.width * .85
-                              : MediaQuery.of(context).size.width * .62,
-                          height: isDragon
-                              ? MediaQuery.of(context).size.width * .85
-                              : MediaQuery.of(context).size.width * .62,
+                          width: MediaQuery.of(context).size.width *
+                              (isDragon ? .85 : isLuckyGift ? .25 : .62),
+                          height: MediaQuery.of(context).size.width *
+                              (isDragon ? .85 : isLuckyGift ? .25 : .62),
                           child: SVGAEasyPlayer(
                             resUrl: widget.state.backend.fileUrl(svgaKey),
                             loops: isDragon,
@@ -10527,8 +10543,10 @@ class _RoomScreenState extends State<RoomScreen>
                         )
                       : assetKey.isNotEmpty
                           ? SizedBox(
-                              width: MediaQuery.of(context).size.width * .62,
-                              height: MediaQuery.of(context).size.width * .62,
+                              width: MediaQuery.of(context).size.width *
+                                  (isLuckyGift ? .25 : .62),
+                              height: MediaQuery.of(context).size.width *
+                                  (isLuckyGift ? .25 : .62),
                               child: GiftMediaPreview(
                                 backend: widget.state.backend,
                                 videoKey: videoKey,
@@ -10543,7 +10561,8 @@ class _RoomScreenState extends State<RoomScreen>
                               giftName:
                                   (gift['name']?.toString() ?? 'Gift')
                                       .replaceFirst(RegExp(r' x\d+$'), ''),
-                              size: MediaQuery.of(context).size.width * .55,
+                              size: MediaQuery.of(context).size.width *
+                                  (isLuckyGift ? .25 : .55),
                             ),
                 ),
               ),
@@ -12739,6 +12758,18 @@ class _RoomScreenState extends State<RoomScreen>
 
   bool _isDragonGift(Map<String, dynamic> gift) {
     return _dragonGiftIds.contains(gift['id']?.toString());
+  }
+
+  bool _isLuckyGift(Map<String, dynamic> gift) {
+    final category =
+        (gift['category'] ?? gift['gift_category'] ?? gift['type'] ?? '')
+            .toString()
+            .toLowerCase();
+    return gift['is_lucky'] == true ||
+        gift['is_lucky'] == 1 ||
+        gift['is_lucky']?.toString() == '1' ||
+        category == 'lucky' ||
+        (int.tryParse(gift['lucky_multiplier']?.toString() ?? '') ?? 0) > 0;
   }
 
   /// Plays an SVGA gift animation (Vinay, 2026-11-22): SVGA files are

@@ -380,9 +380,7 @@ class JeevantGiftFallback extends StatelessWidget {
           colors: [Color(0xFFFFF3C4), Color(0xFFFF8FC7), Color(0xFF7B2FF7)],
           stops: [0, 0.5, 1],
         ),
-        boxShadow: [
-          BoxShadow(color: Color(0x88FF8FC7), blurRadius: 30, spreadRadius: 4),
-        ],
+        // Peeche koi parda/glow nahi (2026-12-19 final, permanent).
       ),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,

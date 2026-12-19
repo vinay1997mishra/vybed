@@ -169,14 +169,15 @@ void main() {
     expect(effect, contains('assetKey: assetKey'));
     expect(effect, contains('fit: BoxFit.contain'));
     // No emoji fallback (Vinay, 2026-12-07): emoji hamesha khali,
-    // kabhi render nahi hota — never a Text(emoji). Jeevant
-    // (Mr. Wrong, 2026-12-17): photo na ho to khali ki jagah bada
-    // designed fallback dikhta hai, gift screen width ka 62%.
+    // kabhi render nahi hota — never a Text(emoji). Photo na ho to
+    // designed fallback dikhta hai. Lucky final 2026-12-19:
+    // chaudai karib 1/4, bada gift 62%, peeche yellow parda nahi.
     expect(effect, contains("const emoji = '';"));
     expect(effect, isNot(contains("gift['emoji']")));
     expect(effect, isNot(contains('Text(emoji')));
     expect(effect, contains('JeevantGiftFallback('));
-    expect(effect, contains('MediaQuery.of(context).size.width * .62'));
+    expect(effect, contains('(isLuckyGift ? .25 : .62)'));
+    expect(effect, isNot(contains('0x66FFD45A')));
 
     // The DM gift picker shows the same 3D image, not just the emoji.
     final dm = File('lib/screens/conversation_screen.dart').readAsStringSync();

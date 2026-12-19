@@ -79,13 +79,15 @@ void main() {
     // hold, aur continuous combo par har press restart.
     expect(room, contains('transparent bilkul nahi'));
     expect(room, contains('1.0 - 0.65'));
-    // Jeevant (Mr. Wrong, 2026-12-17): har gift bada, size seat se
-    // nahi screen width se (62%), photo na ho to designed fallback
-    // (55%) — purana seat-size wala chhota gift gaya.
-    expect(room, contains('MediaQuery.of(context).size.width * .62'));
+    // Jeevant: bada gift screen width se (62%), photo na ho to
+    // designed fallback (55%). Lucky final 2026-12-19: chaudai
+    // karib 1/4, niche se turant seat DP, hold nahi, peeche
+    // yellow parda permanent gaya.
+    expect(room, contains('(isLuckyGift ? .25 : .62)'));
     expect(room, contains('JeevantGiftFallback('));
-    expect(room, contains('MediaQuery.of(context).size.width * .55'));
-    expect(room, contains('isDragon ? 3000 : 2200'));
+    expect(room, contains('(isLuckyGift ? .25 : .55)'));
+    expect(room, contains('isDragon ? 3000 : isLuckyGift ? 1100 : 2200'));
+    expect(room, isNot(contains('0x66FFD45A')));
     expect(room, contains('continuous sending'));
     // SVGA dialog: photo peeche + band hone ka timer, transparent
     // dialog kabhi atka nahi rehta.

@@ -7,8 +7,9 @@ void main() {
   final jeevant = File('lib/screens/gift_jeevant.dart').readAsStringSync();
 
   test('jeevant gift bada, gold border nahi, fallback hai', () {
-    expect(room, contains('size.width * .62'));
-    expect(room, contains('size.width * .55'));
+    expect(room, contains('(isDragon ? .85 : isLuckyGift ? .25 : .62)'));
+    expect(room, contains('(isLuckyGift ? .25 : .62)'));
+    expect(room, contains('(isLuckyGift ? .25 : .55)'));
     expect(room, contains('JeevantGiftFallback'));
     expect(room, contains('final fullAnimation = svgaKey.isNotEmpty;'));
     expect(room, isNot(contains('seatDiameter * (isBigGift')));
@@ -69,6 +70,18 @@ void main() {
     expect(preview, contains('bundledLuckyAssetForKey'));
     final pubspec = File('pubspec.yaml').readAsStringSync();
     expect(pubspec, contains('assets/gifts/lucky/'));
+  });
+
+  test('Lucky gift niche se turant seat DP, 1/4 size, parda nahi', () {
+    // Mr. Wrong final 2026-12-19: Lucky send karte hi turant niche
+    // se seat DP ki taraf, beech me rukna nahi (hold 0), chaudai
+    // karib 1/4 (62% bada nahi), peeche background/yellow parda
+    // bilkul nahi, permanent remove.
+    expect(room, contains('isDragon ? 0.67 : isLuckyGift ? 0.0 : 0.55'));
+    expect(room, contains('MediaQuery.sizeOf(context).height * .30'));
+    expect(room, contains('isDragon ? 3000 : isLuckyGift ? 1100 : 2200'));
+    expect(room, isNot(contains('0x66FFD45A')));
+    expect(jeevant, isNot(contains('0x88FF8FC7')));
   });
 
   test('banner win badi to aur luxury, 100 se 5000 tak', () {
