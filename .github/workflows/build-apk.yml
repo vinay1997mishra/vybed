@@ -262,7 +262,7 @@ jobs:
           exit 1
 
       - name: Prepare release signing
-        if: github.event_name != 'pull_request' && env.ANDROID_KEYSTORE_B64 != '' && env.ANDROID_KEYSTORE_PASSWORD != '' && env.ANDROID_KEY_ALIAS != '' && env.ANDROID_KEY_PASSWORD != ''
+        if: env.ANDROID_KEYSTORE_B64 != '' && env.ANDROID_KEYSTORE_PASSWORD != '' && env.ANDROID_KEY_ALIAS != '' && env.ANDROID_KEY_PASSWORD != ''
         run: |
           KEYSTORE_PATH="$RUNNER_TEMP/vybed-release.jks"
           printf '%s' "$ANDROID_KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH"
@@ -287,10 +287,9 @@ jobs:
 
           # ABI-split APKs only (no universal): the arm64-v8a split is the
           # main direct-download APK, armeabi-v7a stays for older phones.
-          flutter build apk --split-per-abi --target-platform android-arm,android-arm64 "${BUILD_ARGS[@]}"
+          flutter build apk --split-per-abi --target-platform android-x64 "${BUILD_ARGS[@]}"
 
           # Play Store bundle: Google Play generates device-specific APK splits.
-          flutter build appbundle "${BUILD_ARGS[@]}"
 
       - name: Build Skia debug APK for emulator test
         # Way 2 (debug manifest EnableImpeller=false): only a debug build
@@ -309,9 +308,7 @@ jobs:
           echo "| Package | Size |" >> "$GITHUB_STEP_SUMMARY"
           echo "|---|---:|" >> "$GITHUB_STEP_SUMMARY"
           for file in \
-            apps/mobile/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk \
-            apps/mobile/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
-            apps/mobile/build/app/outputs/bundle/release/app-release.aab; do
+            apps/mobile/build/app/outputs/flutter-apk/app-x86_64-release.apk; do
             test -f "$file"
             size="$(du -h "$file" | cut -f1)"
             echo "| $(basename "$file") | $size |" >> "$GITHUB_STEP_SUMMARY"
@@ -323,7 +320,7 @@ jobs:
         run: |
           set -u
           if [ -n "${ANDROID_KEYSTORE_PATH:-}" ]; then
-            apk_path="apps/mobile/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+            apk_path="apps/mobile/build/app/outputs/flutter-apk/app-x86_64-release.apk"
             echo "APK type: signed release (stable signing key, if key is unchanged)"
           else
             apk_path="apps/mobile/build/app/outputs/flutter-apk/app-debug.apk"
@@ -360,10 +357,7 @@ jobs:
         with:
           name: VybeD-APK-${{ github.run_number }}
           path: |
-            apps/mobile/build/app/outputs/flutter-apk/app-debug.apk
-            apps/mobile/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
-            apps/mobile/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-            apps/mobile/build/app/outputs/bundle/release/app-release.aab
+            apps/mobile/build/app/outputs/flutter-apk/app-x86_64-release.apk
           if-no-files-found: error
           retention-days: 14
 
