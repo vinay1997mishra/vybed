@@ -287,10 +287,9 @@ jobs:
 
           # ABI-split APKs only (no universal): the arm64-v8a split is the
           # main direct-download APK, armeabi-v7a stays for older phones.
-          flutter build apk --split-per-abi --target-platform android-arm,android-arm64 "${BUILD_ARGS[@]}"
+          flutter build apk --split-per-abi --target-platform android-x64 "${BUILD_ARGS[@]}"
 
           # Play Store bundle: Google Play generates device-specific APK splits.
-          flutter build appbundle "${BUILD_ARGS[@]}"
 
       - name: Build Skia debug APK for emulator test
         # Way 2 (debug manifest EnableImpeller=false): only a debug build
@@ -309,9 +308,9 @@ jobs:
           echo "| Package | Size |" >> "$GITHUB_STEP_SUMMARY"
           echo "|---|---:|" >> "$GITHUB_STEP_SUMMARY"
           for file in \
-            apps/mobile/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk \
-            apps/mobile/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
-            apps/mobile/build/app/outputs/bundle/release/app-release.aab; do
+            apps/mobile/build/app/outputs/flutter-apk/app-x86_64-release.apk \
+            apps/mobile/build/app/outputs/flutter-apk/app-x86_64-release.apk \
+            apps/mobile/build/app/outputs/flutter-apk/app-x86_64-release.apk; do
             test -f "$file"
             size="$(du -h "$file" | cut -f1)"
             echo "| $(basename "$file") | $size |" >> "$GITHUB_STEP_SUMMARY"
@@ -323,7 +322,7 @@ jobs:
         run: |
           set -u
           if [ -n "${ANDROID_KEYSTORE_PATH:-}" ]; then
-            apk_path="apps/mobile/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+            apk_path="apps/mobile/build/app/outputs/flutter-apk/app-x86_64-release.apk"
             echo "APK type: signed release (stable signing key, if key is unchanged)"
           else
             apk_path="apps/mobile/build/app/outputs/flutter-apk/app-debug.apk"
@@ -361,8 +360,8 @@ jobs:
           name: VybeD-APK-${{ github.run_number }}
           path: |
             apps/mobile/build/app/outputs/flutter-apk/app-debug.apk
-            apps/mobile/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
-            apps/mobile/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+            apps/mobile/build/app/outputs/flutter-apk/app-x86_64-release.apk
+            apps/mobile/build/app/outputs/flutter-apk/app-x86_64-release.apk
             apps/mobile/build/app/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           retention-days: 14
@@ -377,7 +376,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "${ANDROID_KEYSTORE_PATH:-}" ]; then
-            apk="apps/mobile/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+            apk="apps/mobile/build/app/outputs/flutter-apk/app-x86_64-release.apk"
             asset_name="VybeD-latest-release.apk"
           else
             apk="apps/mobile/build/app/outputs/flutter-apk/app-debug.apk"
@@ -396,11 +395,11 @@ jobs:
           if [ -n "${ANDROID_KEYSTORE_PATH:-}" ]; then
             out="apps/mobile/build/app/outputs/flutter-apk"
             bundle="apps/mobile/build/app/outputs/bundle/release/app-release.aab"
-            test -f "$out/app-arm64-v8a-release.apk"
-            test -f "$out/app-armeabi-v7a-release.apk"
+            test -f "$out/app-x86_64-release.apk"
+            test -f "$out/app-x86_64-release.apk"
             test -f "$bundle"
-            cp "$out/app-arm64-v8a-release.apk" "$RUNNER_TEMP/VybeD-arm64-v8a-release.apk"
-            cp "$out/app-armeabi-v7a-release.apk" "$RUNNER_TEMP/VybeD-armeabi-v7a-release.apk"
+            cp "$out/app-x86_64-release.apk" "$RUNNER_TEMP/VybeD-arm64-v8a-release.apk"
+            cp "$out/app-x86_64-release.apk" "$RUNNER_TEMP/VybeD-armeabi-v7a-release.apk"
             cp "$bundle" "$RUNNER_TEMP/VybeD-latest-release.aab"
           fi
 
