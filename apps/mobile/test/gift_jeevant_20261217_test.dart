@@ -55,9 +55,13 @@ void main() {
     expect(room, isNot(contains('totalCost < 400000')));
   });
 
-  test('combo press parallel, 100 gift 30 sec ke liye queue nahi rukti', () {
-    // Mr. Wrong, 2026-12-18: 30 sec me 100 gift, har gift show.
-    expect(room, contains('inFlight.length < 6'));
+  test('combo touch turant, server count-batch, 120 gift 30 sec', () {
+    // Mr. Wrong, 2026-12-20: touch par gift/counting turant, server
+    // par queue ke touch count-batch me (max 20) — Select All me
+    // har touch ke 12 alag send gir jate the, hisab exact nahi tha.
+    expect(room, contains('if (take > 20) take = 20;'));
+    expect(room, contains('pressCount: take,'));
+    expect(room, contains('final effectiveCount = _giftComboCount * pressCount;'));
     expect(room, contains('pressWinBox'));
   });
 
