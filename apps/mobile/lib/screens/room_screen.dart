@@ -18,6 +18,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart' as gift_video;
 
+import '../utils/chat_ban_message.dart';
 import '../utils/nav_guard.dart';
 import '../utils/public_user_id.dart';
 import '../utils/room_kick_tracker.dart';
@@ -13761,12 +13762,15 @@ class _RoomScreenState extends State<RoomScreen>
             // Strong security (Vinay, 2026-11-22): the server blocks
             // gaaliyan, porn, political content and other apps' names.
             final blocked = result?['error'] == 'content_blocked';
+            // 403 chat_banned: saaf bolo ki chat 2 ghante band hai.
+            final banMessage = chatBanMessage(result);
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(
-                  blocked
-                      ? 'Ye message nahi bheja ja sakta — isme mana kiya hua shabd hai.'
-                      : 'Message was not sent. Check your connection.',
+                  banMessage ??
+                      (blocked
+                          ? 'Ye message nahi bheja ja sakta — isme mana kiya hua shabd hai.'
+                          : 'Message was not sent. Check your connection.'),
                 ),
               ),
             );
@@ -13808,6 +13812,14 @@ class _RoomScreenState extends State<RoomScreen>
         }
         _scrollChatToLatest();
         unawaited(_loadRoomMessages());
+        // First abusive message: masked message went, ban started
+        // now — toast at once (2026-12-21), not on the next send.
+        final banMessage = chatBanMessage(result);
+        if (banMessage != null && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(banMessage)),
+          );
+        }
         return;
       }
 
@@ -14105,7 +14117,17 @@ class _RoomScreenState extends State<RoomScreen>
         userId: widget.state.userId,
         imageKey: key,
       );
-      if (result == null || result['ok'] != true) throw StateError('send_failed');
+      if (result == null || result['ok'] != true) {
+        final banMessage = chatBanMessage(result);
+        if (banMessage != null) {
+          if (mounted)
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(banMessage)),
+            );
+          return;
+        }
+        throw StateError('send_failed');
+      }
       if (!mounted) return;
       final serverMessage = result['message'];
       final message = serverMessage is Map
