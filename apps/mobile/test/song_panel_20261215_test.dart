@@ -44,7 +44,10 @@ void main() {
 
   test('touch outside panel hides it, song keeps playing', () {
     expect(room, contains('HitTestBehavior.opaque'));
-    final overlay = room.substring(room.indexOf('HitTestBehavior.opaque'));
+    // Combo button bhi Listener opaque hai (2026-12-20) — music
+    // overlay wali jagah se slice lo, pehle opaque se nahi.
+    final overlay = room.substring(
+        room.indexOf('if (musicPanelShown)\n            Positioned.fill'));
     expect(overlay.substring(0, 400),
         contains('setState(() => _musicPanelVisible = false)'));
   });
