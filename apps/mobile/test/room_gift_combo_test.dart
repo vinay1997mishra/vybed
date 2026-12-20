@@ -1,6 +1,6 @@
 // Gift combo (Vinay, 2026-11-21).
 //
-// - Gift box bottom-right offers the copy count 1/7/77/177/777/7777. The
+// - Gift box bottom-right offers the copy count 1/7/77/120/177/777/7777. The
 //   number is how many copies go to EACH selected user in one send
 //   (4 users x combo 7 = 28 sends in one go). The total is gift cost x
 //   users x combo, and the send only starts if the wallet affords it.
@@ -29,7 +29,7 @@ void main() {
     expect(source, contains('  var selectedComboCount = 1;'));
     expect(picker, contains('selectedComboCount = 1;'));
     expect(picker, contains("Key('room-gift-combo-\$count')"));
-    expect(picker, contains('const <int>[1, 7, 77, 177, 777, 7777]'));
+    expect(picker, contains('const <int>[1, 7, 77, 120, 177, 777, 7777]'));
     expect(picker, contains('selectedComboCount == count'));
     expect(picker, contains('() => selectedComboCount = count'));
     // The total charges copies x users x combo.
@@ -167,5 +167,18 @@ void main() {
     // A successful send still restarts the ring.
     expect(send, contains('_recordOptimisticCharm(gifts, recipientIds, _giftComboCount)'));
     expect(send, contains('_startGiftComboTimer();'));
+  });
+
+  test('combo stream fast: ek paint layer, 1-2 second, har touch copy', () {
+    final source = File('lib/screens/room_screen.dart').readAsStringSync();
+    expect(source, contains('class _BulkGiftFlightLayer'));
+    expect(source, contains('class _BulkGiftFlightPainter'));
+    expect(source, contains('bool _spawnGiftFlights('));
+    expect(source, contains('final visualTotal = total > 30 ? 30 : total;'));
+    expect(source, contains('const flightMs = 600;'));
+    expect(source,
+        contains('_spawnGiftFlights(displayGift, recipientIds, comboCount)'));
+    expect(source, contains('final presentKeys = <String>{'));
+    expect(source, contains('presentKeys.contains(idKey(id))'));
   });
 }
