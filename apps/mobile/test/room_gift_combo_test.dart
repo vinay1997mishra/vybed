@@ -91,13 +91,19 @@ void main() {
     // recipients in parallel inside _runSingleComboPress.
     expect(source, contains('Future<void> _sendGiftCombo() async {'));
     expect(source, contains('_giftComboQueuedPresses++;'));
-    // Parallel presses (2026-12-18): 100 gift 30 sec me, queue
-    // ek-ek karke server ka wait nahi karti.
-    expect(source, contains('inFlight.length < 6'));
+    // Select All count-batch (2026-12-20): queue me jama touch ek
+    // count-batch me jate hain (max 20 touch, count 7777 se upar
+    // nahi), har batch se pehle seat/room chhodne wala drop —
+    // har touch ke 12 alag send gir jate the, hisab exact nahi tha.
+    expect(source, contains('if (take > 20) take = 20;'));
+    expect(source, contains('7777 ~/ _giftComboCount'));
+    expect(source, contains('pressCount: take,'));
+    expect(source, contains('final effectiveCount = _giftComboCount * pressCount;'));
+    expect(source, contains('presentRecipients(_giftComboRecipientIds ?? recipientIds)'));
     expect(source, contains('Future<int> _runSingleComboPress('));
     expect(
       source,
-      contains('_sendGiftByDefinition(\n            gift,\n            id,\n            count: _giftComboCount,\n            playEffect: false,\n            silent: true,\n            batchMode: true,'),
+      contains('_sendGiftByDefinition(\n            gift,\n            id,\n            count: effectiveCount,\n            playEffect: false,\n            silent: true,\n            batchMode: true,'),
     );
     expect(source, contains('_giftComboTotal += gifts.length * recipientIds.length * _giftComboCount'));
     expect(source, contains('_recordOptimisticCharm(gifts, recipientIds, _giftComboCount)'));

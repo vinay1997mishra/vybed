@@ -13359,25 +13359,27 @@ class _RoomScreenState extends State<RoomScreen>
     // jo ab room me hai hi nahi use har touch se drop kar do, baki
     // sab ko gift chalti rahe. Room list load na hui ho (sirf khud
     // dikhe) to kisi ko drop nahi karte — galat drop se bura hai.
+    // Yehi check har server batch se pehle dobara chalta hai, taaki
+    // queue me pade touch bhi chhodne wale ko na jayein.
     String idKey(Object? value) =>
         (value?.toString() ?? '').trim().toLowerCase();
-    final presentKeys = <String>{
-      idKey(widget.state.userId),
-      for (final m in roomMembers) idKey(m['user_id']),
-      for (final m in membersBySeat.values) idKey(m['user_id']),
-    }..remove('');
-    var recipientIds = storedRecipientIds;
-    if (presentKeys.length > 1) {
-      recipientIds = storedRecipientIds
-          .where((id) => presentKeys.contains(idKey(id)))
-          .toList();
-      if (recipientIds.isEmpty) {
-        _hideGiftCombo();
-        return;
-      }
-      if (recipientIds.length != storedRecipientIds.length) {
-        _giftComboRecipientIds = recipientIds;
-      }
+    List<String> presentRecipients(List<String> stored) {
+      final presentKeys = <String>{
+        idKey(widget.state.userId),
+        for (final m in roomMembers) idKey(m['user_id']),
+        for (final m in membersBySeat.values) idKey(m['user_id']),
+      }..remove('');
+      if (presentKeys.length <= 1) return stored;
+      return stored.where((id) => presentKeys.contains(idKey(id))).toList();
+    }
+
+    final recipientIds = presentRecipients(storedRecipientIds);
+    if (recipientIds.isEmpty) {
+      _hideGiftCombo();
+      return;
+    }
+    if (recipientIds.length != storedRecipientIds.length) {
+      _giftComboRecipientIds = recipientIds;
     }
     // Touching the combo button restarts the 5s timer, whether or not
     // this press can afford the send — and a tap is never dropped: while
@@ -13434,50 +13436,57 @@ class _RoomScreenState extends State<RoomScreen>
     _giftComboSending = true;
     var lastSentCopies = -1;
     try {
-      // Continue + tez (Mr. Wrong, 2026-12-07/18): 100 gift 30 sec
-      // me. Presses queue me ek-ek karke server ka wait nahi karte —
-      // 6 press ek saath parallel chalte hain. Har press ka apna
-      // idempotency key aur server par conditional debit hai, isliye
-      // charge exactly-once rehta hai, hisab galat nahi hota.
-      final inFlight = <Future<int>>[];
+      // Select All tez touch fix (Mr. Wrong, 2026-12-20): har touch
+      // par 12 ID ke 12 alag server send, aur 6 press parallel =
+      // 72 request ek saath — kuch send gir jate the, har ID ko
+      // 120 ki jagah 116-118 gift mile, hisab exact nahi raha.
+      // Ab touch par gift/counting turant dikhta hai (upar), aur
+      // server par queue me jama touch ek count-batch me jate
+      // hain: 10 touch jama = har ID ko ek send count x10. Debit
+      // aur diamonds wahi exact (price x touch x ID, Lucky 20%),
+      // request 12 guna kam, koi touch girta nahi.
       var failed = false;
-      while ((_giftComboQueuedPresses > 0 || inFlight.isNotEmpty) &&
-          mounted) {
-        while (_giftComboQueuedPresses > 0 &&
-            inFlight.length < 6 &&
-            !failed &&
-            mounted) {
-          _giftComboQueuedPresses--;
-          late final Future<int> press;
-          press = _runSingleComboPress(gifts, recipientIds).then((copies) {
-            inFlight.remove(press);
-            lastSentCopies = copies;
-            final doneCost = gifts.fold<int>(
-                  0,
-                  (total, gift) =>
-                      total +
-                      (int.tryParse(gift['coin_cost']?.toString() ?? '') ??
-                          0),
-                ) *
-                recipientIds.length *
-                _giftComboCount;
-            _giftComboPendingCost =
-                math.max(0, _giftComboPendingCost - doneCost);
-            if (copies == 0) failed = true;
-            return copies;
-          });
-          inFlight.add(press);
-        }
-        if (failed) {
-          // Cannot send any more (no connection / not enough coins) —
-          // drop the rest of the queue instead of spamming errors.
+      while (_giftComboQueuedPresses > 0 && mounted && !failed) {
+        final batchRecipients =
+            presentRecipients(_giftComboRecipientIds ?? recipientIds);
+        if (batchRecipients.isEmpty) {
           _giftComboQueuedPresses = 0;
+          break;
         }
-        if (inFlight.isNotEmpty) {
-          await Future.any(inFlight);
-        }
+        // Ek send ka count 7777 se upar nahi (gift-box ki sabse
+        // badi chip), aur ek batch me 20 touch se zyada nahi —
+        // ek ID fail ho to sirf usi batch ka rollback ho.
+        final maxByCount =
+            _giftComboCount > 0 ? 7777 ~/ _giftComboCount : 1;
+        var take = _giftComboQueuedPresses;
+        if (take > 20) take = 20;
+        if (take > maxByCount) take = maxByCount < 1 ? 1 : maxByCount;
+        _giftComboQueuedPresses -= take;
+        final copies = await _runSingleComboPress(
+          gifts,
+          batchRecipients,
+          pressCount: take,
+        );
+        lastSentCopies = copies;
+        final doneCost = gifts.fold<int>(
+              0,
+              (total, gift) =>
+                  total +
+                  (int.tryParse(gift['coin_cost']?.toString() ?? '') ?? 0),
+            ) *
+            recipientIds.length *
+            _giftComboCount *
+            take;
+        _giftComboPendingCost =
+            math.max(0, _giftComboPendingCost - doneCost);
+        if (copies == 0) failed = true;
       }
-      if (failed) _giftComboPendingCost = 0;
+      if (failed) {
+        // Cannot send any more (no connection / not enough coins) —
+        // drop the rest of the queue instead of spamming errors.
+        _giftComboQueuedPresses = 0;
+        _giftComboPendingCost = 0;
+      }
     } finally {
       _giftComboSending = false;
       // Nothing was sent and the ring already drained while the send
@@ -13495,8 +13504,12 @@ class _RoomScreenState extends State<RoomScreen>
   /// Returns how many copies were sent (0 = nothing sent).
   Future<int> _runSingleComboPress(
     List<Map<String, dynamic>> gifts,
-    List<String> recipientIds,
-  ) async {
+    List<String> recipientIds, {
+    // Queue me jama touch is ek batch me: har ID ko count =
+    // comboCount x pressCount ek hi send me jata hai.
+    int pressCount = 1,
+  }) async {
+    final effectiveCount = _giftComboCount * pressCount;
     if (!mounted) return 0;
     if (!widget.state.backendConnected) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -13510,7 +13523,7 @@ class _RoomScreenState extends State<RoomScreen>
               total + (int.tryParse(gift['coin_cost']?.toString() ?? '') ?? 0),
         ) *
         recipientIds.length *
-        _giftComboCount;
+        effectiveCount;
     if (widget.state.coins < totalCost) {
       if (!mounted) return 0;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -13543,7 +13556,7 @@ class _RoomScreenState extends State<RoomScreen>
           _sendGiftByDefinition(
             gift,
             id,
-            count: _giftComboCount,
+            count: effectiveCount,
             playEffect: false,
             silent: true,
             batchMode: true,
@@ -13563,8 +13576,8 @@ class _RoomScreenState extends State<RoomScreen>
       for (final id in recipientIds) {
         if (pairIndex < results.length && !results[pairIndex]) {
           failedPairs++;
-          _rollbackOptimisticCharm(gift, id, _giftComboCount);
-          _rollbackJeevantEffect(gift, recipientIds, _giftComboCount);
+          _rollbackOptimisticCharm(gift, id, effectiveCount);
+          _rollbackJeevantEffect(gift, recipientIds, effectiveCount);
         }
         pairIndex++;
       }
@@ -13572,11 +13585,11 @@ class _RoomScreenState extends State<RoomScreen>
     if (failedPairs > 0 && mounted) {
       setState(() {
         _giftComboTotal =
-            math.max(0, _giftComboTotal - failedPairs * _giftComboCount);
+            math.max(0, _giftComboTotal - failedPairs * effectiveCount);
       });
     }
     final sentCopies =
-        results.where((sent) => sent).length * _giftComboCount;
+        results.where((sent) => sent).length * effectiveCount;
     if (sentCopies <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
