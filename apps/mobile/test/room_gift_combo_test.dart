@@ -113,7 +113,9 @@ void main() {
     expect(source, contains("Key('room-gift-combo-button')"));
     expect(source, contains("Key('room-gift-combo-count')"));
     expect(source, contains("'x\$_giftComboTotal'"));
-    expect(source, contains("onTap: _sendGiftCombo,"));
+    // Har touch register: Listener onPointerDown, InkResponse
+    // onTap tez touch miss kar deta tha (2026-12-20).
+    expect(source, contains("onPointerDown: (_) => _sendGiftCombo(),"));
     expect(source, contains('width: 68,'));
     expect(source, contains('height: 68,'));
     expect(source, contains('Color(0xFFFF5252)'));

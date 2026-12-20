@@ -15820,10 +15820,15 @@ class _RoomScreenState extends State<RoomScreen>
                     child: Semantics(
                       button: true,
                       label: 'Gift combo',
-                      child: InkResponse(
+                      // Har touch register (Mr. Wrong, 2026-12-20):
+                      // InkResponse onTap tez touch par miss ho jata
+                      // tha (120 touch me kuch gift kam pade) —
+                      // Listener onPointerDown touch lagte hi gin
+                      // leta hai, gesture arena ka wait nahi.
+                      child: Listener(
                         key: const Key('room-gift-combo-button'),
-                        radius: 36,
-                        onTap: _sendGiftCombo,
+                        behavior: HitTestBehavior.opaque,
+                        onPointerDown: (_) => _sendGiftCombo(),
                         child: Container(
                           width: 68,
                           height: 68,
