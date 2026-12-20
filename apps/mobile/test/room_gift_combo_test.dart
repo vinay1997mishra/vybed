@@ -1,6 +1,6 @@
 // Gift combo (Vinay, 2026-11-21).
 //
-// - Gift box bottom-right offers the copy count 1/7/77/177/777/7777. The
+// - Gift box bottom-right offers the copy count 1/7/77/120/177/777/7777. The
 //   number is how many copies go to EACH selected user in one send
 //   (4 users x combo 7 = 28 sends in one go). The total is gift cost x
 //   users x combo, and the send only starts if the wallet affords it.
@@ -29,7 +29,7 @@ void main() {
     expect(source, contains('  var selectedComboCount = 1;'));
     expect(picker, contains('selectedComboCount = 1;'));
     expect(picker, contains("Key('room-gift-combo-\$count')"));
-    expect(picker, contains('const <int>[1, 7, 77, 177, 777, 7777]'));
+    expect(picker, contains('const <int>[1, 7, 77, 120, 177, 777, 7777]'));
     expect(picker, contains('selectedComboCount == count'));
     expect(picker, contains('() => selectedComboCount = count'));
     // The total charges copies x users x combo.
@@ -91,11 +91,19 @@ void main() {
     // recipients in parallel inside _runSingleComboPress.
     expect(source, contains('Future<void> _sendGiftCombo() async {'));
     expect(source, contains('_giftComboQueuedPresses++;'));
-    expect(source, contains('while (_giftComboQueuedPresses > 0 && mounted) {'));
+    // Select All count-batch (2026-12-20): queue me jama touch ek
+    // count-batch me jate hain (max 20 touch, count 7777 se upar
+    // nahi), har batch se pehle seat/room chhodne wala drop —
+    // har touch ke 12 alag send gir jate the, hisab exact nahi tha.
+    expect(source, contains('if (take > 20) take = 20;'));
+    expect(source, contains('7777 ~/ _giftComboCount'));
+    expect(source, contains('pressCount: take,'));
+    expect(source, contains('final effectiveCount = _giftComboCount * pressCount;'));
+    expect(source, contains('presentRecipients(_giftComboRecipientIds ?? recipientIds)'));
     expect(source, contains('Future<int> _runSingleComboPress('));
     expect(
       source,
-      contains('_sendGiftByDefinition(\n            gift,\n            id,\n            count: _giftComboCount,\n            playEffect: false,\n            silent: true,\n            batchMode: true,'),
+      contains('_sendGiftByDefinition(\n            gift,\n            id,\n            count: effectiveCount,\n            playEffect: false,\n            silent: true,\n            batchMode: true,'),
     );
     expect(source, contains('_giftComboTotal += gifts.length * recipientIds.length * _giftComboCount'));
     expect(source, contains('_recordOptimisticCharm(gifts, recipientIds, _giftComboCount)'));
@@ -105,7 +113,9 @@ void main() {
     expect(source, contains("Key('room-gift-combo-button')"));
     expect(source, contains("Key('room-gift-combo-count')"));
     expect(source, contains("'x\$_giftComboTotal'"));
-    expect(source, contains("onTap: _sendGiftCombo,"));
+    // Har touch register: Listener onPointerDown, InkResponse
+    // onTap tez touch miss kar deta tha (2026-12-20).
+    expect(source, contains("onPointerDown: (_) => _sendGiftCombo(),"));
     expect(source, contains('width: 68,'));
     expect(source, contains('height: 68,'));
     expect(source, contains('Color(0xFFFF5252)'));
@@ -165,5 +175,18 @@ void main() {
     // A successful send still restarts the ring.
     expect(send, contains('_recordOptimisticCharm(gifts, recipientIds, _giftComboCount)'));
     expect(send, contains('_startGiftComboTimer();'));
+  });
+
+  test('combo stream fast: ek paint layer, 1-2 second, har touch copy', () {
+    final source = File('lib/screens/room_screen.dart').readAsStringSync();
+    expect(source, contains('class _BulkGiftFlightLayer'));
+    expect(source, contains('class _BulkGiftFlightPainter'));
+    expect(source, contains('bool _spawnGiftFlights('));
+    expect(source, contains('final visualTotal = total > 30 ? 30 : total;'));
+    expect(source, contains('const flightMs = 600;'));
+    expect(source,
+        contains('_spawnGiftFlights(displayGift, recipientIds, comboCount)'));
+    expect(source, contains('final presentKeys = <String>{'));
+    expect(source, contains('presentKeys.contains(idKey(id))'));
   });
 }

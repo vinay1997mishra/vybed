@@ -46,6 +46,26 @@ class BackendApi {
   /// routes to the Google login screen with a clear message.
   static void Function()? onReloginRequired;
 
+  /// Ghost2 app-problem hook (2026-12-19): slow request / gift rukna
+  /// yahan se CrashReporter ko jata hai, sirf apne GCloud backend
+  /// route par. Report wale route khud isme nahi aate, warna report
+  /// ki report banti rahegi.
+  static void Function({
+    required String type,
+    required String route,
+    int? durationMs,
+    String? errorCode,
+    String? giftId,
+    String? roomId,
+  })? onProblem;
+
+  static String problemRoute(String path) {
+    final clean = path.split('?').first;
+    return clean.split('/').map((part) {
+      return part.length > 24 ? ':id' : part;
+    }).join('/');
+  }
+
   static bool isReloginBody(Map<String, dynamic> body) =>
       body['error']?.toString() == 'session_relogin_required' ||
       body['relogin_required'] == true;
@@ -125,6 +145,39 @@ class BackendApi {
   }
 
   Future<Map<String, dynamic>?> _json(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+    String? authToken,
+    bool returnErrorBody = false,
+    Duration? timeout,
+    String? idempotencyKeyOverride,
+  }) async {
+    final startedAt = DateTime.now();
+    final result = await _jsonOnce(
+      method,
+      path,
+      body: body,
+      authToken: authToken,
+      returnErrorBody: returnErrorBody,
+      timeout: timeout,
+      idempotencyKeyOverride: idempotencyKeyOverride,
+    );
+    final elapsed = DateTime.now().difference(startedAt).inMilliseconds;
+    if (elapsed >= 3000 &&
+        !path.startsWith('/api/ghost2/') &&
+        !path.startsWith('/api/crash-report')) {
+      onProblem?.call(
+        type: 'slow_request',
+        route: problemRoute(path),
+        durationMs: elapsed,
+        errorCode: result == null ? 'no_response' : '',
+      );
+    }
+    return result;
+  }
+
+  Future<Map<String, dynamic>?> _jsonOnce(
     String method,
     String path, {
     Map<String, dynamic>? body,
@@ -1839,10 +1892,24 @@ class BackendApi {
             'idempotency_key': attemptKey,
           },
         );
+    final startedAt = DateTime.now();
     var result = await attempt();
     if (result == null) {
       await Future<void>.delayed(const Duration(milliseconds: 800));
       result = await attempt();
+    }
+    final elapsed = DateTime.now().difference(startedAt).inMilliseconds;
+    // Ghost2: gift sach me ruka ho tabhi report — coins kam jaisi
+    // aam server manaahi problem nahi hai.
+    if (result == null || elapsed >= 10000) {
+      onProblem?.call(
+        type: 'gift_stuck',
+        route: '/api/gifts/send',
+        durationMs: elapsed,
+        errorCode: result == null ? 'no_response' : 'slow',
+        giftId: giftId,
+        roomId: roomId ?? '',
+      );
     }
     return normalizeGiftSendResult(result, receiverUserId);
   }
@@ -3069,6 +3136,44 @@ class BackendApi {
           'error': error,
           'stack': stack,
           'route': route,
+          'device_info': deviceInfo,
+          'app_version': appVersion,
+        },
+        returnErrorBody: true,
+      );
+      return value?['ok'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Ghost2 app-problem report (2026-12-19), sirf apne GCloud
+  /// backend par. Never throws.
+  Future<bool> submitProblemReport({
+    required String userId,
+    required String type,
+    String route = '',
+    int? durationMs,
+    String errorCode = '',
+    String giftId = '',
+    String roomId = '',
+    String message = '',
+    String deviceInfo = '',
+    String appVersion = '',
+  }) async {
+    try {
+      final value = await _json(
+        'POST',
+        '/api/ghost2/problem-report',
+        body: <String, dynamic>{
+          'user_id': userId,
+          'type': type,
+          'route': route,
+          if (durationMs != null) 'duration_ms': durationMs,
+          'error_code': errorCode,
+          'gift_id': giftId,
+          'room_id': roomId,
+          'message': message,
           'device_info': deviceInfo,
           'app_version': appVersion,
         },

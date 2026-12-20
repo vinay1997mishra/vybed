@@ -65,9 +65,11 @@ void main() {
     expect(categoryRow, greaterThanOrEqualTo(0));
     expect(recipientRow, greaterThan(categoryRow));
 
-    expect(source, contains('activeGiftReceiverIds.contains(memberId)'));
+    // Jeevant overlay (2026-12-18): bada gift seat tile ke andar
+    // nahi, screen overlay me har receiver copy ke saath.
+    expect(source, contains('for (final effect in _giftEffects)'));
     expect(source, contains('_buildSeatGiftImpactEffect'));
-    expect(source, contains('activeGiftReceiverAvatarKey'));
+    expect(source, contains('_giftFlightTargetOffset'));
     expect(source, contains('speakingLevelsListenable'));
     expect(source, contains('_LiveMicWaves'));
     expect(source, contains('_LiveMicWavePainter'));
@@ -88,7 +90,7 @@ void main() {
     expect(source, contains('unawaited(_loadRoomGiftEvents())'));
     expect(source, contains('event[\'sender_user_id\']?.toString() == widget.state.userId'));
     expect(source, contains('_seenGiftEventIds.add(eventId)'));
-    expect(source, contains('_giftPlaybackQueue'));
+    expect(source, isNot(contains('_giftPlaybackQueue'))); // jeevant parallel, no queue
     expect(source, contains('senderName: senderName'));
     expect(source, contains('required String videoKey'));
   });
@@ -166,11 +168,16 @@ void main() {
     expect(effect, contains('GiftMediaPreview('));
     expect(effect, contains('assetKey: assetKey'));
     expect(effect, contains('fit: BoxFit.contain'));
-    // No emoji fallback (Vinay, 2026-12-07): the emoji value is still
-    // passed through to the preview, but it is never rendered — an
-    // image-less gift shows empty, never a Text(emoji).
-    expect(effect, contains("gift['emoji']"));
+    // No emoji fallback (Vinay, 2026-12-07): emoji hamesha khali,
+    // kabhi render nahi hota — never a Text(emoji). Photo na ho to
+    // designed fallback dikhta hai. Lucky final 2026-12-19:
+    // chaudai karib 1/4, bada gift 62%, peeche yellow parda nahi.
+    expect(effect, contains("const emoji = '';"));
+    expect(effect, isNot(contains("gift['emoji']")));
     expect(effect, isNot(contains('Text(emoji')));
+    expect(effect, contains('JeevantGiftFallback('));
+    expect(effect, contains('(isLuckyGift ? .25 : .62)'));
+    expect(effect, isNot(contains('0x66FFD45A')));
 
     // The DM gift picker shows the same 3D image, not just the emoji.
     final dm = File('lib/screens/conversation_screen.dart').readAsStringSync();
@@ -186,10 +193,11 @@ void main() {
     // same holds for a combo re-send of the same batch.
     final room = File('lib/screens/room_screen.dart').readAsStringSync();
 
-    // The effect tracks a SET of receivers, not one receiver.
-    expect(room, contains('Set<String> activeGiftReceiverIds'));
-    expect(room, isNot(contains('String? activeGiftReceiverId;')));
-    expect(room, contains('activeGiftReceiverIds.contains(memberId)'));
+    // The effect tracks a SET of receivers per parallel gift entry,
+    // not one receiver, and renders one copy per receiver.
+    expect(room, contains("'receiver_ids': ids"));
+    expect(room, contains("(effect['receiver_ids'] as Set<String>)"));
+    expect(room, contains('for (final effect in _giftEffects)'));
 
     // _playGiftEffect takes all receiver ids + the sender, and
     // coalesces the other copies of the same batch (same gift, same
@@ -202,9 +210,9 @@ void main() {
     final play = room.substring(playStart, playEnd);
     expect(play, contains('List<String>? receiverIds'));
     expect(play, contains('String? senderId'));
-    expect(play, contains('activeGiftReceiverIds.addAll(ids)'));
+    expect(play, contains("(entry['receiver_ids'] as Set<String>).addAll(ids)"));
     expect(play, contains('inMilliseconds < 600'));
-    expect(play, contains('activeGiftSenderId'));
+    expect(play, contains("e['sender_id'] == senderId"));
 
     // Bulk sends suppress the per-recipient effect and play ONE split
     // effect for the whole batch (gift box + combo button). Fast combo
@@ -246,8 +254,12 @@ void main() {
     expect(room, contains('void _showLuckyWinAnnouncement('));
     expect(room, contains("event['lucky_win_coins']"));
     expect(room, contains('won \$winCoins coins on a Lucky \$giftName'));
-    expect(room, contains('_showLuckyWinAnnouncement(\n          event,'));
-    expect(room, contains('_showLuckyWinAnnouncement(\n        verifiedEvent,'));
+    expect(room, contains('_showLuckyWinAnnouncement(\n        event,'));
+    expect(room, contains('_showLuckyWinAnnouncement(\n      verifiedEvent,'));
+    // Jeevant gate (Mr. Wrong, 2026-12-17/18): win orb 5x se upar;
+    // bada top banner sirf 100x ya usse upar, global sabhi rooms me.
+    expect(room, contains('final passesBannerGate = multiplier >= 100 && multiplier <= 5000;'));
+    expect(room, contains('if (multiplier <= 5) return;'));
 
     // A Lucky DM gift wins too — the sender sees the win snackbar.
     final dm = File('lib/screens/conversation_screen.dart').readAsStringSync();
