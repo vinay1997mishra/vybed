@@ -16,7 +16,7 @@ import 'realtime.dart';
 /// disconnects and disposes the room.
 ///
 /// Voice goes through the self-hosted LiveKit server (never LiveKit
-/// Cloud). Tokens come from the VybeD Worker (`POST /livekit/token`),
+/// Cloud). Tokens come from the backend (`POST /api/livekit/token`),
 /// minted with seat-based privileges: a seatless party listener can
 /// only join and subscribe, a direct call is audio-only, seated
 /// members and the room owner get full publish rights. Video runs
@@ -326,7 +326,7 @@ class LiveKitRtcAdapter implements RtcAdapter {
     final request = await openBackendRequest(
       _httpClient,
       'POST',
-      apiBase.replace(path: '/livekit/token'),
+      apiBase.replace(path: '/api/livekit/token'),
     );
     request.headers.contentType = ContentType.json;
     request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_authToken');
