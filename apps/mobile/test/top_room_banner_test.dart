@@ -12,9 +12,6 @@ void main() {
       final widgetSource = File(
         'lib/widgets/top_room_banner.dart',
       ).readAsStringSync();
-      final homeSource = File(
-        'lib/screens/home_shell.dart',
-      ).readAsStringSync();
 
       // Every rocket level has its own banner design (Vinay,
       // 2026-11-22: "Rocket wale me har rocket ka alag banner hota
