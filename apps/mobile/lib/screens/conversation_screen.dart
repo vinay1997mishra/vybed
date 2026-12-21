@@ -8,6 +8,7 @@ import '../infra/backend_api.dart';
 import '../infra/live_socket.dart';
 import '../infra/local_message_cache.dart';
 import '../ui/tinni_style.dart';
+import '../utils/chat_ban_message.dart';
 import '../utils/nav_guard.dart';
 import '../widgets/cosmetic_store_previews.dart';
 import '../widgets/gift_media_preview.dart';
@@ -371,6 +372,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
     }
     bool ok;
     String? sendError;
+    String? banMessage;
     try {
       final result = await widget.state.backend.sendDirectMessageResult(
         senderUserId: widget.state.userId,
@@ -379,6 +381,8 @@ class _ConversationScreenState extends State<ConversationScreen> {
       );
       ok = result?['ok'] == true;
       sendError = result?['error']?.toString();
+      // 403 chat_banned / first abusive DM: saaf 2 ghante ban toast.
+      banMessage = chatBanMessage(result);
     } catch (_) {
       ok = false;
     }
@@ -389,11 +393,12 @@ class _ConversationScreenState extends State<ConversationScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            sendError == 'content_blocked'
+            banMessage ??
+                (sendError == 'content_blocked'
                 ? 'Ye message nahi bheja ja sakta — isme mana kiya hua shabd hai.'
                 : sendError == 'blocked_user'
                     ? 'You cannot message this user.'
-                    : 'Message could not be sent',
+                    : 'Message could not be sent'),
           ),
         ),
       );
@@ -405,6 +410,13 @@ class _ConversationScreenState extends State<ConversationScreen> {
     await widget.state.refreshInbox();
     if (!mounted) return;
     setState(() {});
+    // First abusive DM: masked message went, ban started now —
+    // toast at once (2026-12-21), not on the next send.
+    if (banMessage != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(banMessage)),
+      );
+    }
   }
 
   Future<void> _sendImage() async {
@@ -477,13 +489,24 @@ class _ConversationScreenState extends State<ConversationScreen> {
         contentType: type,
       );
       if (uploaded == null) throw StateError('upload_failed');
-      final sent = await widget.state.backend.sendDirectMessage(
+      final sentResult = await widget.state.backend.sendDirectMessageResult(
         senderUserId: widget.state.userId,
         receiverUserId: widget.otherUserId,
         text: '',
         imageKey: uploaded,
       );
-      if (!sent) throw StateError('message_failed');
+      if (sentResult?['ok'] != true) {
+        final banMessage = chatBanMessage(sentResult);
+        if (banMessage != null) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(banMessage)),
+            );
+          }
+          return;
+        }
+        throw StateError('message_failed');
+      }
       await _load();
       await widget.state.refreshInbox();
       if (mounted) setState(() {});
