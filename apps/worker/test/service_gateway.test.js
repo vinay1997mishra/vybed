@@ -408,7 +408,8 @@ class FakeDb {
     }
     if (sql.startsWith("DELETE FROM room_members WHERE user_id=?")) {
       const before = this.roomMembers.length;
-      this.roomMembers = this.roomMembers.filter((m) => m.user_id !== b[0]);
+      this.roomMembers = this.roomMembers.filter(
+        (m) => !(m.user_id === b[0] && m.room_id !== b[1]));
       return ok(before - this.roomMembers.length);
     }
     if (sql.startsWith("DELETE FROM room_members WHERE room_id=?")) {
@@ -1157,4 +1158,31 @@ test("room_create bina room_id: owner public ID hi room ID (GCloud shape)", asyn
   assert.equal(res.status, 409);
   assert.equal((await res.json()).error, "country_required_for_room");
   assert.equal(db.rooms.has("91000002"), false);
+});
+
+test("room_join exits other rooms only after gates pass", async () => {
+  const db = new FakeDb();
+  db.rooms.set("roomA", { id: "roomA", owner_user_id: "u2", locked: 0 });
+  db.rooms.set("roomB", { id: "roomB", owner_user_id: "u2", locked: 0 });
+  db.roomMembers.push(
+    { room_id: "roomA", user_id: "u1", seat_index: 3, mic_muted: 0 },
+    { room_id: "roomA", user_id: "u2", seat_index: 0, mic_muted: 0 },
+  );
+  // Failed entry (room missing): purana room bilkul safe.
+  let res = await handleServiceGateway(
+    req({ op: "room_join", room_id: "nope", user_id: "u1" }), env(db));
+  assert.equal(res.status, 404);
+  assert.equal(db.roomMembers.some(
+    (m) => m.room_id === "roomA" && m.user_id === "u1"), true);
+  // Safal entry: dusre room ki row gayab, naye room me row hai,
+  // dusre user ki row untouched.
+  res = await handleServiceGateway(
+    req({ op: "room_join", room_id: "roomB", user_id: "u1" }), env(db));
+  assert.equal(res.status, 200);
+  assert.equal(db.roomMembers.some(
+    (m) => m.room_id === "roomA" && m.user_id === "u1"), false);
+  assert.equal(db.roomMembers.some(
+    (m) => m.room_id === "roomB" && m.user_id === "u1"), true);
+  assert.equal(db.roomMembers.some(
+    (m) => m.room_id === "roomA" && m.user_id === "u2"), true);
 });

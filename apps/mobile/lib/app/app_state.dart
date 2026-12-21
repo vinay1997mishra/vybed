@@ -380,6 +380,23 @@ class AppState extends ChangeNotifier {
   VoidCallback? minimizedRoomResume;
   Future<void> Function()? minimizedRoomClose;
 
+  /// Navigation-free full exit of the minimized room (Mr. Wrong,
+  /// 2026-12-21): entering another room successfully must exit the
+  /// minimized room completely (seat/presence/voice + bubble), while
+  /// a failed entry (wrong password/block/kick) leaves it untouched.
+  /// The minimized RoomScreen registers this; it stops its poll,
+  /// leaves on the server, disconnects voice, clears the bubble and
+  /// removes only its own route — never popUntil/pop, which would
+  /// also throw the user out of the room they just entered.
+  Future<void> Function()? minimizedRoomExit;
+
+  /// Banner entry from inside a room (2026-12-21): the current room
+  /// is not minimized, so its silent exit is armed here and runs only
+  /// after the target room join succeeds. Entry failure = the armed
+  /// exit never runs and the current room stays exactly as it was.
+  String? _pendingRoomExitId;
+  Future<void> Function()? _pendingRoomExit;
+
   final List<DirectMessage> messages = <DirectMessage>[];
 
   // Call mute + ringtone (Vinay, 2026-11-21): mute all incoming calls,
@@ -396,10 +413,12 @@ class AppState extends ChangeNotifier {
     required RoomSummary room,
     required VoidCallback onResume,
     required Future<void> Function() onClose,
+    Future<void> Function()? onExit,
   }) {
     minimizedRoom = room;
     minimizedRoomResume = onResume;
     minimizedRoomClose = onClose;
+    minimizedRoomExit = onExit;
     notifyListeners();
   }
 
@@ -408,7 +427,39 @@ class AppState extends ChangeNotifier {
     minimizedRoom = null;
     minimizedRoomResume = null;
     minimizedRoomClose = null;
+    minimizedRoomExit = null;
     notifyListeners();
+  }
+
+  /// Arm the current (non-minimized) room's silent exit for a banner
+  /// entry into another room. Runs only from [exitOtherRoomAfterJoin]
+  /// after that room's join succeeds.
+  void armRoomExitOnNextJoin({
+    required String roomId,
+    required Future<void> Function() onExit,
+  }) {
+    _pendingRoomExitId = roomId;
+    _pendingRoomExit = onExit;
+  }
+
+  /// A room join just succeeded (ok, not approval-pending). One ID
+  /// lives in one room only (Mr. Wrong, 2026-12-21): fully exit any
+  /// minimized room and any banner-armed room that is not the room
+  /// just joined. Joining the minimized room itself is a resume and
+  /// exits nothing.
+  Future<void> exitOtherRoomAfterJoin(String joinedRoomId) async {
+    final pendingId = _pendingRoomExitId;
+    final pendingExit = _pendingRoomExit;
+    _pendingRoomExitId = null;
+    _pendingRoomExit = null;
+    if (pendingExit != null && pendingId != joinedRoomId) {
+      await pendingExit();
+    }
+    final minimized = minimizedRoom;
+    final exit = minimizedRoomExit;
+    if (minimized != null && minimized.id != joinedRoomId && exit != null) {
+      await exit();
+    }
   }
 
   Future<void> initialize() async {
@@ -1231,6 +1282,9 @@ class AppState extends ChangeNotifier {
     minimizedRoom = null;
     minimizedRoomResume = null;
     minimizedRoomClose = null;
+    minimizedRoomExit = null;
+    _pendingRoomExitId = null;
+    _pendingRoomExit = null;
     coins = 0;
     diamonds = 120;
     weeklySignInReady = false;
