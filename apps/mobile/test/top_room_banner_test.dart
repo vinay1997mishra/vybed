@@ -131,14 +131,15 @@ void main() {
 
       // Tap-to-enter (Oyaar video): tapping a cross-room banner
       // asks "Enter this room?" (Cancel / Confirm) and only Confirm
-      // leaves this room and pops with the target room id; the home
-      // shell opens it. Game wins name no room, so they are not
-      // tappable (room_id empty).
+      // opens the target room. This room exits only after the
+      // target join succeeds (Mr. Wrong, 2026-12-21) — a failed
+      // entry returns here untouched. Game wins name no room, so
+      // they are not tappable (room_id empty).
       expect(roomSource, contains('_onTopBannerTap'));
       expect(roomSource, contains("'Enter this room?'"));
-      expect(roomSource, contains('Navigator.of(context).pop(roomId)'));
-      expect(homeSource, contains('if (result is String && result.isNotEmpty'));
-      expect(homeSource, contains('_openRoom(targets.first)'));
+      expect(roomSource, contains('_openOtherRoom(roomId)'));
+      expect(roomSource, contains('armRoomExitOnNextJoin('));
+      expect(roomSource, isNot(contains('Navigator.of(context).pop(roomId)')));
       expect(roomSource, contains("final isGameWin = kind == 'game';"));
 
       // The banner timer is cancelled on dispose.
