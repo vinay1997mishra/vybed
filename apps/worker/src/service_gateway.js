@@ -2272,9 +2272,19 @@ HANDLERS.room_join = async (db, p) => {
     throw gwError("room_kicked", 403);
   }
   const t = nowMs();
-  await db.prepare(`INSERT OR IGNORE INTO room_members
-    (room_id,user_id,seat_index,mic_muted,joined_at,updated_at)
-    VALUES (?,?,NULL,1,?,?)`).bind(roomId, userId, t, t).run();
+  // Ek ID ek hi room me (Mr. Wrong, 2026-12-21): saare gate
+  // (active/lock/kick) pass hone ke BAAD, insert se pehle dusre
+  // rooms ki membership row delete — ek hi batch me, taaki entry
+  // fail ho to purana room bilkul safe rahe aur safal entry par
+  // purani seat/presence kahin bachi na rahe. Direct Worker join
+  // jaisa hi rule.
+  await db.batch([
+    db.prepare("DELETE FROM room_members WHERE user_id=? AND room_id<>?")
+      .bind(userId, roomId),
+    db.prepare(`INSERT OR IGNORE INTO room_members
+      (room_id,user_id,seat_index,mic_muted,joined_at,updated_at)
+      VALUES (?,?,NULL,1,?,?)`).bind(roomId, userId, t, t),
+  ]);
   return { joined: true };
 };
 HANDLERS.room_follow = async (db, p) => {

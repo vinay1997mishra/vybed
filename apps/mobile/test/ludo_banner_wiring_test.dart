@@ -77,17 +77,18 @@ void main() {
     expect(gamesSource, contains('widget.onOpenRoom?.call(roomId)'));
 
     // Room screen: sheet closes with the banner-room selection, then
-    // the top-banner leave teardown pops the target room id for the
-    // home shell — no second Confirm dialog in this path.
+    // the target room opens on top with this room's exit armed —
+    // it runs only after the target join succeeds (Mr. Wrong,
+    // 2026-12-21). No leave-first teardown, no second Confirm.
     expect(roomSource, contains("'banner-room:\$roomId'"));
     final bannerBranch = roomSource.substring(
       roomSource.indexOf("selection.startsWith('banner-room:')"),
     );
     final branchEnd = bannerBranch.indexOf("selection == 'greedy-girl'");
     final branch = bannerBranch.substring(0, branchEnd);
-    expect(branch, contains('_leaveServerMembership()'));
-    expect(branch, contains('_disconnectRoomRuntime()'));
-    expect(branch, contains('Navigator.of(context).pop(targetRoomId)'));
+    expect(branch, contains('_openOtherRoom(targetRoomId)'));
+    expect(branch, isNot(contains('_leaveServerMembership()')));
+    expect(branch, isNot(contains('Navigator.of(context).pop(targetRoomId)')));
     expect(branch, isNot(contains('showDialog')));
   });
 }

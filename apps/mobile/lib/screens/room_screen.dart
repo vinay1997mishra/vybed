@@ -3662,6 +3662,15 @@ class _RoomScreenState extends State<RoomScreen>
   }
 
   Future<void> _connectVoice() async {
+    // Same minimized room tapped again (Mr. Wrong, 2026-12-21):
+    // resume the living room screen, never open a second copy of it
+    // (a copy would double-join and double-connect voice).
+    if (widget.state.minimizedRoom?.id == widget.room.id) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        widget.state.minimizedRoomResume?.call();
+      });
+      return;
+    }
     if (!await _ensureLegalAgreement()) return;
     // Speed (2026-12-15): mic permission join ke SAATH parallel --
     // pehle join+loaders ke baad serial chalta tha, voice late aati thi.
@@ -3737,8 +3746,22 @@ class _RoomScreenState extends State<RoomScreen>
       // the first load of each area. A join_pending approval is not
       // a membership yet, so the polls stay gated until the approval
       // lands and the room is re-joined.
-      if (joined?['join_pending'] != true) {
+      if (joined?['join_pending'] == true) {
+        // Approval pending is not a membership (2026-12-21): no
+        // voice join either, and any minimized/armed previous room
+        // stays fully alive until a real join succeeds.
+        if (mounted) {
+          setState(() => voiceStatus = 'Waiting for approval');
+        }
+        return;
+      }
+      {
         _roomJoined = true;
+        // Entry into this room succeeded — only now does the
+        // previous room exit fully (seat/presence/voice/bubble).
+        // A failed entry above returned earlier and never touches
+        // it (Mr. Wrong, 2026-12-21).
+        unawaited(widget.state.exitOtherRoomAfterJoin(widget.room.id));
         unawaited(_loadRoomMembers());
         unawaited(_loadRoomControls());
         unawaited(_loadRoomGiftRanking());
@@ -8050,6 +8073,36 @@ class _RoomScreenState extends State<RoomScreen>
     await _disconnectRoomRuntime();
   }
 
+  bool _silentExitDone = false;
+
+  /// Full exit of THIS room without touching navigation above it
+  /// (Mr. Wrong, 2026-12-21): another room was entered successfully,
+  /// so this room ends completely — poll stopped first (a failed
+  /// poll must never silent-rejoin/resurrect it), bubble cleared,
+  /// server membership left (seat + presence), voice disconnected,
+  /// and only this room's own route removed from the stack. The
+  /// room the user just entered stays exactly as it is.
+  Future<void> _exitRoomSilently(
+    NavigatorState navigator,
+    Route<dynamic>? roomRoute,
+  ) async {
+    if (_silentExitDone) return;
+    _silentExitDone = true;
+    _leavingRoom = true;
+    roomPollTimer?.cancel();
+    roomPollTimer = null;
+    widget.state.clearMinimizedRoom(roomId: widget.room.id);
+    await _leaveServerMembership();
+    await _disconnectRoomRuntime();
+    if (roomRoute != null) {
+      try {
+        navigator.removeRoute(roomRoute);
+      } catch (_) {
+        // Route already gone — nothing left to remove.
+      }
+    }
+  }
+
   Future<void> _minimizeRoom() async {
     if (!mounted) return;
     final displayRoom = RoomSummary(
@@ -8065,6 +8118,7 @@ class _RoomScreenState extends State<RoomScreen>
       roomMode: roomMode,
     );
     final roomRoute = ModalRoute.of(context);
+    final navigator = Navigator.of(context);
     widget.state.showMinimizedRoom(
       room: displayRoom,
       onResume: () {
@@ -8090,6 +8144,7 @@ class _RoomScreenState extends State<RoomScreen>
           navigator.pop();
         }
       },
+      onExit: () => _exitRoomSilently(navigator, roomRoute),
     );
 
     await NavGuard.push<void>(context, 
@@ -8104,9 +8159,9 @@ class _RoomScreenState extends State<RoomScreen>
 
   /// Top-of-room banner tap (Vinay, 2026-11-22): a banner that names
   /// another room (a Rocket launch or big gift elsewhere) takes the
-  /// user into that room. The current room is left first (same
-  /// teardown as _leaveRoom), then this screen pops with the target
-  /// room id — the home shell opens that room on return. Tapping a
+  /// user into that room. This room exits only after the target
+  /// join succeeds (2026-12-21, see _openOtherRoom) — a failed
+  /// entry returns here with this room untouched. Tapping a
   /// banner for the room the user is already in does nothing.
   /// (Oyaar video, Vinay 2026-11-22: tapping a cross-room banner
   /// first asks "Enter this room?" — Cancel / Confirm — and only
@@ -8133,10 +8188,45 @@ class _RoomScreenState extends State<RoomScreen>
       ),
     );
     if (confirmed != true || !mounted) return;
-    widget.state.clearMinimizedRoom(roomId: widget.room.id);
-    await _leaveServerMembership();
-    await _disconnectRoomRuntime();
-    if (mounted) Navigator.of(context).pop(roomId);
+    _openOtherRoom(roomId);
+  }
+
+  /// Banner entry into another room (Mr. Wrong, 2026-12-21): push
+  /// the target room on top and arm this room's silent exit — it
+  /// runs only after the target join succeeds. Wrong password,
+  /// block or kick there pops back here with this room untouched
+  /// (seat/presence/voice all still live).
+  void _openOtherRoom(String roomId) {
+    if (!mounted || roomId.isEmpty || roomId == widget.room.id) return;
+    RoomSummary? target;
+    for (final room in widget.state.rooms) {
+      if (room.id == roomId ||
+          formatPublicUserId(room.roomNumber) ==
+              formatPublicUserId(roomId)) {
+        target = room;
+        break;
+      }
+    }
+    if (target == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('This room is unavailable')),
+      );
+      return;
+    }
+    final navigator = Navigator.of(context);
+    final roomRoute = ModalRoute.of(context);
+    widget.state.armRoomExitOnNextJoin(
+      roomId: widget.room.id,
+      onExit: () => _exitRoomSilently(navigator, roomRoute),
+    );
+    unawaited(
+      NavGuard.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => RoomScreen(state: widget.state, room: target!),
+        ),
+      ),
+    );
   }
 
   Future<void> _leaveRoom() async {
@@ -8217,10 +8307,9 @@ class _RoomScreenState extends State<RoomScreen>
       final String targetRoomId =
           selection.substring('banner-room:'.length).trim();
       if (targetRoomId.isEmpty || targetRoomId == widget.room.id) return;
-      widget.state.clearMinimizedRoom(roomId: widget.room.id);
-      await _leaveServerMembership();
-      await _disconnectRoomRuntime();
-      if (mounted) Navigator.of(context).pop(targetRoomId);
+      // Same rule as the top banner: this room exits only after
+      // the target room join succeeds (2026-12-21).
+      _openOtherRoom(targetRoomId);
     } else if (selection == 'greedy-girl') {
       if (mounted) {
         setState(() {
@@ -8370,21 +8459,10 @@ class _RoomScreenState extends State<RoomScreen>
     if (target == 'room') {
       final String roomId = (msg['roomId'] ?? '').toString().trim();
       if (roomId.isEmpty) return;
-      for (final room in widget.state.rooms) {
-        if (room.id == roomId ||
-            formatPublicUserId(room.roomNumber) ==
-                formatPublicUserId(roomId)) {
-          unawaited(
-            NavGuard.push(
-              context,
-              MaterialPageRoute<void>(
-                builder: (_) => RoomScreen(state: widget.state, room: room),
-              ),
-            ),
-          );
-          return;
-        }
-      }
+      // Same rule as the top banner (2026-12-21): this room exits
+      // only after the target room join succeeds; tapping this
+      // room's own banner does nothing.
+      _openOtherRoom(roomId);
       return;
     }
     if (target.isEmpty) return;

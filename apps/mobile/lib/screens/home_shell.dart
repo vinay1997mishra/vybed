@@ -1422,6 +1422,12 @@ class _RoomsHomeState extends State<_RoomsHome> {
   }
 
   void _openRoom(RoomSummary room) {
+    // Wahi minimized room dobara tap = resume, dusri copy nahi
+    // (Mr. Wrong, 2026-12-21).
+    if (state.minimizedRoom?.id == room.id) {
+      state.minimizedRoomResume?.call();
+      return;
+    }
     // Retest fix, 2026-12-10: record the visit on the shared AppState
     // list (persisted) — every tab records into the same list, so a
     // Discover visit shows in Mine/Recents too.
@@ -2284,6 +2290,12 @@ class _DiscoverHomeState extends State<_DiscoverHome> {
   // on the shared AppState list (same list the Mine tab reads), then
   // open the room.
   void _openRoom(RoomSummary room) {
+    // Wahi minimized room dobara tap = resume, dusri copy nahi
+    // (Mr. Wrong, 2026-12-21).
+    if (widget.state.minimizedRoom?.id == room.id) {
+      widget.state.minimizedRoomResume?.call();
+      return;
+    }
     unawaited(widget.state.recordRecentRoom(room.id));
     NavGuard.push(
       context,
