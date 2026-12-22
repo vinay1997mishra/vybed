@@ -50,11 +50,11 @@ test("Lucky gift: niche se turant seat DP, hold nahi, 1/4 size, parda nahi", () 
   // nahi permanent remove. Bada Normal centre hold rakhta hai.
   const start = roomScreen.indexOf("Widget _buildSeatGiftImpactEffect(");
   assert.ok(start >= 0);
-  const body = roomScreen.slice(start, start + 9000);
-  assert.match(body, /final holdEnd = isDragon \? 0\.67 : isLuckyGift \? 0\.0 : 0\.55;/);
+  const body = roomScreen.slice(start, start + 16000);
+  assert.match(body, /final holdEnd = isGoldenTeaCup\s+\? 0\.86\s+: isDragon\s+\? 0\.67\s+: isLuckyGift\s+\? 0\.0\s+: 0\.55;/);
   assert.match(body, /final flight = value < holdEnd/);
   assert.match(body, /MediaQuery\.sizeOf\(context\)\.height \* \.30/);
-  assert.match(body, /\(isLuckyGift \? \.25 : \.62\)/);
+  assert.match(body, /\(isGoldenTeaCup\s+\? \.86\s+: isDragon\s+\? \.85\s+: isLuckyGift\s+\? \.25\s+: \.62\)/);
   assert.doesNotMatch(roomScreen, /0x66FFD45A/);
 });
 
@@ -80,19 +80,19 @@ test("Dragon gift: centre of the screen, wings flapping 2-3s, then to the DP", (
   // flies to the DP (Vinay, 2026-11-22: "chota hoke chala jayega").
   const start = roomScreen.indexOf("Widget _buildSeatGiftImpactEffect(");
   assert.ok(start >= 0);
-  const body = roomScreen.slice(start, start + 9000);
-  assert.match(body, /milliseconds: isDragon \? 3000 : isLuckyGift \? 1100 : 2200/);
-  assert.match(body, /\(isDragon \? \.85 : isLuckyGift \? \.25 : \.62\)/);
+  const body = roomScreen.slice(start, start + 16000);
+  assert.match(body, /milliseconds: isGoldenTeaCup\s+\? _goldenTeaCupShowMs\s+: isDragon\s+\? 3000\s+: isLuckyGift\s+\? 1100\s+: 2200/);
+  assert.match(body, /\(isGoldenTeaCup\s+\? \.86\s+: isDragon\s+\? \.85\s+: isLuckyGift\s+\? \.25\s+: \.62\)/);
   assert.match(body, /loops: isDragon,/);
   assert.match(body, /isDragon\s+\? 1\.0 - flight \* 0\.8/);
-  assert.match(roomScreen, /milliseconds: dragonEffect \? 3400 : luckyEffect \? 1300 : 2600/);
+  assert.match(roomScreen, /milliseconds: goldenTeaCupEffect\s+\? _goldenTeaCupShowMs \+ 200\s+: dragonEffect\s+\? 3400\s+: luckyEffect\s+\? 1300\s+: 2600/);
 });
 
 test("Gift jeevant: har gift bada, SVGA har price par", () => {
   // Mr. Wrong, 2026-12-17: chhota gift bhi bada dikhega, 20k gate gaya.
   const start = roomScreen.indexOf("Widget _buildSeatGiftImpactEffect(");
   assert.ok(start >= 0);
-  const body = roomScreen.slice(start, start + 9000);
+  const body = roomScreen.slice(start, start + 16000);
   assert.match(body, /final fullAnimation = svgaKey\.isNotEmpty;/);
   assert.doesNotMatch(body, /giftCost >= 20000/);
 });
@@ -100,7 +100,7 @@ test("Gift jeevant: har gift bada, SVGA har price par", () => {
 test("SVGA gift: playback is transparent and respects the Gift Effects toggle", () => {
   const start = roomScreen.indexOf("Future<void> _playGiftSvga(");
   assert.ok(start >= 0);
-  const body = roomScreen.slice(start, start + 9000);
+  const body = roomScreen.slice(start, start + 16000);
   // Transparent dialog: the room shows through behind the gift.
   assert.match(body, /barrierColor: Colors\.transparent/);
   assert.match(body, /backgroundColor: Colors\.transparent/);

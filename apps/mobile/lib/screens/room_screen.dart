@@ -1868,7 +1868,10 @@ class _RoomScreenState extends State<RoomScreen>
       // 2026-11-22): they fly in the screen centre, then to the DP.
       // Block gift effects ON: NO full-screen video/animation — every
       // gift shows SIMPLE (mid-screen -> receiver's seat -> banner).
-      if (!blockGiftEffects && svgaKey.isNotEmpty && !_isDragonGift(gift)) {
+      if (!blockGiftEffects &&
+          svgaKey.isNotEmpty &&
+          !_isDragonGift(gift) &&
+          !_isGoldenTeaCupSingle(gift)) {
         unawaited(_playGiftSvga(
           gift,
           receiverId: receiverId,
@@ -3893,7 +3896,10 @@ class _RoomScreenState extends State<RoomScreen>
     // Dragon gifts skip the full-screen SVGA dialog (Vinay,
     // 2026-11-22): they fly in the screen centre, then to the DP.
     // Block gift effects ON: every gift shows SIMPLE, no full-screen.
-    if (!blockGiftEffects && svgaKey.isNotEmpty && !_isDragonGift(gift)) {
+    if (!blockGiftEffects &&
+        svgaKey.isNotEmpty &&
+        !_isDragonGift(gift) &&
+        !_isGoldenTeaCupSingle(gift)) {
       unawaited(_playGiftSvga(gift,
           receiverId: receiverId,
           svgaKey: svgaKey,
@@ -10211,12 +10217,19 @@ class _RoomScreenState extends State<RoomScreen>
     // centre for 2 seconds, then 1 second to the receiver's DP —
     // the effect lives 3.2s in total, not 2.2s.
     final dragonEffect = _isDragonGift(gift);
+    final goldenTeaCupEffect = _isGoldenTeaCupSingle(gift);
     final luckyEffect = _isLuckyGift(gift) && !dragonEffect;
     void armTimer(Map<String, dynamic> entry) {
       (entry['timer'] as Timer?)?.cancel();
       entry['timer'] = Timer(
           Duration(
-              milliseconds: dragonEffect ? 3400 : luckyEffect ? 1300 : 2600),
+              milliseconds: goldenTeaCupEffect
+                  ? _goldenTeaCupShowMs + 200
+                  : dragonEffect
+                  ? 3400
+                  : luckyEffect
+                  ? 1300
+                  : 2600),
           () {
         if (!mounted) return;
         setState(() => _giftEffects.remove(entry));
@@ -10581,6 +10594,7 @@ class _RoomScreenState extends State<RoomScreen>
     // Dragon gifts (Vinay, 2026-11-22): BIG in the screen centre,
     // wings flapping for 2 seconds, then flying to the receiver's DP.
     final isDragon = _isDragonGift(gift);
+    final isGoldenTeaCup = _isGoldenTeaCupSingle(gift);
     final isLuckyGift = _isLuckyGift(gift) && !isDragon;
     return IgnorePointer(
       child: TweenAnimationBuilder<double>(
@@ -10591,8 +10605,14 @@ class _RoomScreenState extends State<RoomScreen>
         // transparent dikhta tha. Ab gift centre me saaf rukta
         // hai, fir seat ki taraf jata hai.
         duration: Duration(
-            milliseconds: isDragon ? 3000 : isLuckyGift ? 1100 : 2200),
-        curve: Curves.easeOutCubic,
+            milliseconds: isGoldenTeaCup
+                ? _goldenTeaCupShowMs
+                : isDragon
+                ? 3000
+                : isLuckyGift
+                ? 1100
+                : 2200),
+        curve: isGoldenTeaCup ? Curves.linear : Curves.easeOutCubic,
         builder: (context, value, child) {
           // Small gifts (Vinay, 2026-11-22): the gift goes to the
           // screen centre, STAYS there showing its animation, then
@@ -10601,7 +10621,13 @@ class _RoomScreenState extends State<RoomScreen>
           // after that. Dragons hold longer: 2 of the 3 seconds in
           // the centre, wings flapping, then 1 second to the DP.
           // Lucky: hold bilkul nahi — pehle frame se seat ki taraf.
-          final holdEnd = isDragon ? 0.67 : isLuckyGift ? 0.0 : 0.55;
+          final holdEnd = isGoldenTeaCup
+              ? 0.86
+              : isDragon
+              ? 0.67
+              : isLuckyGift
+              ? 0.0
+              : 0.55;
           final flight = value < holdEnd
               ? 0.0
               : ((value - holdEnd) / (1 - holdEnd))
@@ -10622,7 +10648,9 @@ class _RoomScreenState extends State<RoomScreen>
           // the full pop.
           // Pop-in .35 -> 1 (easeOutBack) during the centre hold,
           // then shrink towards seat size while flying to the seat.
-          final popScale = isLuckyGift
+          final popScale = isGoldenTeaCup
+              ? 1.0
+              : isLuckyGift
               ? .72 +
                   Curves.easeOutBack.transform(
                         (value / .18).clamp(0.0, 1.0),
@@ -10663,8 +10691,12 @@ class _RoomScreenState extends State<RoomScreen>
               alignment: Alignment.center,
               transform: Matrix4.identity()
                 ..setEntry(3, 2, 0.0012)
-                ..rotateY((1 - flight) * 0.45 * math.sin(value * math.pi))
-                ..rotateX((1 - flight) * -0.12),
+                ..rotateY(
+                  isGoldenTeaCup
+                      ? 0.0
+                      : (1 - flight) * 0.45 * math.sin(value * math.pi),
+                )
+                ..rotateX(isGoldenTeaCup ? 0.0 : (1 - flight) * -0.12),
               child: Transform.scale(
               scale: scale,
               child: Opacity(
@@ -10684,12 +10716,89 @@ class _RoomScreenState extends State<RoomScreen>
                           // 2026-12-17: "Gift ko bada kar"): SVGA
                           // chhota 1.32x, bada 2.4x seat.
                           width: MediaQuery.of(context).size.width *
-                              (isDragon ? .85 : isLuckyGift ? .25 : .62),
+                              (isGoldenTeaCup
+                                  ? .86
+                                  : isDragon
+                                  ? .85
+                                  : isLuckyGift
+                                  ? .25
+                                  : .62),
                           height: MediaQuery.of(context).size.width *
-                              (isDragon ? .85 : isLuckyGift ? .25 : .62),
-                          child: SVGAEasyPlayer(
-                            resUrl: widget.state.backend.fileUrl(svgaKey),
-                            loops: isDragon,
+                              (isGoldenTeaCup
+                                  ? .86
+                                  : isDragon
+                                  ? .85
+                                  : isLuckyGift
+                                  ? .25
+                                  : .62),
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              // SVGA load hote hue cup photo saaf
+                              // dikhe; animation aate hi photo hat jaye.
+                              if (isGoldenTeaCup && assetKey.isNotEmpty)
+                                Transform.translate(
+                                  offset: Offset(
+                                    0,
+                                    MediaQuery.of(context).size.width *
+                                        .086,
+                                  ),
+                                  child: Opacity(
+                                    opacity: 0.92,
+                                    child: SizedBox(
+                                      width:
+                                          MediaQuery.of(context).size.width *
+                                          .76,
+                                      height:
+                                          MediaQuery.of(context).size.width *
+                                          .76,
+                                      child: GiftMediaPreview(
+                                        backend: widget.state.backend,
+                                        videoKey: '',
+                                        assetKey: assetKey,
+                                        fullSize: true,
+                                        emoji: emoji,
+                                        fit: BoxFit.contain,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              SVGAEasyPlayer(
+                                resUrl: widget.state.backend.fileUrl(svgaKey),
+                                loops: isDragon,
+                              ),
+                              if (isGoldenTeaCup)
+                                Positioned(
+                                  top: 0,
+                                  child: Opacity(
+                                    opacity: value < .08
+                                        ? value / .08 * .95
+                                        : value > .82
+                                        ? ((.97 - value) / .15).clamp(0.0, .95)
+                                        : .95,
+                                    child: Transform.scale(
+                                      scale:
+                                          .82 +
+                                          .18 *
+                                              math.sin(
+                                                value * math.pi * 5,
+                                              ).abs(),
+                                      child: SizedBox(
+                                        width:
+                                            MediaQuery.of(context).size.width *
+                                            .36,
+                                        height:
+                                            MediaQuery.of(context).size.width *
+                                            .36,
+                                        child: const CustomPaint(
+                                          painter:
+                                              _GoldenTeaSteamHeartPainter(),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                         )
                       : assetKey.isNotEmpty
@@ -12907,6 +13016,17 @@ class _RoomScreenState extends State<RoomScreen>
     'cosmic-dragon-palace',
   };
 
+
+  // Golden Tea Cup (Mr. Wrong, 2026-12-22): ek x1 send par cup
+  // beech me bada, bhaap-heart wala pura 5s animation room ke upar;
+  // combo/bulk ka fast rasta bilkul nahi rukega.
+  static const String _goldenTeaCupGiftId = 'golden-tea-cup';
+  static const int _goldenTeaCupShowMs = 5800;
+
+  bool _isGoldenTeaCupSingle(Map<String, dynamic> gift) =>
+      gift['id']?.toString() == _goldenTeaCupGiftId &&
+      ((int.tryParse(gift['count']?.toString() ?? '') ?? 1) <= 1);
+
   bool _isDragonGift(Map<String, dynamic> gift) {
     return _dragonGiftIds.contains(gift['id']?.toString());
   }
@@ -13346,7 +13466,8 @@ class _RoomScreenState extends State<RoomScreen>
         // Block gift effects ON: every gift shows SIMPLE, no full-screen.
         if (!blockGiftEffects &&
             svgaKey.isNotEmpty &&
-            !_isDragonGift(displayGift)) {
+            !_isDragonGift(displayGift) &&
+            !_isGoldenTeaCupSingle(displayGift)) {
           unawaited(_playGiftSvga(displayGift, receiverId: receiverId, svgaKey: svgaKey));
         } else if (!blockGiftEffects && videoKey.isNotEmpty) {
           unawaited(_playGiftVideo(displayGift, receiverId: receiverId, videoKey: videoKey));
@@ -20317,4 +20438,38 @@ class _BulkGiftFlightPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _BulkGiftFlightPainter oldDelegate) => true;
+}
+
+class _GoldenTeaSteamHeartPainter extends CustomPainter {
+  const _GoldenTeaSteamHeartPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final path = Path()
+      ..moveTo(w * .5, h * .86)
+      ..cubicTo(w * .08, h * .58, w * .06, h * .22, w * .27, h * .13)
+      ..cubicTo(w * .42, h * .07, w * .5, h * .18, w * .5, h * .28)
+      ..cubicTo(w * .5, h * .18, w * .58, h * .07, w * .73, h * .13)
+      ..cubicTo(w * .94, h * .22, w * .92, h * .58, w * .5, h * .86)
+      ..close();
+    final glow = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w * .075
+      ..strokeCap = StrokeCap.round
+      ..color = const Color(0x66FFD6E8)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12);
+    final steam = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w * .038
+      ..strokeCap = StrokeCap.round
+      ..color = const Color(0xF2FFF3F7)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3);
+    canvas.drawPath(path, glow);
+    canvas.drawPath(path, steam);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

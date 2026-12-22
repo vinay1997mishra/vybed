@@ -86,7 +86,8 @@ void main() {
     expect(room, contains('(isLuckyGift ? .25 : .62)'));
     expect(room, contains('JeevantGiftFallback('));
     expect(room, contains('(isLuckyGift ? .25 : .55)'));
-    expect(room, contains('isDragon ? 3000 : isLuckyGift ? 1100 : 2200'));
+    expect(room, contains('milliseconds: isGoldenTeaCup'));
+    expect(room, contains('? _goldenTeaCupShowMs'));
     expect(room, isNot(contains('0x66FFD45A')));
     expect(room, contains('continuous sending'));
     // SVGA dialog: photo peeche + band hone ka timer, transparent
