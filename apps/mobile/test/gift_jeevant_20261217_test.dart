@@ -7,7 +7,7 @@ void main() {
   final jeevant = File('lib/screens/gift_jeevant.dart').readAsStringSync();
 
   test('jeevant gift bada, gold border nahi, fallback hai', () {
-    expect(room, contains('(isDragon ? .85 : isLuckyGift ? .25 : .62)'));
+    expect(room, contains('isGoldenTeaCup'));
     expect(room, contains('(isLuckyGift ? .25 : .62)'));
     expect(room, contains('(isLuckyGift ? .25 : .55)'));
     expect(room, contains('JeevantGiftFallback'));
@@ -81,11 +81,20 @@ void main() {
     // se seat DP ki taraf, beech me rukna nahi (hold 0), chaudai
     // karib 1/4 (62% bada nahi), peeche background/yellow parda
     // bilkul nahi, permanent remove.
-    expect(room, contains('isDragon ? 0.67 : isLuckyGift ? 0.0 : 0.55'));
+    expect(room, contains('final holdEnd = isGoldenTeaCup'));
+    expect(room, contains('? 0.86'));
     expect(room, contains('MediaQuery.sizeOf(context).height * .30'));
-    expect(room, contains('isDragon ? 3000 : isLuckyGift ? 1100 : 2200'));
+    expect(room, contains('_goldenTeaCupShowMs'));
     expect(room, isNot(contains('0x66FFD45A')));
     expect(jeevant, isNot(contains('0x88FF8FC7')));
+  });
+
+  test('Golden Tea Cup x1 bada centre, pura animation, combo fast', () {
+    expect(room, contains("static const String _goldenTeaCupGiftId = 'golden-tea-cup';"));
+    expect(room, contains('static const int _goldenTeaCupShowMs = 5800;'));
+    expect(room, contains('!_isGoldenTeaCupSingle(gift)'));
+    expect(room, contains('? .86'));
+    expect(room, contains('? 0.86'));
   });
 
   test('banner win badi to aur luxury, 100 se 5000 tak', () {
